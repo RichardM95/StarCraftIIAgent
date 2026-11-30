@@ -1,6 +1,6 @@
 ---
 name: sc2-project-entry
-description: StarCraft II mod and campaign implementation entry point. Use for SC2Mod/SC2Map, catalog XML, Galaxy, triggers, actors, localization, terrain, map expansion, scene composition, or Editor handoff; route to the relevant specialist skill.
+description: StarCraft II mod and campaign planning and implementation entry point. Use for SC2Mod/SC2Map, mission objective design, catalog XML, Galaxy, triggers, actors, localization, terrain, map expansion, scene composition, or Editor handoff.
 ---
 
 # SC2 Project Entry (Unified Router)
@@ -26,32 +26,44 @@ If initialization reports an unresolved official dependency, route to [official 
 After reading this skill, route to the appropriate deep skill based on the task. Sub-skills under `skills/galaxy/` and `skills/sc2data/` are loaded after the corresponding top-level router skill.
 The supplied map identifies the map task target even when agent-config.json selects a different mod. Resolve paths and preserve Hub task ownership before opening the project.
 
+<!-- eval:offline-route -->
+**Offline first.** Route GUI authoring through editable source and offline Galaxy validation. Use the Editor handoff for an explicit native request or a confirmed gap in offline generation. In the Editor, try `agent-desktop` first, then `computer-use` on the same target. The [validation skill](../sc2-tools-validation/SKILL.md) owns the route decision.
+<!-- /eval:offline-route -->
+
+<!-- eval:map-routing -->
+
 | Requested outcome | Primary skill | First effective action |
 |---|---|---|
+| Analyze or build a Boss encounter, including its health bar, attack rotation, phases or rewards | [sc2-boss-encounters](../sc2-boss-encounters/SKILL.md) | Identify the encounter entry, Boss unit and resolution on the explicit map |
+| Design or revise optional objectives around each mission's challenge | [sc2-map-triggers](../sc2-map-triggers/SKILL.md) | Inspect what the challenge changes on each target map, then follow [optional objective design](../sc2-map-triggers/references/map-adaptation.md#design-optional-objectives-around-the-challenge) |
 | Query/create/modify GUI events, conditions, actions, variables or objectives | sc2-map-triggers | sc2_trigger_context on the explicit project |
 | Terrain, expansion, placed units/doodads, create/move regions or pathing | sc2-terrain-editing | capabilities, then inspect/select the actual map |
 | Complete an objective on entry into an existing region | sc2-map-triggers | Query and uniquely bind the existing region |
-| Create/move a region or place a unit, then implement its mission behavior | sc2-terrain-editing then sc2-map-triggers | Edit the working copy, hand off its path/components/object IDs, then refresh trigger context on that same copy |
+| Move a spawn point, create/move a region or place a unit, then implement or check its mission behavior | sc2-terrain-editing then sc2-map-triggers | Hand off the working copy and bound IDs after placement changes, then refresh trigger context on that copy |
 | Diagnose behavior of an already placed mission object | sc2-map-triggers | Read logic first; load terrain skill if placement is implicated |
 | Existing handwritten Galaxy / wave conversion / unit data | sc2-galaxy-scripting / sc2-attack-wave-scaling / sc2-catalog-xml | Verify handwritten entry / wave source / active effective definitions |
 
+<!-- /eval:map-routing -->
+
+<!-- eval:terrain-handoff -->
 The handoff includes the working copy path, changed components, object or region names and IDs, and evidence scope. Terrain writes change resource fingerprints. Re-read context before generating GUI candidates. A missing/ambiguous resource needs the actual target's candidates. For existing-resource requests, inspect it read-only before authoring behavior.
+<!-- /eval:terrain-handoff -->
 
 | Task type | Load next skill | Wiki page |
 |---|---|---|
 | Export/adapt bilingual roguelike talent lists as Excel, inspect UserData or static GUI registrations | [肉鸽天赋清单导出](../sc2-roguelike-talent-export/SKILL.md) | Project-local export mapping and diagnostics |
-| Design or implement roguelike mechanics, diagnose draw/shop/reward/restore paths, compare balance | [SC2肉鸽机制专用技能](../sc2-roguelike-mechanics/SKILL.md) | `wiki/implementation/bank-system.md` for restoration |
+| Design or implement roguelike mechanics, audit passive entries across forms, diagnose draw/shop/reward/restore paths, compare balance | [SC2肉鸽机制专用技能](../sc2-roguelike-mechanics/SKILL.md) | `wiki/implementation/bank-system.md` for restoration |
 | Icon, portrait or battlefield unit appearance design | [SC2美术入口](../sc2-art/SKILL.md) | Icon, portrait and unit Actor art specialists |
 | Catalog IDs, editor names, player names and tooltip wording | [数据命名与说明](../sc2-data-naming-and-text/SKILL.md) | SCORE reference cases; target effective values |
 | Writing/editing Galaxy script | `sc2-galaxy-scripting` | `wiki/implementation/galaxy-gotchas.md`, `wiki/reference/galaxy-language.md` |
 | Writing/editing mod XML (units, abilities, behaviors, effects, weapons, upgrades, validators, footprints) | `sc2-catalog-xml` | `wiki/implementation/xml-patterns.md`, `wiki/implementation/xml-patterns/catalog-rules.md` |
-| Migrating custom unit data chains between mods | `sc2-unit-migration` | `wiki/guides/unit-migration.en.md` |
+| Extracting, validating or publishing custom unit data chains between mods | `sc2-unit-migration` | `wiki/guides/unit-migration.md`, `wiki/guides/unit-migration.en.md` |
 | Deep actor work (CActorUnit/Action/Model/Beam/Sound, VFX/audio, texture swaps, morph transitions, inactive-XML extraction) | `sc2-actor-system` | `wiki/reference/actors.md`, `wiki/implementation/xml-patterns/editor-roundtrip-and-actors.md` |
 | Bank system, campaign persistence, mission saves, unlocks | `sc2-bank-system` | `wiki/implementation/bank-system.md`, `wiki/reference/galaxy-bank.md` |
 | Localization (GameStrings/ObjectStrings/TriggerStrings), string anchors, blank editor names, GameHotkeys | `sc2-localization` | `wiki/implementation/localization.md` |
 | Supplementary local/MCP tools, official assets, editor warnings, bounded DeepSeek sub-tasks | `sc2-shared-tools` | `wiki/guides/shared-tools.md` |
-| Running tools, validation, deployment | `sc2-tools-validation` | `tools/README.md` |
-| Editor handoff, issue lifecycle, playtest | `sc2-editor-handoff` | `wiki/guides/editor-handoff.md`, `wiki/implementation/testing-feedback-workflow.md` |
+| Choose verification, run static or packaged tests, assess evidence | `sc2-tools-validation` | `wiki/guides/offline-testing.md`, `wiki/implementation/testing-feedback-workflow.md` |
+| Open the Editor, save native Components, or verify an action in the Editor | `sc2-editor-handoff` | `wiki/guides/editor-handoff.md` |
 | Attack wave scaling, AI personality wave migration | `sc2-attack-wave-scaling` | `skills/sc2-attack-wave-scaling/references/ai-personality-to-gui-triggers.md` |
 
 ## Specialist Routing
@@ -71,7 +83,9 @@ After loading `sc2-galaxy-scripting` or `sc2-catalog-xml`, use that skill's own 
 - Opening and saving Blizzard maps (requires SC2 account login)
 - Terrain and map adaptation: load `sc2-terrain-editing` and query current capabilities for the explicit map. It owns supported copy editing, controlled Editor experiments and operation-specific evidence. Authorized, verifiable GUI control may perform Editor steps; request user action only for unavailable steps.
 - Cutscenes and cinematics
-- Saving mod/map as Components (user action)
+<!-- eval:native-save -->
+- Native Components saves use the authorized Editor handoff. Verify the saved change by reopening the exact target. Hand off only the blocked step if both controllers fail.
+<!-- /eval:native-save -->
 
 ## Chinese Task Knowledge (Merged)
 
@@ -90,11 +104,13 @@ Use `tools/README.md` and each tool's `--help` for current commands and argument
 
 ## Implementation Workflow
 
-1. **Record effective values:** Before editing statistics, record the object ID, parent, accurate field/array index, effective value provided by active dependencies, and intended override. Missing local field ≠ value is zero.
-2. **Query before write:** Query the current project and active dependencies through the catalog graph; if it reports stale inputs, refresh once with `python tools/build-sc2-catalog-graph.py --sqlite-only` before relying on results. Missing or damaged active dependencies stop current-data indexing. Only explicit `--allow-incomplete-dependencies` permits marked partial read-only investigation, with unresolved problems preserved in the manifest and shown on every query; do not claim complete effective values or write based on it. Then inspect only the relevant raw XML. For a concrete precedent, use `sc2-reference-query.py object <Family:Id> --component <name>` or a bounded `find`. Reuse that evidence during the task. Snapshot examples cannot establish active dependencies or effective values.
+<!-- eval:first-query -->
+1. **Choose the first query:** For GUI triggers start with trigger context on the explicit map. For existing regions bind the unique resource there. After a placement change refresh context on the same copy. Load Catalog evidence when a task needs effective unit data, fields or overrides.
+2. **Catalog changes:** Record object, parent, field/index, inherited value and intended override. Query the active dependency graph, refresh a stale index once, then inspect the relevant XML. Incomplete dependencies permit only explicitly requested partial read-only investigation. Use reference examples for field shape and reuse unchanged evidence.
+<!-- /eval:first-query -->
 3. **Project-unique IDs:** Make variants with project-unique IDs; only override same-name vanilla IDs when the user explicitly asks for a global change. Sync check gameplay, production entry, presentation, and localization chain.
 4. **Edit component source:** Do not hand-edit `publish/`, auto-generated `MapScript.galaxy`, or compiled library output. Respect the current project's hand-authored script entry points.
-5. **Static then runtime:** Run static checks against the actual target and confirm the scan scope; then use the offline-first runtime route when game verification is needed. Editor open/save is conditional on a concrete native requirement. Do not present static pass as Editor acceptance or game pass without evidence.
+5. **Choose validation by impact:** For a local text or unit field edit, use the [focused readback checks](../sc2-tools-validation/SKILL.md#focused-readback) and report the observed change. Check affected references before editing a shared key or parent. Use offline runtime or native Editor acceptance when the requested outcome requires that evidence.
 6. **Record decisions:** Resolve project paths with `python tools/project-paths.py`; durable project facts go to docs/design/ or docs/implementation/ there, with design sources in docs/sources.md. Only reusable, sourced findings enter the suite wiki. Ordinary queries need no persistent record; see [project data](../../docs/agents/project-data.md).
 
 ## Offline-first routing

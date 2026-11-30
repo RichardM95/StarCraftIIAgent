@@ -24,7 +24,11 @@ class Registration(unittest.TestCase):
         self.home.mkdir()
         self.settings = self.root / 'settings.json'
         self.settings.write_text(json.dumps({'workspace': str(setup.WORKSPACE)}), encoding='utf-8')
-        self.env = patch.dict(os.environ, {'CODEX_HOME': str(self.home),
+        self.dsh = self.root / 'dsh'
+        (self.dsh / 'skill-mcp-manager').mkdir(parents=True)
+        self.registry = self.dsh / 'skill-mcp-manager/registry.json'
+        self.registry.write_text(json.dumps({'version': 1, 'entries': []}, indent=2) + '\n', encoding='utf-8')
+        self.env = patch.dict(os.environ, {'CODEX_HOME': str(self.home), 'DSH_HOME': str(self.dsh),
             'SC2_AGENT_INTEGRATION_CONFIG': str(self.settings)})
         self.env.start()
         self.config = self.home / 'config.toml'
@@ -79,6 +83,63 @@ class Registration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             setup.register(True)
         self.assertEqual(self.config.read_bytes(), before)
+
+    def test_dsh_registration_is_idempotent_and_reversible(self):
+        self.assertTrue(setup.register()['clients']['dsh']['changed'])
+        registered = self.registry.read_bytes()
+        entries = {entry['id']: entry for entry in json.loads(registered)['entries']}
+        self.assertEqual(set(entries), {'sc2-editor', 'deepseek-supervisor'})
+        self.assertEqual(entries['sc2-editor']['systemEntryId'], 'mcp-sc2-editor')
+        self.assertEqual(entries['sc2-editor']['tier'], 'on-demand')
+        self.assertEqual(entries['sc2-editor']['cwd'], str(setup.WORKSPACE))
+        self.assertEqual(json.loads(registered)['version'], 1)
+        self.assertFalse(setup.register()['clients']['dsh']['changed'])
+        self.assertEqual(self.registry.read_bytes(), registered)
+        self.assertEqual(len(list((self.dsh / 'skill-mcp-manager').glob('registry.json.sc2-agent-*.bak'))), 1)
+        setup.register(True)
+        self.assertEqual(json.loads(self.registry.read_text())['entries'], [])
+        settings = json.loads(self.settings.read_text())
+        self.assertNotIn('registration', settings)
+
+    def test_dsh_conflicting_entry_is_never_overwritten(self):
+        self.registry.write_text(json.dumps({'version': 4, 'entries': [
+            {'id': 'sc2-editor', 'name': 'sc2-editor', 'transport': 'stdio', 'command': 'someone-else'}]},
+            indent=2) + '\n', encoding='utf-8')
+        before = self.registry.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'DSH MCP name is already in use'):
+            setup.register(clients=('dsh',))
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_dsh_registration_skips_missing_install(self):
+        before = self.registry.read_bytes()
+        with patch.dict(os.environ, {'DSH_HOME': str(self.root / 'absent')}):
+            result = setup.register(clients=('dsh',))
+        self.assertEqual(result['clients']['dsh'], {'state': 'skipped', 'reason': 'dsh_not_found',
+            'registry': str(self.root / 'absent/skill-mcp-manager/registry.json')})
+        self.assertFalse((self.root / 'absent').exists())
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_dsh_unregister_refuses_changed_owned_entry(self):
+        setup.register(clients=('dsh',))
+        data = json.loads(self.registry.read_text())
+        data['entries'][0]['command'] = 'changed-by-user'
+        self.registry.write_text(json.dumps(data), encoding='utf-8')
+        before = self.registry.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            setup.register(True, clients=('dsh',))
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_clients_are_registered_independently(self):
+        before = self.registry.read_bytes()
+        self.assertEqual(set(setup.register(clients=('codex',))['clients']), {'codex'})
+        self.assertEqual(self.registry.read_bytes(), before)
+        after_codex = self.config.read_bytes()
+        result = setup.register(clients=('dsh',))
+        self.assertNotIn('config', result)
+        self.assertEqual(self.config.read_bytes(), after_codex)
+        self.assertEqual(json.loads(self.registry.read_text())['entries'][0]['id'], 'sc2-editor')
+        registration = json.loads(self.settings.read_text())['registration']
+        self.assertEqual({'servers', 'skill_sha256', 'skill_owned', 'dsh_servers'}, set(registration))
 
     def test_user_skill_conflict_reports_diff_without_mutation(self):
         setup.register()

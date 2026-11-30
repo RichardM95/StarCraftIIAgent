@@ -1,13 +1,13 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 5434091efb7e13d0bdf0849eadab482480a0b31433b0c9625b5a7c558c4cda45 -->
+<!-- translation-source: setup.md; sha256: 16c0ab2980bbf436837b15f4d24aa72ae4f819ede3497afc4efcc993d00e3598 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
 ## Quick-start checklist
 
-A fresh Git clone contains generic skills, source and references, without the maintainer's `projects/`, local `agent-config.json`, environments, credentials, indexes or model-task records. Run tools/docs checks first and initialize your own project. Do not copy another machine's selected-project configuration to compensate for these absent local files.
+The source ZIP and Git clone include the skills, tools and reference data. With Python 3.12 installed, run `python tools/check-source-download.py --ui-language en` from the workspace root. The basic check uses a bundled read-only sample. Create project configuration, environments and credentials locally when you need them.
 
 See [skill conversations](wiki/guides/skill-conversations.en.md) for new capabilities and expected evidence. Rebuild shared CLI/MCP environments and register local entries using [shared-tool setup](wiki/guides/shared-tools.en.md); delegation additionally needs your local Harness/provider configuration. Optional [Harness2 setup](wiki/guides/harness2.en.md) rebuilds Linux/WSL dependencies. Registration, actual model connectivity, execution, static checks, Editor acceptance and runtime acceptance are separate results.
 
@@ -17,6 +17,17 @@ See [skill conversations](wiki/guides/skill-conversations.en.md) for new capabil
 4. Have the agent run tools/init-project.py, verify actual identity/source/dependencies, and run relevant checks.
 5. Save project design facts to project docs/design/ and provenance to docs/sources.md, located using tools/project-paths.py. Suite wiki/ keeps reusable rules only.
 6. Build only the required Catalog SQLite; implement a small verified change, check it, then follow Editor/game handoff.
+
+## Validate a source download before release
+
+Export the candidate commit with `git archive --format=zip --output=<zip-path> <candidate-commit>`. Create a separate clone with `git clone --no-local <candidate-repository> <clone-directory>` and verify it points to the same commit. Extract the ZIP to a path with spaces and Chinese characters. Run both checks in each directory using a clean Python 3.12 environment.
+
+```powershell
+python tools/check-source-download.py --ui-language en
+python tools/check-source-download.py --ui-language en --release
+```
+
+The release check exercises documentation, sample preview, local Harness2 ticket handling and effective command-card inspection. For the full tool suite, run `python tools/test-suite.py --ui-language en --scope tools` when applicable. Use the relevant installation guide to test the Editor, game and optional integrations. Record the Python version, candidate commit, results and whether the test ran on a separate machine.
 
 ## Copyable conversations
 

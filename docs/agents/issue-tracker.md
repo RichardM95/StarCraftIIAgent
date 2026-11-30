@@ -10,6 +10,8 @@
 
 需要跨次跟踪的问题保存到活动项目资料 docs/issues.md；用 `python tools/project-paths.py` 定位，模板见 [问题模板](../../wiki/implementation/bug-reports/latest.md)。简单修改直接完成，不强制建账。
 
+长期验收在同一问题中维护一条可选的 `Resume Checkpoint`，记录候选身份和相关成员指纹、已通过场景和证据、下一项必测及当前阻塞。续作时先核对当前待验组件与证据绑定的输入，再复用可证明匹配的场景。输入变化时复查受影响的场景，并更新断点。
+
 原生编辑器路线的生命周期为 reported → root cause confirmed → source fixed → static validation passed → Editor accepted → packaged runtime passed。按阶段保存必要复现、原因、修改和验证证据；静态结果不能替代编辑器与游戏门槛。
 
 修改数值前核对本地、父对象、依赖与目标覆盖；UI 文字先识别生效表面及键。长期机制约定更新项目主题，不将账本变成历史流水账。

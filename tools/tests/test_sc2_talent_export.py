@@ -1,4 +1,5 @@
 import io
+from importlib.util import find_spec
 import json
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from sc2_migrate_catalog import Catalog
 
 class ExportTests(unittest.TestCase):
     def test_bom_equals_and_catalog_inheritance(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / ".runtime") as tmp:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
             root = Path(tmp) / "Example.SC2Mod"
             data = root / "Base.SC2Data/GameData"
             data.mkdir(parents=True)
@@ -110,6 +111,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], "data")
         self.assertEqual(rows[0]["locations"], [{"element": "C"}])
 
+    @unittest.skipUnless(find_spec("openpyxl"), "requires openpyxl for Excel export")
     def test_text_and_safe_workbook(self):
         from openpyxl import load_workbook
         study = self.study("<TriggerData/>")
@@ -120,7 +122,7 @@ class ExportTests(unittest.TestCase):
         study.sources = []
         study.fingerprint = "test"
         rows = [{"id": "=1+1", "zhCN_name": "中文", "enUS_description": "=a=b< c />", "status": "availability_unconfirmed"}]
-        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / ".runtime") as tmp:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
             target = Path(tmp) / "out.xlsx"
             write_workbook(target, study, rows, {})
             book = load_workbook(target)

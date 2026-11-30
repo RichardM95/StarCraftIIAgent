@@ -1,7 +1,7 @@
 # Unit data-chain migration
 
 [中文](unit-migration.md)
-<!-- translation-source: wiki/guides/unit-migration.md; sha256: 928cb5be1e43c213b24f5edd6b9bcdd6bf0a2ed4dc52e09c7911088c3330e196 -->
+<!-- translation-source: wiki/guides/unit-migration.md; sha256: d0dd5f8bd20c37bfeaa56c48fce53b8cf2fe9c2278d85c795de816939b8911f0 -->
 
 Use `tools/sc2-migrate.py` and the [migration skill](../../skills/sc2-unit-migration/SKILL.md). Roots are new unit IDs compared against each source's actual official dependencies, including Core. The target dependency list stays fixed. Official-ID overrides are excluded as roots but may be required inside a selected chain.
 
@@ -23,6 +23,16 @@ Selection JSON:
 
 `units` overrides the source choice for an ID; values may be component names, stable source keys from the report, or absolute source paths. Unique playable candidates are selected automatically. Auxiliary and uncertain records require explicit selection. `exclude` removes roots, not dependencies required by other roots. Conflicting roots need a source choice before export. Replace template `null` values with a source or remove the entry.
 
+Set `"only": true` when `units` lists every root you want to analyze. Use `--id-policy preserve-unless-conflict` to keep free IDs and reuse proven equivalent records. Conflicting records receive a `Dread_` prefix and a numeric suffix if needed. The report records each change in `id_conflicts`.
+
+When a producer shares a training ability with other units, use `"train_slots": {"TrainAbility": ["Train1"]}` to select the `CAbilTrain.InfoArray` slots to keep. Verify the command-card slots, products, costs, durations, and requirements first. If an existing target unit can fill the production role, `"target_training_products": ["UnitId"]` binds that product and its existing tech tree. The report records each binding as a `target_training_product` edge.
+
+Use `reviewed_campaign_uses` for confirmed source-campaign callers, such as encounter spawns or achievement listeners. Each record supplies the catalog `object` (for example `Unit:CustomUnit`), the component-relative `file`, its full `sha256`, and a `reason`. Review the reference again if the file changes. Callbacks required by the unit's abilities remain migration dependencies.
+
+`omit_campaign_attachments` takes lists of confirmed shared-talent `abilities`, `behaviors`, and `buttons`. It projects those direct unit attachments and command-card slots out of the migration. Links from retained abilities, effects, actors, and strings are still analyzed.
+
+`reviewed_official_english_voices` accepts full, reviewed official `enUS.SC2Assets/LocalizedData/Sounds/...` paths. When a listed English file is unavailable locally, the plan can retain its dependency reference if the source and target read identical Chinese companion bytes from the same official CASC path. The package records the decision and preserves each locale's voice and text paths.
+
 ```powershell
 python tools/sc2-migrate.py plan --source "<Source.SC2Mod>" --target "<Target.SC2Mod>" --prefix MyImported_ --selection reports/migration/selection.json --output reports/migration --ui-language en
 python tools/sc2-migrate.py export --input reports/migration/migration-plan.json --output "<new-package-directory>" --ui-language en
@@ -32,9 +42,17 @@ python tools/sc2-migrate.py export --input reports/migration/migration-plan.json
 
 Ordinary analysis reads Components, MPQ and verified official metadata snapshots. Add `--read-casc-assets --casc-dll "<CascLib.dll>" --sc2-install-dir "<SC2-installation>"` explicitly to read required official assets, retaining their paths and hashes. A target asset at the same path cannot establish equality when the source asset is unreadable. Text, hotkeys and localized assets remain separate for each language, without fallback or translation.
 
-Copied records receive the target prefix and a stable source namespace. Proven equivalent target records retain their IDs. Export materializes inherited fields and retains parent/source definitions as evidence. Array operations, tokens, Actor events and embedded text data links use typed positions. Dynamic links, uncertain ordering, script and custom UI mechanisms block executable output until reviewed. Race/global configuration bindings are target context seams, not ownership of an entire faction; incompatible contexts are reported separately. Unit identity predicates may use an existing target ID without importing that unit. Upgrade mutations outside the migrated gameplay chain require explicit review. The default per-unit budget is 2000 objects; reaching it blocks export, and `--max-objects` can raise the budget for a new analysis. Different resource contents at one virtual path also block export; references are never removed to hide missing data.
+By default, copied records receive the target prefix and a stable source namespace. Proven equivalent target records retain their IDs. Export materializes inherited fields and retains parent/source definitions as evidence. Array operations, tokens, Actor events and embedded text data links use typed positions. Dynamic links, uncertain ordering, script and custom UI mechanisms block executable output until reviewed. Race/global configuration bindings are target context seams, not ownership of an entire faction; incompatible contexts are reported separately. Unit identity predicates may use an existing target ID without importing that unit. Upgrade mutations outside the migrated gameplay chain require explicit review. The default per-unit budget is 2000 objects; reaching it blocks export, and `--max-objects` can raise the budget for a new analysis. Different resource contents at one virtual path also block export; references are never removed to hide missing data.
 
 Common blockers: `asset_unverified` needs source resource evidence; `external_mechanism_reference` needs script/UI review; `unclassified_actor_reference` needs message semantics; `ambiguous_default_order` means ordering may change default values; `object_budget_exceeded` means traversal is incomplete; `unit_source_choice_required` needs a source choice.
+
+### Diagnose a targeted migration
+
+1. Use `only` to select the roots and list the commands and behaviors each unit should retain. Trace morphs, magazine units, effect-created units and rebuilds to find auxiliary units. Review existing target equivalents for train products. Include upgrades, shared talents and campaign callbacks when the selected behavior actually depends on them. Keep the evidence for exclusions. When the scan reaches its budget, locate the branch expanding the chain before raising the limit.
+2. For each blocked link, record its Catalog family, exact ID, field or array index, provider layer and dependency order. Check Actor events, message arguments and scope. When investigating defaults or arrays, compare effective values in the source, staged component and test-map overlay. A map that depends on the installed mod still inherits omitted slots. Remove inherited slots by index with `removed="1"`. Review behavior-relevant dependency changes in `DocumentInfo`.
+3. Record models, their textures, button icons, sounds and each locale's anchors. Track official references, existing target dependencies and user-approved audio substitutes with their own evidence and asset paths. Audit the locale's text independently when its voice assets are missing, and test an approved substitute in the intended audio locale. Verify renamed command cards, Actor events and tooltip `<d ref>` references.
+
+In the four-unit migration, Jormungand's test map overlaid the old mod. Two inherited validators still participated in the launch check. A new-ID control fired under the same conditions, and explicitly removing the two slots restored the original-ID shot. Client model attachment output then showed that the missile initialized at ground height even with the correct logical birth position. Use [separate offline observations](offline-testing.en.md#gameplay-assertions) for each mount in this type of investigation.
 
 ## Import and recovery
 
@@ -46,7 +64,7 @@ python tools/sc2-migrate.py apply --package "<package-directory>" --apply --ui-l
 
 The package binds its analyzed target, inputs, inventory, selection and mappings. Only the final command writes. Reanalyze for another target. Changed inputs, modified packages and different existing objects/text/resources block writing. A staged component passes Catalog XSD validation before shared publication safeguards install it. Failure rolls back; success retains the complete original and ownership record. Preview and restore that backup with `tools/sc2-archive.py restore`. Reimport checks its receipt and current target instead of duplicating records.
 
-Report tooling tests separately from real component acceptance. After an actual migration run component, command-card and string checks, then obtain `Editor accepted` and `packaged runtime passed` evidence. Transaction success does not establish either state.
+Run component, command-card and localization checks on the isolated candidate, then exercise the real command entry points offline. Bind the scenario evidence, run identity and archive hash to the candidate fingerprint. Use the Editor route for native saves or specific Editor observations. Keep test markers in the isolated map and verify that the release carries the tested behavior and assets. Refresh the live preview before authorized publication, then verify the installed component, receipt hashes and recoverable backup. Report the observed scope using the [evidence guidelines](offline-testing.en.md#evidence).
 
 Selected merge/link/M3 algorithms were adapted from SC2EditorTool under its [MIT license](../../tools/vendor/sc2editortool/LICENSE); see the [notice](../../tools/vendor/sc2editortool/NOTICE).
 

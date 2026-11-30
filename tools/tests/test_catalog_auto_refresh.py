@@ -225,7 +225,7 @@ class AutoRefreshTests(unittest.TestCase):
         self.config['project'].update(source_mode='workspace_copy', source_mod=str(copy_mod))
         self.save_config()
         self.query()
-        self.assertEqual(self.manifest()['selection']['primary'], str(copy_mod))
+        self.assertEqual(Path(self.manifest()['selection']['primary']), copy_mod)
         campaign = self.root/'archive/Story.SC2Campaign'
         component(campaign, 'Story')
         (copy_mod/'DocumentInfo').write_text('<DocInfo><Dependencies><Value>file:Campaigns/Story.SC2Campaign</Value></Dependencies></DocInfo>')
@@ -233,8 +233,8 @@ class AutoRefreshTests(unittest.TestCase):
         self.units = copy_mod/'Base.SC2Data/GameData/Units.xml'
         self.units.write_text('<Catalog><CUnit id="Old"/><CUnit id="Copy"/></Catalog>')
         self.query()
-        self.assertEqual(self.manifest()['selection']['campaigns_dir'], str(campaign.parent))
-        self.assertEqual(self.commands[-1][self.commands[-1].index('--campaigns-dir') + 1], str(campaign.parent))
+        self.assertEqual(Path(self.manifest()['selection']['campaigns_dir']), campaign.parent)
+        self.assertEqual(Path(self.commands[-1][self.commands[-1].index('--campaigns-dir') + 1]), campaign.parent)
 
     def test_broken_source_or_missing_dependency_preserves_old_index(self):
         self.query()
@@ -347,7 +347,7 @@ class AutoRefreshTests(unittest.TestCase):
             local.write_text('<Catalog><CUnit id="Old"/></Catalog>')
             self.query()
             self.assertIn('--official-cache', self.commands[-1])
-            self.assertEqual(self.commands[-1][self.commands[-1].index('--official-cache') + 1], str(fixture.cache))
+            self.assertEqual(Path(self.commands[-1][self.commands[-1].index('--official-cache') + 1]), fixture.cache)
             before = self.saved_index()
             # Keep the copy source while selecting another dependency installation.
             mods = fixture.root/'new-game/Mods'
@@ -357,7 +357,7 @@ class AutoRefreshTests(unittest.TestCase):
             self.save_config()
             with self.assertRaises(SystemExit): self.query()
             self.assertNotIn('--official-cache', self.commands[-1])
-            self.assertEqual(self.commands[-1][self.commands[-1].index('--mods-dir') + 1], str(mods))
+            self.assertEqual(Path(self.commands[-1][self.commands[-1].index('--mods-dir') + 1]), mods)
             self.assertEqual(self.saved_index(), before)
 
     def test_lock_timeout_never_removes_existing_lock(self):

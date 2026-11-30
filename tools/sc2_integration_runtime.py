@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -101,6 +102,15 @@ def process_lock(path, *, timeout=0):
                     fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError as exc:
+                if os.name == 'nt':
+                    winerror = getattr(exc, 'winerror', None)
+                    # The CRT reports a held byte-range lock as EACCES when
+                    # msvcrt.locking does not expose a native error code.
+                    contended = winerror == 33 if winerror is not None else exc.errno == errno.EACCES
+                else:
+                    contended = exc.errno in {errno.EAGAIN, errno.EWOULDBLOCK}
+                if not contended:
+                    raise
                 if time.monotonic() >= deadline:
                     raise BlockingIOError('Integration resource is busy: ' + str(path)) from exc
                 time.sleep(0.025)

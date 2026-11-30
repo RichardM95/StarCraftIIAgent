@@ -1,0 +1,11 @@
+<TriggerData>
+    <Element Type="FunctionCall" Id="10000001">
+        <FunctionDef Type="FunctionDef" Library="Ntve" Id="253D7FAD"/>
+        <Parameter Type="Param" Id="10000002"/>
+    </Element>
+    <Element Type="Param" Id="10000002">
+        <ParameterDef Type="ParamDef" Library="Ntve" Id="A166DBF3"/>
+        <Value>3</Value>
+        <ValueType Type="int"/>
+    </Element>
+</TriggerData>

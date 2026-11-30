@@ -141,6 +141,8 @@ class Author:
         if 'arithmetic' in value:return self.expression_type(value['left'],path+'.left')
         if 'literal' in value:return value.get('type','string')
         if 'region' in value:return 'region'
+        if 'unit' in value:return 'unit'
+        if 'point' in value:return 'point'
         if 'var' in value or 'parameter' in value:
             kind='Variable' if 'var' in value else 'ParamDef';field='var' if kind=='Variable' else 'parameter'
             d,k,e=self.resolve(value[field],kind,path)
@@ -183,8 +185,8 @@ class Author:
             result=[ET.Element('Value'),ET.Element('ValueType',Type=typ)]
             result[0].text=str(value).lower() if typ=='bool' else str(value)
         else:
-            fields(value,'var parameter preset call arguments compare left right arithmetic literal type game_type region data_context',path)
-            forms=set(value)&{'var','parameter','preset','call','compare','arithmetic','literal','region'}
+            fields(value,'var parameter preset call arguments compare left right arithmetic literal type game_type region unit point data_context',path)
+            forms=set(value)&{'var','parameter','preset','call','compare','arithmetic','literal','region','unit','point'}
             if len(forms)!=1:fail(path,'expression needs exactly one value form')
             user='literal' in value and isinstance(value['literal'],str)
             if 'data_context' in value and not (user and value.get('type') in {'userfield','userinstance'}):
@@ -238,6 +240,16 @@ class Author:
                         result.append(ET.Element('ValueGameType',Type=value['game_type']))
                 else:
                     result,actual=self.expression(literal,path+'.literal');self.expect(actual,typ,path)
+            elif 'unit' in value or 'point' in value:
+                kind='unit' if 'unit' in value else 'point';ident=str(value[kind])
+                if not re.fullmatch(r'[0-9]+',ident) or int(ident)>2147483647:
+                    fail(path,'placed resource needs a numeric map ID',kind=kind)
+                objects=safe_path(self.root,'Objects')
+                if not objects.is_file():fail(path,'placed resource file is missing',kind=kind)
+                tag='ObjectUnit' if kind=='unit' else 'ObjectPoint'
+                found=[o for o in ET.fromstring(objects.read_bytes()).findall(tag) if o.get('Id')==ident]
+                if len(found)!=1:fail(path,'placed resource ID missing or ambiguous',kind=kind,id=ident)
+                typ=kind;result=[ET.Element('ValueType',Type=kind),ET.Element('ValueId',Id=ident)]
             elif 'region' in value:
                 from .spatial import inspect_spatial
                 regions=inspect_spatial(self.root,'regions')['regions']
@@ -867,9 +879,11 @@ class Author:
 
 
 def plan_author(root,spec,mods_dir=None):
-    fields(spec,'version request_id expected_fingerprint library locale declarations triggers edits acceptance', 'spec')
+    fields(spec,'version request_id expected_fingerprint library locale declarations triggers edits acceptance catalog_only', 'spec')
     if spec.get('version')!=1 or not isinstance(spec.get('request_id'),str) or not 1<=len(spec['request_id'])<=128:
         fail('spec','version=1 and a stable request_id are required')
+    if not isinstance(spec.get('catalog_only',False),bool):
+        fail('catalog_only','catalog_only must be a boolean')
     target=target_for(root,mods_dir)
     if target.problems:fail('spec','dependency context incomplete',diagnostics=target.problems)
     before=fingerprint(target)
@@ -884,6 +898,8 @@ def plan_author(root,spec,mods_dir=None):
     target.refresh()
     if target.problems or fingerprint(target)!=before:fail('expected_fingerprint','规划期间输入变化，请重新读取目标节点')
     result.update(inputs=inputs(target),fingerprint=before)
+    if spec.get('catalog_only'):
+        result['catalog_only']=True
     return result
 
 
@@ -911,7 +927,8 @@ def validate_candidate(service,project_id,root,planned,mods_dir):
         runtime_root=folder.parent/'runtime'
         def record(self,pid):return {},folder
     try:
-        build=generate(CopyService(),project_id,mods_dir)
+        options={'catalog_only':True} if planned.get('catalog_only') else {}
+        build=generate(CopyService(),project_id,mods_dir,**options)
         checked=check_build(CopyService(),project_id,build['build_id'])
         if checked['status']!='static validation passed':
             raise SC2Error('trigger_author_validation','candidate Galaxy static check failed',diagnostics=checked)

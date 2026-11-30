@@ -8,8 +8,8 @@ Use after local XML work and before calling an implementation done. See also [un
 
 1. Trace the full dependency graph from unit through abilities, weapons, effects, behaviors, validators, requirements, movers, turrets, actors, models, sounds, buttons, and localization.
 2. Verify every referenced custom or inactive-source ID exists in the active dependency chain or project mod catalogs.
-3. Add `ObjectStrings.txt` `Name` plus `EditorPrefix` or `EditorSuffix` for every new catalog object.
-4. Add `GameStrings.txt` entries only for player-facing text, anchored through real XML fields (`Name`, `Tooltip`, `Description`, button faces, upgrade effect references).
+3. Verify that Data Editor metadata and confirmed editor-only labels resolve in `ObjectStrings.txt`.
+4. Verify that player text resolves in `GameStrings.txt` through the effective Catalog field or reference, including button faces and upgrade effect references. Use the [localization rules](../localization.md#choose-the-file-by-use) to check shared key patterns.
 5. Avoid inactive/co-op-only button faces and helper UI records unless the exact ID is present in active dependencies.
 6. Patch the actual command-card layers and inherited button indices the campaign structure opens; hide inherited vanilla buttons with requirements or `removed="1"` where needed.
 7. Use active campaign button faces for universal commands (Attack, Stop, Hold Position, Patrol, Rally).

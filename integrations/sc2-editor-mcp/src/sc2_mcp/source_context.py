@@ -23,7 +23,7 @@ from .catalog import _CATALOGS
 from .errors import SC2Error
 from .storage import file_lock, guard_absolute_path, map_files
 
-PARSER_VERSION = "source-context-4"
+PARSER_VERSION = "source-context-5"
 RULES_VERSION = "catalog-rules-1"
 
 
@@ -589,7 +589,7 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
                 "dependencies": values, "resolved_dependencies": [], "metadata_source": str(metadata) if metadata else key + "!DocumentInfo",
                 "metadata_complete": metadata_complete, "cache_readonly": source_kind != "component"}
         node["build_identity"] = "selected_casc_build" if source_kind == "casc" else "component_fingerprint_only"
-        if source_kind == "component" and install and actual.is_relative_to(install):
+        if source_kind in {"component", "mpq"} and install and actual.is_relative_to(install):
             relative = actual.relative_to(install).as_posix()
             node["build_identity"] = _official_install_component(actual, install, published)
             node["install_relative"] = relative
@@ -597,10 +597,6 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
                 unknown.append({"code": "installation_component_build_unverified", "path": str(actual), "relative": relative})
             elif node["build_identity"] == "unrecognized":
                 unknown.append({"code": "installation_component_unrecognized", "path": str(actual), "relative": relative})
-        elif actual and install and actual.is_relative_to(install):
-            # An archive stored under the install, active or not, stays unverified.
-            node["build_identity"] = "unknown_install_component"
-            unknown.append({"code": "installation_component_build_unverified", "path": str(actual)})
         if source_kind == "official_cache":
             node["dependency_evidence"] = meta["dependency_evidence"]
             node["build_identity"] = "verified_official_cache"
@@ -629,7 +625,7 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
                 # neither identity nor remote version equality is established.
                 local_node = nodes_by_key.get(target_key) or {}
                 local_component = (target is not None and target_key in components
-                                   and local_node.get("source_kind") == "component"
+                                   and local_node.get("source_kind") in {"component", "mpq"}
                                    and local_node.get("metadata_complete") is True
                                    and local_node.get("build_identity") == "component_fingerprint_only")
                 if local_component and "bnet" in parts:

@@ -1,6 +1,13 @@
 # GUI behavior when adapting a campaign map
 
-Use when adding mission objects, replacing a side objective or organizing a large inherited GUI tree. Follow the [entry skill](../SKILL.md) for dependency-aware function signatures and generated-source boundaries. The [terrain composition workflow](../../sc2-terrain-editing/references/map-adaptation.md) owns physical layout and occupancy.
+Use when designing an optional objective, adding mission objects, changing placement tied to a mission event or organizing an inherited GUI tree. Follow the [entry skill](../SKILL.md) for dependency-aware function signatures and generated-source boundaries. The [terrain composition workflow](../../sc2-terrain-editing/references/map-adaptation.md) owns physical layout and occupancy.
+
+## Design optional objectives around the challenge
+
+1. Inspect the current map and its active challenge branch. Identify which enemies, events, routes or spaces the challenge adds or changes, and when the objective becomes available or closes. Record the source for each design decision.
+2. Describe what alerts the player, what choice the objective adds to the mission, and what the player does to earn the reward. For biomass recovered from a machine, identify the biological material it carries or contains and how the player learns about it. Keep an existing objective when it already fits the challenge. For a new unit or interaction, state which assets, data or GUI behavior need to be made.
+3. For a batch, develop one representative mission first. List the distinct challenge hook, player choice and reward source for the other maps before implementing the batch. Keep the map-specific design and reward amounts in the project materials.
+4. In the test plan and handoff, name every affected release map and give each its own checks for the discovery cue, the opportunity to act and its cutoff, and reward settlement after completing the objective. Record unrun maps and checks as pending, including when a representative mission is tested first.
 
 ## Preserve the inherited story
 
@@ -9,6 +16,12 @@ Identify the original initialization, main cutoff, defeat, cinematic setup/clean
 Inspect both event-driven and explicit execution paths to retired triggers. Disabling an event trigger does not establish that an explicit execution can no longer run its body. Remove or redirect conflicting active calls and disconnected expression nodes deliberately, keeping a recoverable record. Inspect generic loops too: the local rescue work found an inherited civilian cheer loop issuing stop orders that could compete with new movement.
 
 **Integration check:** the original story still has its entry/exit and skip paths, replaced rewards cannot also fire, and the added workers stop at the defined mission cutoff.
+
+## Check first entry after placement changes
+
+When a spawn point or event region moves, use the same working copy to compare the actual starting position and intended approach against the bound region. Trace when the unit is placed, when the entry event is enabled, which units can qualify and when once-only state is set. If the unit starts inside and the event expects a crossing, fix the placement or region boundary so the intended approach produces that crossing. Follow the mission's opening behavior and preserve a valid entry path.
+
+For a line meant to play once on the first entry, observe three steps in game. Wait outside after the opening and expect zero plays. Enter along the normal path and expect one play. Leave and re-enter and expect zero additional plays. Record the static position and event checks separately from observed playback.
 
 ## Model physical interactions as explicit states
 

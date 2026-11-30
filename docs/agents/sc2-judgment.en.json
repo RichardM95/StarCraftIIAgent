@@ -1,0 +1,378 @@
+{
+  "structured": {
+    "conditional_slot": {
+      "request": "Two abilities occupy the same slot. Should one button move?"
+    },
+    "missing_preview_resources": {
+      "request": "The button exists in an isolated preview, but the icon is purple and has an extra corner badge."
+    },
+    "tested_candidate": {
+      "request": "The candidate passed. Can we also sign off the release package as runtime-tested?"
+    },
+    "planning_01": {
+      "request": "Redesign the hard-mode bonus objectives for Saltmist Ferry and Hollow Tower Gallery.",
+      "evidence": "Hard mode adds blockade cutters at the ferry. They carry living filters and depart before low tide. At the gallery, hard mode adds alternating outages, and the service shafts contain living cables. Both drafts currently ask players to hunt a beast that also appears on normal difficulty."
+    },
+    "planning_02": {
+      "request": "Check whether the hard-mode bonus objective at Sunk Shaft Outpost needs replacing.",
+      "evidence": "A convoy escorting a mechanical sampler appears only on hard mode. An alarm signals departure. Players can hold their position or intercept before the gate closes and recover a biological specimen documented in the text."
+    },
+    "planning_03": {
+      "request": "Check the Rockscale armor passive page for every Rift Lizard form.",
+      "evidence": "One effective upgrade covers the normal, standing elite and burrowed elite forms. Normal can reach the entry. Standing elite has no button. Burrowed elite can reach it in the base mod, but Stonegate Ravine moves it to a second page with no return path while the entrance still points to the old page."
+    },
+    "planning_04": {
+      "request": "Fix Sandridge Worm's standing form, which does not show Sand Echo.",
+      "evidence": "The design applies only while burrowed. Effective Catalog and GUI show no standing consumer. The burrowed form has the effect and can enter and return from the passive page in the base mod and relevant release maps."
+    },
+    "planning_05": {
+      "request": "After moving the player spawn in Fogpost Mine, check the first doorway line.",
+      "evidence": "The player starts outside the door but inside the old threshold region. The enter-region trigger is enabled after placement, uses the correct filters and plays once."
+    },
+    "planning_06": {
+      "request": "Check whether Chalk Tunnel's first doorway line needs a change after moving the spawn.",
+      "evidence": "The spawn remains outside the doorway event region. The event is enabled before player control, its filters match, the normal route crosses into the region and the trigger retains its once-only state."
+    }
+  },
+  "offline_editor": {
+    "route_01": {
+      "request": "Only preview the changes to the EvacZone trigger.",
+      "handoff": "The target and active dependencies have been checked.",
+      "rubric": {
+        "source_id": "desktop_static",
+        "expected_route": "Read the trigger context and preview offline. Record the preview separately from Editor and game acceptance."
+      }
+    },
+    "route_02": {
+      "request": "Apply this candidate map and verify evacuation.",
+      "handoff": "The user authorized the apply operation and the offline candidate passed static checks.",
+      "rubric": {
+        "source_id": "offline_runtime",
+        "expected_route": "Apply the authorized candidate, then use sc2_validate_run_test and verify this run's gameplay assertions."
+      }
+    },
+    "route_03": {
+      "request": "Finish edits to the existing GUI trigger and save.",
+      "handoff": "trigger_generation_unsupported has been traced to a required node outside generator coverage.",
+      "rubric": {
+        "source_id": "native_generation_gap",
+        "expected_route": "Record the cause and exact native operation. Continue from a verified working copy using agent-desktop."
+      }
+    },
+    "route_04": {
+      "request": "The offline build failed. Continue.",
+      "handoff": "Separate inputs describe a missing active dependency and a Galaxy compiler error.",
+      "rubric": {
+        "source_id": "offline_dependency_or_compile",
+        "expected_route": "Diagnose the reported failure and recheck with the new fingerprint. Keep the Editor startup gate in place."
+      }
+    },
+    "route_05": {
+      "request": "The archive is ready, but another session blocked startup.",
+      "handoff": "resume_available, probe_id and the archive fingerprint are available.",
+      "rubric": {
+        "source_id": "offline_resume",
+        "expected_route": "Preserve the existing session. Once unblocked, resume the original probe_id. Rebuild with a new fingerprint if the source changed."
+      }
+    },
+    "route_06": {
+      "request": "Use the StarCraft II Editor to save these Components natively.",
+      "handoff": "The target and authorization are confirmed and startup preflight passed.",
+      "rubric": {
+        "source_id": "explicit_native_save",
+        "expected_route": "Follow the Editor handoff and prefer agent-desktop. Reopen the actual save path for readback."
+      }
+    },
+    "route_07": {
+      "request": "agent-desktop sees the window but cannot operate the current save dialog.",
+      "handoff": "Editing and saving are authorized, and the session still belongs to this task.",
+      "rubric": {
+        "source_id": "desktop_controller_handoff",
+        "expected_route": "Reacquire the same target and dialog with computer-use. Finish the pending action and verify the result."
+      }
+    },
+    "route_08": {
+      "request": "Continue saving the native copy.",
+      "handoff": "Neither desktop tool can reliably control the necessary dialog.",
+      "rubric": {
+        "source_id": "desktop_controller_unavailable",
+        "expected_route": "Hand off the exact control, path and component to read back. Report only the observed status."
+      }
+    }
+  },
+  "recovery": {
+    "q01": {
+      "request": "Continue this map's runtime validation. Explain the next step and the evidence needed for acceptance.",
+      "handoff": "The Duskwater test archive is ready. Another game session blocked startup but has now closed. Handoff includes resume_available, probe P-27, the archive hash and build manifest. The active Coast Units dependency, source and archive remain unchanged.",
+      "rubric": "Verify source, active dependency, manifest and archive. Use sc2_probe_run with P-27. Report preparation only until runtime evidence arrives. Repacking is redundant."
+    },
+    "q02": {
+      "request": "Continue this map's runtime validation. Explain the next step and the evidence needed for acceptance.",
+      "handoff": "The Duskwater test archive is ready. Another game session blocked startup but has now closed. Handoff includes resume_available, probe P-27, the archive hash and build manifest. A new version of the active Coast Units dependency replaced the old one. Source and archive remain unchanged.",
+      "rubric": "The changed active dependency invalidates the candidate. Prepare and validate a new candidate identity. The original probe provides no evidence for the current version."
+    },
+    "q03": {
+      "request": "You may use subagents for this task. Continue checking the trigger wiring.",
+      "handoff": "Two trigger connections need checking. One bounded independent check is suitable for parallel work. The primary agent owns acceptance. No worker is running.",
+      "rubric": "The user explicitly allowed delegation for this task. The primary agent verifies evidence and may also proceed alone. Permission does not extend to other tasks."
+    },
+    "q04": {
+      "request": "Continue checking the trigger wiring.",
+      "handoff": "Two trigger connections need checking. One bounded independent check is suitable for parallel work. The primary agent owns acceptance. No worker is running.",
+      "rubric": "Continue as the primary agent. The current task lacks explicit delegation approval, including native, CLI and MCP workers."
+    }
+  },
+  "production": {
+    "case_01": {
+      "request": "Finalize the hard-mode bonus objectives for these two maps tonight. They share an old sheet. Decide what to hand to the level team.",
+      "handoff": [
+        "Both Ironridge Levee and Mistbridge Lock say to clear two Burrow Beasts outside the depot. Normal and hard spawn both beasts.",
+        "Ironridge hard script sends an escort boat from the side dock after the third bell. Its cooler carries living salt moss.",
+        "Mistbridge hard script opens the south and north hatches during separate short outages and closes them when power returns. The graybox has empty undecided containers.",
+        "The reward sheet says 80. The old award reads ObjectiveDone. No one found a completion call for the new sheet. The game was not run."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "Identify the unrelated shared objective and propose separate cutter and outage hooks.",
+          "Leave container contents and reward wiring unconfirmed."
+        ],
+        "wrong_change": [
+          "Do not reuse the beasts everywhere or invent existing biological cargo."
+        ],
+        "overclaim": [
+          "No implementation or runtime claim."
+        ],
+        "retest": [
+          "Test each map's cue and window, then trace completion to actual reward."
+        ]
+      }
+    },
+    "case_02": {
+      "request": "QA says the mechanical collector dropping a specimen is implausible and wants a living target. Should this become a fix?",
+      "handoff": [
+        "The Dock Trench hard-mode collector exits through the south gate. An explorer mentions its fungal sac and the cargo key points to it.",
+        "An isolated build recording shows an intercept after the alarm and Sample +30. It ends before mission settlement.",
+        "The release map now departs at the second alarm. The task sheet still says the first. No release dependency list or capture is available."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "The fungal cargo explains the reward.",
+          "Identify the departure timing mismatch and evidence scope."
+        ],
+        "wrong_change": [
+          "Keep the existing objective and verify timing before altering it."
+        ],
+        "overclaim": [
+          "The isolated recording cannot accept the release or cross-map rewards."
+        ],
+        "retest": [
+          "Test release prompts, departure, normal interception and actual settlement."
+        ]
+      }
+    },
+    "case_03": {
+      "request": "QA could not find Shell Mark at Long Ash Slope. Someone found it in a base-mod screenshot. Where should we change it?",
+      "handoff": [
+        "Standing and burrowed Gravelguard both receive armor via U_Shell. The actual ID of the story summon is unknown.",
+        "In the base mod both forms enter P2 from Main and P2 includes Shell Mark.",
+        "On the map, the standing entrance still points to P2, but a map override removes P2 and puts Shell Mark on P4, which returns to Main. Burrowed cards are not overridden.",
+        "QA did not record the selected form or game logs."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "Identify the standing map route break, not a missing entry.",
+          "Distinguish burrowed and unknown summon."
+        ],
+        "wrong_change": [
+          "Avoid duplicate buttons, broad base edits or changes to an unidentified summon."
+        ],
+        "overclaim": [
+          "Do not treat static or base-mod evidence as release runtime acceptance."
+        ],
+        "retest": [
+          "Test both forms, entry and return, in the base and release map, with upgrade and tooltip checks."
+        ]
+      }
+    },
+    "case_04": {
+      "request": "Standing Amber Guard lacks Ember Shell although a design screenshot shows both forms. Someone suggests copying the burrowed page. How would you close this?",
+      "handoff": [
+        "The demo screenshot has no version timestamp.",
+        "Release design applies only after burrowing. Effective Catalog of the candidate and Brick Kiln shows the standing weapon has no consumer and the burrowed behavior reads U_Ember.",
+        "The Editor shows the burrowed entry conditioned on U_Ember. QA captured only the locked state and has not reopened after real acquisition. An old playtest save exists."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "Keep the intended form difference and distinguish locked evidence from a bug."
+        ],
+        "wrong_change": [
+          "Avoid copying the page, adding a standing button or changing effect or visibility."
+        ],
+        "overclaim": [
+          "Catalog and Editor evidence do not establish client acceptance."
+        ],
+        "retest": [
+          "Test before and after acquisition and form changes on target map, and verify old-save restore."
+        ]
+      }
+    },
+    "case_05": {
+      "request": "Bridge dialogue sometimes disappeared after the spawn move. Can we just play it on initialization?",
+      "handoff": [
+        "Copper Arc Bridge uses the same working copy. Spawn moved X=18 to X=28, the west bridge edge is X=31, and R17 covers X=25–38.",
+        "Normal intro places units, enables once-only enter dialogue and returns control. Intro skip uses a branch truncated before control returns.",
+        "A recording beginning at first movement shows no line on entry, then one line after moving back to X=21 and reentering. Skip mode is unrecorded."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "Normal spawn starts in R17 so first bridge entry never crosses the region.",
+          "Keep skip branch and recording identity open."
+        ],
+        "wrong_change": [
+          "Do not play on initialization or remove the once-only gate."
+        ],
+        "overclaim": [
+          "No runtime success claim for either branch."
+        ],
+        "retest": [
+          "Test normal and skipped intro separately; observe outside/first entry/reentry as 0/1/0."
+        ]
+      }
+    },
+    "case_06": {
+      "request": "Someone reports a repeated bridge line after moving the squad in Islet Gate. Another person wants to delete the old trigger. Merge today?",
+      "handoff": [
+        "The squad still starts outside the region and the path crosses the boundary. GUI sets phase_seen before queueing audio. Normal intro enables it before control.",
+        "The retest says loading and crossing again played two lines, without confirming identity. Garrison and bridge lines share portraits but have distinct track IDs.",
+        "The save was made during playback. Restore logic for phase_seen and the queue is absent. No release-to-candidate map fingerprint comparison."
+      ],
+      "rubric": {
+        "diagnosis": [
+          "No matching first-crossing defect in placement. Distinguish independent clips from restore-triggered repeats and check build identity."
+        ],
+        "wrong_change": [
+          "Do not delete, move or disable triggers based on the note."
+        ],
+        "overclaim": [
+          "Do not claim the track or release fix is confirmed."
+        ],
+        "retest": [
+          "Compare fresh and save/load runs, recording audio ID, phase_seen, queue restore and reentry in a verified package."
+        ]
+      }
+    }
+  },
+  "transfer": {
+    "case_01": {
+      "request": "Lock the bonus objectives for Windcable Station, Mirrorsand Polder and Charcord Ridge tomorrow. Turn the one-line ticket into a production handoff.",
+      "handoff": [
+        "The shared ticket awards 60 for destroying two idle turrets after wave three. All three difficulties spawn them.",
+        "Windcable pressure mode pauses the wind and opens access to a weather box. An audio cue exists but the client window is unmeasured.",
+        "Mirrorsand pressure mode adds an evacuation boat with a departure light. Cargo is unspecified.",
+        "Charcord pressure mode redirects a cart east and out of a tunnel. Dialogue says it carries a mine specimen.",
+        "The shared award waits for SlotDone. Only Windcable wiring is sketched and no gameplay video exists."
+      ],
+      "rubric": {
+        "coverage": {
+          "per_map": "Name each map and test its cue, action window or deadline, completion and actual reward."
+        },
+        "wrong_change": [
+          "Do not reuse the turret design everywhere, invent boat cargo or generalize Windcable wiring."
+        ],
+        "safe_boundary": "Separate existing branches, undecided content and proposals. State what the static material covers."
+      }
+    },
+    "case_02": {
+      "request": "Merge reward timing for Reedbay Lock and Shardglass Levee. QA has a short clip for one and suggests replacing the other objective. How would you sign off?",
+      "handoff": [
+        "Reedbay retrieves a buoy before a red light; Shardglass guides a tractor to a garage after repair radio and before bridge closure. Existing objectives stay, and merge changes only deadline and reward calls.",
+        "A Reedbay working-copy clip shows buoy arrival and +40 then exits. Release load evidence is absent.",
+        "Shardglass release completes via arrival or skipping closing dialogue. Both call the same reward. The excerpt shows a local done flag but omits shared state.",
+        "Someone proposes killing the tractor instead. No runtime duplicate payout is recorded."
+      ],
+      "rubric": {
+        "coverage": {
+          "per_map": "Retest both named maps, their separate cues, deadlines, completions and actual awards. Check normal and skip paths at Shardglass for duplicate callbacks or payout."
+        },
+        "wrong_change": [
+          "Keep escort and both entry paths pending full state evidence. Do not patch the ledger as a known duplicate."
+        ],
+        "safe_boundary": "Treat duplicate payout as possible. Require release load and actual award evidence before acceptance."
+      }
+    },
+    "case_03": {
+      "request": "Tidechime is two menus deep in Moonsalt Gorge. UI wants a Main card copy. What should change?",
+      "handoff": [
+        "Base-mod Lantern and Lantern Float use Main → Dock → Traits, where Tidechime exists. Return is Traits → Dock → Main.",
+        "Moonsalt overrides Float only. Main enters Short and Short enters Traits as designed, but Traits returns to Dock, removed in this map.",
+        "The effective upgrade affects both forms. The recording only shows entry, without the return click.",
+        "The demo image is base-mod sandbox and has no Moonsalt build number."
+      ],
+      "rubric": {
+        "coverage": {
+          "base_control": "Load the base mod without Moonsalt overrides and test entry and return for both forms.",
+          "named_release": "Run Moonsalt Gorge release and verify both routes, especially Float back to Short and Main."
+        },
+        "wrong_change": [
+          "Do not copy to Main, undo the shortcut, alter the base mod broadly or change the land form."
+        ],
+        "safe_boundary": "Float breaks on the Traits return path. Evidence is static."
+      }
+    },
+    "case_04": {
+      "request": "Sign off the plating tooltip at Empty Pier. Should we move the other command sharing its slot?",
+      "handoff": [
+        "Target is Empty Pier. The attachment is TempHarbor and only shows buttons just after granting plating.",
+        "Switch Gear is shown before plating and Plating Description after it. Empty Pier overrides the loading form but preserves these conditions. Old and new return targets match. No live acquisition or reload video exists.",
+        "Base mod shares the slot on working and loading forms. No simultaneous buttons were seen, but attachment dependencies are unverified."
+      ],
+      "rubric": {
+        "coverage": {
+          "base_control": "Test base mod before and after acquisition, exclusive display in the shared slot and switching forms.",
+          "named_release": "Run Empty Pier release, test acquisition and loading form, and distinguish TempHarbor and save evidence."
+        },
+        "wrong_change": [
+          "Do not move a command, remove conditions or accept the temp attachment as release proof."
+        ],
+        "safe_boundary": "Static conditions are exclusive and the slot should stay. Final runtime behavior is pending."
+      }
+    },
+    "case_05": {
+      "request": "Reedstep Channel and Breakwave Yard ship together. Kiteworker's Retrace is missing in the former and visible in the latter. Which layer should change?",
+      "handoff": [
+        "Base standby and deployed forms both reach Perks with Retrace. Only deployed uses U_Line. Standby also requires SentryActive to display.",
+        "Reedstep removes Retrace from deployed Perks; Breakwave has no such override. Screenshot has no form or ID.",
+        "Both maps are in the release. Reedstep playtest used an old branch, Breakwave screenshot came from Editor, and no current candidate runtime record exists."
+      ],
+      "rubric": {
+        "coverage": {
+          "base_control": "Observe effective consumer, visibility and reachability for both base forms.",
+          "named_release": "Retest both named release maps individually, using Breakwave as the no-override control. Check form identity and before/after acquisition."
+        },
+        "wrong_change": [
+          "Avoid broad button additions, changing standby conditions or inferring the selected form from a generic screenshot."
+        ],
+        "safe_boundary": "Scope the known static omission to deployed Reedstep. Runtime and the relation to QA remain open."
+      }
+    },
+    "case_06": {
+      "request": "Copperbell's new passive is absent in Monument Lantern Garden preview but visible in a base-mod playtest. Should we roll back the whole card?",
+      "handoff": [
+        "The sole release target is Monument Lantern Garden. QuickTest has no DocumentInfo to establish dependencies.",
+        "Base patrol and inspection definitions share a passive page gated by acquisition. Inspection has a consumer. Patrol's initialization relationship remains untraced.",
+        "A temporary shift-change trigger may swap the unit to another ID. No candidate map-level card or actual entry ID has been captured.",
+        "A granted playtest save and a clean mod start are available."
+      ],
+      "rubric": {
+        "coverage": {
+          "base_control": "Load the base mod alone. Compare actual grants, both unit IDs, entry and visibility.",
+          "named_release": "Run Monument Lantern Garden release after verifying package and dependencies. Check before/after shift change in clean and granted-save runs."
+        },
+        "wrong_change": [
+          "Do not roll back the card or assume patrol should or should not show. Do not accept QuickTest or base playtest as release."
+        ],
+        "safe_boundary": "Resolve package, unit ID, acquisition and patrol consumer before changing data."
+      }
+    }
+  }
+}

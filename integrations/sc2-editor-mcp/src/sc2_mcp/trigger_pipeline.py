@@ -63,6 +63,36 @@ def controlled_files(target, skip_generated=False):
     return files,sources
 
 
+def registered_include_headers(target, files, *, catalog_only=False):
+    """Only registered, include-only GUI CustomScript declarations supply headers."""
+    found=[]
+    for document in target.documents:
+        if catalog_only and document.component!=target.path:
+            continue
+        containers=[(document.root.find('Root'),'')]
+        containers.extend((x.find('Root'),x.get('Id','')) for x in document.root.findall('Library'))
+        seen=set()
+        while containers:
+            node,library=containers.pop()
+            if node is None:continue
+            for ref in node.findall('Item'):
+                key=(ref.get('Library',library),ref.get('Type'),ref.get('Id'))
+                if key in seen:continue
+                seen.add(key);element=document.elements.get(key)
+                if element is None or element.find('Disabled') is not None:continue
+                if key[1]=='Category':containers.append((element,key[0]))
+                elif key[1]=='CustomScript':
+                    code=element.findtext('ScriptCode','')
+                    lines=[s.strip() for s in code.splitlines() if s.strip()]
+                    includes=[re.fullmatch(r'include\s+"([^"\r\n]+)"',s) for s in lines]
+                    if not lines or not all(includes):continue
+                    for match in includes:
+                        path=match.group(1).replace('\\','/').lower().removesuffix('.galaxy')+'.galaxy'
+                        if path not in files:raise SC2Error('trigger_include_missing','registered GUI include missing',path=path)
+                        if path not in found:found.append(path)
+    return found
+
+
 def native_supplement(target, files):
     """GUI-derived typing for known gaps, ONLY for static analysis.
 
@@ -107,8 +137,11 @@ def native_supplement(target, files):
     return '\n'.join(lines)+'\n',evidence
 
 
-def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_seconds=5, runtime_smoke=False):
+def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_seconds=5, runtime_smoke=False,
+             gameplay_probe=None, catalog_only=False):
     _,root=service.record(project_id)
+    if catalog_only and root.suffix.casefold()!='.sc2map':
+        raise SC2Error('catalog_probe_map_required','Catalog-only trigger generation requires an explicit map.')
     target=target_for(root,mods_dir)
     files,sources=controlled_files(target,skip_generated=True)
     external=[];official_headers=[];official_init=[]
@@ -117,7 +150,7 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     order={str(p).casefold():i for i,p in enumerate(ordered)}
     for d in sorted(target.documents,key=lambda d:order.get(str(d.component).casefold(),0)):
         meta=target.graph['nodes'].get(str(d.component).casefold(),{})
-        if d.standard and d.standard!='Ntve' and meta.get('origin')=='casc':
+        if not catalog_only and d.standard and d.standard!='Ntve' and meta.get('origin')=='casc':
             relative=d.path.relative_to(d.component).as_posix().lower()
             if relative.startswith('base.sc2data/'):relative=relative[len('base.sc2data/'):]
             script=str(Path(relative).with_suffix('.galaxy')).replace('\\','/')
@@ -128,9 +161,11 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     entry='agentgenerated.galaxy'
     # Core natives are engine-provided declarations, not GUI-generated wrappers.
     headers=[p for p in ('triggerlibs/natives_missing.galaxy','triggerlibs/nativelib.galaxy') if p in files]+official_headers
+    headers.extend(p for p in registered_include_headers(target,files,catalog_only=catalog_only) if p not in headers)
     from .trigger_bindings import Bindings
     bindings=Bindings(target,files,headers)
-    generated=Generator(target,external,bindings).generate(proof_token=proof_token, sample_seconds=sample_seconds, runtime_smoke=runtime_smoke)
+    generated=Generator(target,external,bindings,catalog_only=catalog_only).generate(proof_token=proof_token, sample_seconds=sample_seconds,
+                                                            runtime_smoke=runtime_smoke, gameplay_probe=gameplay_probe)
     supplement,evidence=native_supplement(target,files)
     if evidence:
         files['agent_native_supplement.galaxy']=supplement
@@ -154,9 +189,15 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
               'compile_only_files':['agent_native_supplement.galaxy'] if evidence else [],
               'runtime_marker':'GUI_OFFLINE_EXEC_'+proof_token if proof_token else None,
               'runtime_smoke':runtime_smoke,'status':'generated; compiler check pending'}
+    if catalog_only:
+        manifest['script_scope']='catalog_only'
     write_json(folder/'manifest.json',manifest)
     (folder/'AgentGenerated.galaxy').write_text(files[entry],encoding='utf-8')
-    return {'build_id':folder.name,'manifest':str(folder/'manifest.json'),'complete':True,'status':manifest['status'],'runtime_marker':manifest['runtime_marker']}
+    result={'build_id':folder.name,'manifest':str(folder/'manifest.json'),'complete':True,
+            'status':manifest['status'],'runtime_marker':manifest['runtime_marker']}
+    if catalog_only:
+        result['script_scope']='catalog_only'
+    return result
 
 
 def check_build(service,project_id,build_id):
@@ -165,13 +206,14 @@ def check_build(service,project_id,build_id):
     p=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/build_id/'manifest.json')
     manifest=json.loads(p.read_text('utf-8'))
     if manifest['root']!=str(root) or not manifest['complete']:raise SC2Error('galaxy_build_invalid','incomplete or foreign build')
+    from sc2_components import component_path
     for path,record in manifest.get('resources',{}).items():
-        if not Path(path).is_file() or digest(Path(path).read_bytes())!=record['sha256']:
+        if not component_path(path).is_file() or digest(component_path(path).read_bytes())!=record['sha256']:
             raise SC2Error('galaxy_build_stale','resource input changed',path=path)
     for path,record in manifest['inputs'].items():
-        if digest(Path(path).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','GUI input changed',path=path)
+        if digest(component_path(path).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','GUI input changed',path=path)
     for record in manifest['scripts'].values():
-        if digest(Path(record['path']).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','script input changed',path=record['path'])
+        if digest(component_path(record['path']).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','script input changed',path=record['path'])
     current=target_for(root,manifest['mods_dir'])
     _,sources=controlled_files(current,skip_generated=manifest.get('script_collection')=='gui_inputs')
     if current.problems or current.inputs!=manifest['inputs'] or sources!=manifest['scripts']:
@@ -180,7 +222,7 @@ def check_build(service,project_id,build_id):
                        declarations=manifest.get('compile_only_files',()))
     current.refresh()
     for path,record in manifest.get('resources',{}).items():
-        if not Path(path).is_file() or digest(Path(path).read_bytes())!=record['sha256']:
+        if not component_path(path).is_file() or digest(component_path(path).read_bytes())!=record['sha256']:
             raise SC2Error('galaxy_build_stale','resource input changed during check',path=path)
     _,after=controlled_files(current,skip_generated=manifest.get('script_collection')=='gui_inputs')
     if current.problems or after!=manifest['scripts']:raise SC2Error('galaxy_build_stale','input changed during check')

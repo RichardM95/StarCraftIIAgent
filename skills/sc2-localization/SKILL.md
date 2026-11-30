@@ -1,11 +1,11 @@
 ---
 name: sc2-localization
-description: StarCraft II localization files (GameStrings.txt, ObjectStrings.txt, TriggerStrings.txt) for the selected project. Use when adding or fixing player-facing text, Data Editor display names, trigger display names, or string anchors. Covers file formats, key conventions, XML anchor rules, and automated restoration via audit-gamestrings-anchors.py.
+description: Use when adding or changing StarCraft II catalog names, descriptions, or tooltips, editing localization files, or fixing a player UI, Data Editor, or Trigger Editor string. Covers GameStrings.txt, ObjectStrings.txt, TriggerStrings.txt, and string anchor audits.
 ---
 
 # SC2 Localization & String Anchors
 
-Load for localization-file changes, reported UI text issues, or blank names, wrong prefixes and missing descriptions in the Data Editor. This skill covers development-time keys, anchors and file-format diagnostics; whole-project translation is outside this workspace.
+Use for development-time string keys, references, and file-format diagnostics in the selected project.
 
 ## Files and Reference
 
@@ -13,32 +13,29 @@ Localization files live in `<ModName>.SC2Mod/<locale>.SC2Data/LocalizedData/`.
 
 | File | Purpose and key examples |
 |---|---|
-| `GameStrings.txt` | Player-visible text: `Button/Name/ID`, `Button/Tooltip/ID`, `Unit/Tooltip/ID`, `Upgrade/Name/ID` |
-| `ObjectStrings.txt` | Data Editor text: `Type/Name/ID`, `Type/EditorPrefix/ID`, `Type/EditorDescription/ID` |
+| `GameStrings.txt` | Player-visible text including unit names, descriptions, and tooltips |
+| `ObjectStrings.txt` | Data Editor metadata (`EditorPrefix`, `EditorSuffix`, `EditorDescription`) and confirmed editor-only labels |
 | `TriggerStrings.txt` | Trigger Editor names: `FunctionDef/Name/ID`, `Trigger/Name/ID` |
 | `GameHotkeys.txt` | Localized hotkey bindings and labels; UTF-8 `Key=Value` lines. Preserve intended shortcuts across locales. |
 
 Use [localization.md](../../wiki/implementation/localization.md) for the authoritative file reference and surface-to-anchor mapping. XML authoring belongs to [xml-patterns.md](../../wiki/implementation/xml-patterns.md) and the `sc2-catalog-xml` skill.
 
-## Intake and Restoration Workflow
+## Catalog Text Workflow
 
-1. Identify the exact surface before editing: world hover, selection panel, command-card button, tooltip or editor display. Record its effective localization anchor. Confirm field consumption against the object and current dependency: `Name`, `Tooltip` and `Description` do not consume keys uniformly. An imported diagnostic does not replace this investigation.
+1. For each new or changed unit, ability, upgrade, effect, behavior, or button text, identify where it appears. Check the world hover, selection panel, command-card button, tooltip, or Data Editor as applicable. Confirm the effective field and key against the object and its active dependencies. Use that evidence to decide which table supplies the text.
 2. Inspect the target mod's existing locale folders and project convention. Use the requested runtime locale; if it is unresolved, confirm it with the user before writing. Neither an `enUS` example nor the user's language selects the locale or authorizes migration.
-3. Fix localized values in the appropriate text file when Data Editor text is blank or wrong: player-facing values belong in `GameStrings.txt`, editor display values in `ObjectStrings.txt`. Do not substitute a raw XML text edit for a localization fix.
-4. After every Editor save touching catalog XML, inspect the audit tool's current `--help`, then run restoration against the actual target and locale:
+3. Write player-facing values, including displayed `Unit/Name/ID` values, to `GameStrings.txt`. Write editor metadata and confirmed editor-only names to `ObjectStrings.txt`. Maintain the same key in both files only when project evidence establishes that each table independently needs it. When adding a player-facing string, set the reference in the XML field that consumes it. Reuse valid existing references and same-locale values from active dependencies as applicable.
+4. Before handoff, verify that each affected player display's effective key resolves to the intended value in the target locale. Check indirect references separately. Run the read-only anchor audit against the actual target.
 
    ```powershell
-   python tools/audit-gamestrings-anchors.py --mod-dir "<target>" --locale <actual-locale> --fill
+   python tools/audit-gamestrings-anchors.py --mod-dir "<target>" --locale "<actual-locale>" --ui-language en
    ```
 
-   The tool scans `GameData/*.xml`, checks referenced keys in `GameStrings.txt`, and fills missing values from `ObjectStrings.txt`. Editor migration into `ObjectStrings.txt` does not satisfy runtime references still reading `GameStrings.txt`.
-5. Reopen and review the actual target copy after restoration; a successful write alone does not verify its contents. Review indirect runtime references separately. A zero-error static report does not prove packaged runtime coverage; retain the evidence-stage distinctions required by `AGENTS.md`.
+5. After an Editor save that touches Catalog XML, run the read-only audit again. Confirm that reported keys need restoration for a player display before copying values from `ObjectStrings.txt`. Use `--fill` when all entries it would restore are confirmed. For a mixed report, restore the confirmed entries individually. Review the restored `GameStrings.txt` and rerun the read-only audit. Use the evidence stages defined in [AGENTS.md](../../AGENTS.md) when reporting validation.
 
 ## Catalog Changes and Anchors
 
-For each new or overridden catalog object intended to be readable in the Data Editor, keep `Type/Name/ID` and the project's `Type/EditorPrefix/ID` synchronized in `ObjectStrings.txt` in the same change. Coverage includes `Abil`, `Actor`, `Behavior`, `Button`, `Effect`, `Model`, `Mover`, `Requirement`, `RequirementNode`, `Sound`, `Turret`, `Unit`, `Upgrade`, `Validator` and `Weapon`, including supporting objects.
-
-Player-visible text requires an explicit XML anchor, for example:
+Use the field the display actually reads. A unit's `Description` can reference a `Unit/Tooltip` key or an existing `Button/Tooltip` key.
 
 ```xml
 <CUnit id="MyUnit">
@@ -50,7 +47,26 @@ Player-visible text requires an explicit XML anchor, for example:
 Unit/Tooltip/MyUnit=Player-facing unit description here.
 ```
 
-Without an explicit anchor, Editor save passes may prune or fail to preserve localized player text. Follow the XML references above when authoring anchors; run restoration after the save as described in the workflow.
+An explicit reference helps preserve a new player-facing entry through Editor saves.
+
+## Write Catalog References and Player Text Together
+
+With `sc2_catalog_patch`, include `game_strings` in a `set` or `create` operation to preview the XML reference and its text in the same candidate. Supply the string key as the Catalog field value and the text for each registered GameText locale.
+
+```json
+{
+  "operation": "set",
+  "catalog": "Unit",
+  "object_id": "MyUnit",
+  "field_path": "Name",
+  "value": "Unit/Name/MyUnit",
+  "game_strings": {
+    "Name": {"zhCN": "巡逻无人机", "enUS": "Patrol Drone"}
+  }
+}
+```
+
+For `create`, use the same field names in `fields` and `game_strings`. Supported fields are `Name`, `Tooltip`, and `Description`. The tool uses the actual key from the field, including a `Button/Tooltip/...` key in a unit description. Review the candidate and apply it through the normal Catalog transaction.
 
 ## Optional KSP Diagnostics
 
@@ -71,4 +87,7 @@ When fixing lines, split at the first `=` and preserve subsequent `=` characters
 ## Text Preservation and Writing
 
 - Preserve source meaning, placeholders, markup and tone when translating existing text. Keep terminology consistent across localization files and UI-facing strings.
-- Before creating new text, ask for project templates or reference examples: nearby keys, faction voice, UI wording, tooltip patterns or comparable strings. If none are available, identify the text as a best-effort draft and use neutral, concise SC2-style wording.
+- When writing or revising player-facing descriptions, follow the [data naming and player text skill](../sc2-data-naming-and-text/SKILL.md).
+- Before creating new text, ask for project templates or reference examples such as nearby keys, faction voice, UI wording, or comparable strings. If none are available, identify the text as a best-effort draft in the handoff.
+
+A Components map can inherit all Catalog data. When the local Catalog audit reports that no local GameData applies, check the actual changed string table and consumer (for example, the trigger ID and its TriggerStrings key). Do not create a GameData directory to satisfy the audit.

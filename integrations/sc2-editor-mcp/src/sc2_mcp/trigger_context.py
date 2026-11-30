@@ -230,12 +230,11 @@ def context(service, project_id, selection=None, query=None, topic=None, depth=1
                    'local_graph_total':len(c.get('local_graph',[])),
                    'compatibility':'resource rebinding and active dependency validation required'}
                   for c in cases['cases'] if c['mechanism']==topic][:limit]
-    target.refresh()
+    library_report=target.libraries()
     if target.problems:
         raise SC2Error('trigger_context_stale','source changed while reading',diagnostics=target.problems)
     if before!=inputs(target):
         raise SC2Error('trigger_context_stale','source changed while reading; reread selected nodes')
-    library_report=target.libraries()
     library_summary={'status':library_report['status'],'problems':library_report['problems'],
         'libraries':[{k:v for k,v in item.items() if k in {'library','source','sha256','source_class','origin'}}
                      for item in library_report['libraries']]}

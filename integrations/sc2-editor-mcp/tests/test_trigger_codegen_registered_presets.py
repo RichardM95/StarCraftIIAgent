@@ -23,6 +23,7 @@ def _register(t, place):
     t.doc.standard = False            # not in {'Ntve'}, so generate() traverses it
     t.doc.root = E.Element('TriggerData')
     t.doc.component = Path('.')
+    t.path = t.doc.component
     t.documents = [t.doc]
     t.graph = {'loading_order': []}
     root = E.SubElement(t.doc.root, 'Root')

@@ -8,7 +8,7 @@ from sc2_mcp.trigger_pipeline import target_for
 from test_trigger_pipeline import gui_target
 
 
-def setup(tmp_path):
+def author_case(tmp_path):
     root, mods = gui_target(tmp_path)
     fixtures = Path(__file__).parent/'fixtures/trigger-pipeline'
     lib = mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs'
@@ -34,7 +34,7 @@ def spec(root, mods):
 
 
 def test_context_reports_local_order_scope_strings_and_sources(tmp_path):
-    service,root,mods=setup(tmp_path)
+    service,root,mods=author_case(tmp_path)
     result=context(service,'test',selection=['','Trigger','10000001'],depth=3,mods_dir=str(mods))
     assert result['nodes'][0]['category_path']==[]
     assert result['nodes'][0]['children'][0]['role']=='Event'
@@ -44,9 +44,27 @@ def test_context_reports_local_order_scope_strings_and_sources(tmp_path):
     assert result['dependency_fingerprints']
 
 
+def test_context_rejects_edit_during_library_summary(tmp_path, monkeypatch):
+    service, root, mods = author_case(tmp_path)
+    target = target_for(root, str(mods))
+    libraries = target.libraries
+
+    def edit_then_read_libraries():
+        with (root / 'Triggers').open('ab') as stream:
+            stream.write(b'\n')
+        return libraries()
+
+    from sc2_mcp import trigger_context
+    monkeypatch.setattr(target, 'libraries', edit_then_read_libraries)
+    monkeypatch.setattr(trigger_context, 'target_for', lambda *args: target)
+    with pytest.raises(SC2Error) as error:
+        context(service, 'test', mods_dir=str(mods))
+    assert error.value.code == 'trigger_context_stale'
+
+
 def test_highlevel_generates_independent_typed_gui_without_ids(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    service,root,mods=setup(tmp_path)
+    service,root,mods=author_case(tmp_path)
     request=spec(root,mods)
     result=plan_author(root,request,str(mods))
     assert result['changes']==plan_author(root,request,str(mods))['changes']
@@ -63,14 +81,14 @@ def test_highlevel_generates_independent_typed_gui_without_ids(tmp_path):
 
 def test_stale_resource_or_localization_blocks_plan(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     (root/'Regions').write_text('<regions/>')
     with pytest.raises(SC2Error,match='重新读取'):plan_author(root,request,str(mods))
 
 
 def test_missing_region_points_to_argument(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['events']=[{'call':'TriggerAddEventUnitRegion','arguments':{
         'u':{'preset':['Ntve','PresetValue','C84C7A78']},
         'r':{'region':'EvacZone'},'state':{'preset':['Ntve','PresetValue','00000145']}}}]
@@ -85,7 +103,7 @@ def install(root,changes):
 
 def test_reorder_replace_branch_move_and_delete_preserve_other_bytes(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'category','key':'final'})
     request['triggers'][0]['actions']=[{'if':{'compare':'==','left':{'var':'done'},'right':False},
         'then':[{'set':'done','value':True}],'else':[{'set':'done','value':False}]},
@@ -114,7 +132,7 @@ def test_reorder_replace_branch_move_and_delete_preserve_other_bytes(tmp_path):
 def test_author_validates_exact_candidate_and_reuses_transaction(tmp_path,monkeypatch):
     from sc2_mcp.trigger_author import author
     from sc2_mcp.service import Service
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     service=Service(tmp_path/'state')
     record=service.projects.open(str(root),True,search_roots=[str(mods)])
     pid=record['project_id'];request=spec(root,mods)
@@ -135,7 +153,7 @@ def test_author_validates_exact_candidate_and_reuses_transaction(tmp_path,monkey
 
 def test_custom_function_forward_call_local_type_and_scope(tmp_path):
     from sc2_mcp.trigger_author import plan_author,validate_candidate
-    service,root,mods=setup(tmp_path)
+    service,root,mods=author_case(tmp_path)
     service.state=tmp_path/'state'
     request=spec(root,mods)
     request['declarations'] += [
@@ -152,7 +170,7 @@ def test_custom_function_forward_call_local_type_and_scope(tmp_path):
 
 def test_dependency_ambiguity_and_unknown_branch_fail_closed(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['actions']=[{'call':'IfThenElse','branches':{'future':[]}}]
     with pytest.raises(SC2Error) as error:plan_author(root,request,str(mods))
     assert error.value.details['spec_path'].endswith('.branches.future')
@@ -170,7 +188,7 @@ def test_named_region_uses_official_valueid_and_build_detects_region_change(tmp_
     from sc2_mcp.trigger_author import plan_author,validate_candidate
     from sc2_mcp.trigger_codegen import Generator
     from sc2_mcp.trigger_pipeline import check_build
-    service,root,mods=setup(tmp_path);service.state=tmp_path/'state'
+    service,root,mods=author_case(tmp_path);service.state=tmp_path/'state'
     (root/'Regions').write_text('<Regions><region id="7"><name value="EvacZone"/><shape type="rect"><quad value="10,10,20,20"/></shape></region></Regions>')
     native=mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs/natives.galaxy'
     native.write_text(native.read_text()+'\nnative region RegionFromId(int id);\nnative unitref UnitRefFromUnit(unit u);\nnative void TriggerAddEventUnitRegion(trigger t, unitref u, region r, bool state);')
@@ -195,7 +213,7 @@ def test_named_region_uses_official_valueid_and_build_detects_region_change(tmp_
 
 def test_selected_parent_keeps_unknown_children_comments_and_quote_style(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     p=root/'Triggers';p.write_bytes(p.read_bytes().replace(b'<Identifier>Start</Identifier>',b"<Identifier>Start</Identifier><!--keep--><Future field='raw'/ >".replace(b'/ >',b'/>')))
     request={'version':1,'request_id':'insert','expected_fingerprint':fingerprint(target_for(root,str(mods))),
         'edits':[{'op':'insert','parent':['','Trigger','10000001'],'role':'actions','index':0,
@@ -207,7 +225,7 @@ def test_selected_parent_keeps_unknown_children_comments_and_quote_style(tmp_pat
 
 def test_move_local_scope_and_unknown_selected_instance_are_blocked(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'] += [
         {'kind':'action','key':'First','locals':[{'key':'flag','type':'bool'}], 'actions':[{'set':'flag','value':True}]},
         {'kind':'action','key':'Second','actions':[]}]
@@ -226,7 +244,7 @@ def test_move_local_scope_and_unknown_selected_instance_are_blocked(tmp_path):
 def test_dependency_save_after_validation_refuses_candidate_apply(tmp_path,monkeypatch):
     from sc2_mcp.trigger_author import author
     from sc2_mcp.service import Service
-    _,root,mods=setup(tmp_path);service=Service(tmp_path/'state')
+    _,root,mods=author_case(tmp_path);service=Service(tmp_path/'state')
     pid=service.projects.open(str(root),True,search_roots=[str(mods)])['project_id']
     result=author(service,pid,spec(root,mods),'candidate',str(mods))
     monkeypatch.setattr(service,'editor_conflict',lambda:None)
@@ -242,7 +260,7 @@ def test_reported_lowlevel_baseline_is_executable_and_matches_behavior(tmp_path)
     from sc2_mcp.trigger_author import plan_author
     from sc2_mcp.trigger_writer import plan_write
     from sc2_mcp.trigger_codegen import Generator
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     planned=plan_author(root,request,str(mods))
     low=tmp_path/'Low.SC2Map';shutil.copytree(root,low)
     install(root,planned['changes'])
@@ -251,7 +269,7 @@ def test_reported_lowlevel_baseline_is_executable_and_matches_behavior(tmp_path)
 
 
 def evacuation_fixture(tmp_path):
-    service,root,mods=setup(tmp_path)
+    service,root,mods=author_case(tmp_path)
     fixtures=Path(__file__).parent/'fixtures/trigger-pipeline'
     saved=json.loads((fixtures/'editor-98370-author.json').read_text('utf-8'))
     lib=mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs'
@@ -333,7 +351,7 @@ def test_official_empty_text_default_gets_its_own_string_anchor(tmp_path):
 
 def test_nested_expression_mapping_keeps_all_instances_and_public_request_paths(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['actions'][0]['value']={'compare':'==','left':1,'right':1}
     result=plan_author(root,request,str(mods))
     path='triggers[0].actions[0].value'
@@ -347,7 +365,7 @@ def test_nested_expression_mapping_keeps_all_instances_and_public_request_paths(
 
 def test_context_global_use_does_not_become_local_scope(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    service,root,mods=setup(tmp_path)
+    service,root,mods=author_case(tmp_path)
     planned=plan_author(root,spec(root,mods),str(mods));install(root,planned['changes'])
     var=planned['node_map']['declarations[0]']
     result=context(service,'test',selection=var,depth=1,mods_dir=str(mods))
@@ -362,7 +380,7 @@ def test_context_global_use_does_not_become_local_scope(tmp_path):
 def test_edit_ownership_uses_library_type_and_id(tmp_path,operation,selected_library):
     from sc2_mcp.trigger_author import plan_author,validate_candidate
     import copy
-    service,root,mods=setup(tmp_path);service.state=tmp_path/'state'
+    service,root,mods=author_case(tmp_path);service.state=tmp_path/'state'
     first=plan_author(root,spec(root,mods),str(mods));install(root,first['changes'])
     tree=ET.parse(root/'Triggers');doc=tree.getroot()
     library=ET.Element('Library',Id='AC100001')
@@ -387,7 +405,7 @@ def test_edit_ownership_uses_library_type_and_id(tmp_path,operation,selected_lib
 
 def test_delete_unused_local_detaches_only_its_declaration(tmp_path):
     from sc2_mcp.trigger_author import plan_author, validate_candidate
-    service,root,mods=setup(tmp_path);service.state=tmp_path/'state'
+    service,root,mods=author_case(tmp_path);service.state=tmp_path/'state'
     request=spec(root,mods)
     request['triggers'][0]['locals']=[{'key':'unused','type':'int','initial':7}]
     first=plan_author(root,request,str(mods));install(root,first['changes'])
@@ -404,7 +422,7 @@ def test_delete_unused_local_detaches_only_its_declaration(tmp_path):
 
 def test_replace_event_and_condition_respects_existing_role(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['conditions']=[{'compare':'==','left':1,'right':1}]
     first=plan_author(root,request,str(mods));install(root,first['changes'])
     edit={'version':1,'request_id':'replace-event',
@@ -425,7 +443,7 @@ def test_replace_event_and_condition_respects_existing_role(tmp_path):
 @pytest.mark.parametrize('role',['events','conditions'])
 def test_function_definition_rejects_trigger_only_roles(tmp_path,role):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'action','key':'Action','actions':[]})
     first=plan_author(root,request,str(mods));install(root,first['changes'])
     edit={'version':1,'request_id':'wrong-function-role',
@@ -439,7 +457,7 @@ def test_function_definition_rejects_trigger_only_roles(tmp_path,role):
 @pytest.mark.parametrize('location',['assignment','initial','return','nested_call'])
 def test_expression_replacement_checks_surrounding_type(tmp_path,location):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'function','key':'boolResult','returns':'bool',
                                     'actions':[{'return':True}]})
     request['triggers'][0]['actions'][0]['value']={'call':'boolResult'}
@@ -462,7 +480,7 @@ def test_expression_replacement_checks_surrounding_type(tmp_path,location):
 
 def test_replaced_text_uses_preserved_param_id_and_live_mapping(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'variable','key':'message','type':'text',
                                      'initial':{'literal':'Before','type':'text'}})
     first=plan_author(root,request,str(mods));install(root,first['changes'])
@@ -480,7 +498,7 @@ def test_replaced_text_uses_preserved_param_id_and_live_mapping(tmp_path):
 
 def test_deleting_used_local_keeps_source_and_reports_real_reference(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['locals']=[{'key':'localDone','type':'bool'}]
     request['triggers'][0]['actions']=[{'set':'localDone','value':True}]
     first=plan_author(root,request,str(mods));install(root,first['changes'])
@@ -496,7 +514,7 @@ def test_deleting_used_local_keeps_source_and_reports_real_reference(tmp_path):
 
 def test_move_return_checks_destination_return_type(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'] += [
         {'kind':'function','key':'Source','returns':'bool','actions':[{'return':True}]},
         {'kind':'function','key':'Destination','returns':'int','actions':[{'return':0}]}]
@@ -513,7 +531,7 @@ def test_move_return_checks_destination_return_type(tmp_path):
 
 def test_combined_create_and_edit_returns_only_live_request_nodes(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['edits']=[{'op':'replace_branch','parent':'Evacuate','role':'actions',
                        'behaviors':[{'set':'done','value':False}]}]
     result=plan_author(root,request,str(mods));tree=ET.fromstring(result['changes']['Triggers'])
@@ -526,7 +544,7 @@ def test_combined_create_and_edit_returns_only_live_request_nodes(tmp_path):
 @pytest.mark.parametrize('operation,missing',[('insert','behaviors'),('replace_branch','behaviors'),('reorder','order')])
 def test_edit_requires_explicit_payload_before_touching_branch(tmp_path,operation,missing):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     first=plan_author(root,spec(root,mods),str(mods));install(root,first['changes'])
     original=(root/'Triggers').read_bytes()
     request={'version':1,'request_id':'missing-payload',
@@ -543,7 +561,7 @@ def test_edit_requires_explicit_payload_before_touching_branch(tmp_path,operatio
     ({'op':'replace','expression':True},'edits[0].behavior')])
 def test_edit_rejects_ignored_or_incompatible_fields(tmp_path,fields,path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     first=plan_author(root,spec(root,mods),str(mods));install(root,first['changes'])
     target=first['node_map']['triggers[0].actions[0]'] if fields['op']=='replace' else first['node_map']['triggers[0]']
     request={'version':1,'request_id':'invalid-edit-fields',
@@ -555,7 +573,7 @@ def test_edit_rejects_ignored_or_incompatible_fields(tmp_path,fields,path):
 
 def test_removed_new_text_does_not_leave_orphan_anchors(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     strings=root/'zhCN.SC2Data/LocalizedData/GameStrings.txt'
     strings.parent.mkdir(parents=True,exist_ok=True)
     strings.write_text('Unknown/Keep=Existing source text\n',encoding='utf-8')
@@ -571,7 +589,7 @@ def test_removed_new_text_does_not_leave_orphan_anchors(tmp_path):
 
 def test_replacing_assignment_target_rechecks_dependent_value(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'variable','key':'score','type':'int','initial':0})
     first=plan_author(root,request,str(mods));install(root,first['changes'])
     edit={'version':1,'request_id':'change-target-only',
@@ -587,7 +605,7 @@ def test_replacing_assignment_target_rechecks_dependent_value(tmp_path):
 @pytest.mark.parametrize('value_first',[False,True])
 def test_atomic_assignment_type_change_accepts_either_edit_order(tmp_path,value_first):
     from sc2_mcp.trigger_author import plan_author,validate_candidate
-    service,root,mods=setup(tmp_path);service.state=tmp_path/'state'
+    service,root,mods=author_case(tmp_path);service.state=tmp_path/'state'
     request=spec(root,mods)
     request['declarations'].append({'kind':'variable','key':'score','type':'int','initial':0})
     first=plan_author(root,request,str(mods));install(root,first['changes'])
@@ -621,7 +639,7 @@ def test_parameter_replacement_preserves_game_link_catalog_constraint(tmp_path):
 
 def test_void_call_cannot_replace_nested_anycompare_expression(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'function','key':'Number','returns':'int','actions':[{'return':1}]})
     request['triggers'][0]['conditions']=[{'compare':'==','left':{'call':'Number'},'right':1}]
     first=plan_author(root,request,str(mods));install(root,first['changes'])
@@ -636,7 +654,7 @@ def test_void_call_cannot_replace_nested_anycompare_expression(tmp_path):
 @pytest.mark.parametrize('new_declaration',[False,True])
 def test_deleted_reference_is_not_resolved_from_stale_original(tmp_path,new_declaration):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['declarations'].append({'kind':'variable','key':'temporary','type':'bool','initial':False})
     if new_declaration:
         deleted='temporary';done='done'
@@ -683,7 +701,7 @@ def test_review_impacts_explain_condition_order_and_category_changes(tmp_path):
 
 def test_review_truncation_does_not_truncate_order_integrity_checks(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path);request=spec(root,mods)
+    _,root,mods=author_case(tmp_path);request=spec(root,mods)
     request['triggers'][0]['actions']=[{'set':'done','value':bool(i%2)} for i in range(45)]
     first=plan_author(root,request,str(mods));install(root,first['changes'])
     order=[first['node_map'][f'triggers[0].actions[{i}]'] for i in range(45)]
@@ -701,7 +719,7 @@ def test_review_truncation_does_not_truncate_order_integrity_checks(tmp_path):
 
 def test_readonly_review_handles_cyclic_unknown_expression_without_recursing(tmp_path):
     from sc2_mcp.trigger_author import Author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     tree=ET.parse(root/'Triggers');doc=tree.getroot()
     for key,child in [('AC111111','AC222222'),('AC222222','AC111111')]:
         e=ET.SubElement(doc,'Element',Type='Param',Id=key)
@@ -713,7 +731,7 @@ def test_readonly_review_handles_cyclic_unknown_expression_without_recursing(tmp
 
 def test_new_feature_review_names_events_actions_and_variable_initial_value(tmp_path):
     from sc2_mcp.trigger_author import plan_author
-    _,root,mods=setup(tmp_path)
+    _,root,mods=author_case(tmp_path)
     result=plan_author(root,spec(root,mods),str(mods))
     created={r['spec_path']:r for r in result['impacts'] if r['operation']=='create'}
     variable=created['declarations[0]'];trigger=created['triggers[0]']
@@ -728,7 +746,7 @@ def test_new_feature_review_names_events_actions_and_variable_initial_value(tmp_
 @pytest.mark.parametrize('multiple_conditions',[False,True])
 def test_highlevel_while_uses_official_roles_and_hoists_local_counter(tmp_path,multiple_conditions):
     from sc2_mcp.trigger_author import plan_author,validate_candidate
-    service,root,mods=setup(tmp_path);service.state=tmp_path/'state'
+    service,root,mods=author_case(tmp_path);service.state=tmp_path/'state'
     request=spec(root,mods)
     condition={'compare':'<','left':{'var':'step'},'right':3}
     request['triggers'][0]['locals']=[{'key':'step','type':'int','initial':0}]
@@ -799,7 +817,7 @@ def test_editor_accepted_repair_retains_identity_order_and_offline_behavior(tmp_
 
 def test_context_fingerprint_uses_verified_second_scan(tmp_path, monkeypatch):
     from sc2_mcp import trigger_context
-    service, root, mods = setup(tmp_path)
+    service, root, mods = author_case(tmp_path)
     scan = trigger_context.inputs
     scans = []
     def measured(target):

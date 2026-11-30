@@ -52,6 +52,8 @@
   - 执行项目 XML 规则，包括注释/属性仅 ASCII，以及拒绝只有注释的 catalog。
   - 执行 Galaxy 静态模式检查，包括函数内变量提升、include 路径、禁用运算符和非 ASCII 字符。
 - **`audit-actor-and-card-integrity.py`**——命令卡静态检查器。文件名为兼容旧工作流而保留，但不代表覆盖 Actor 绑定。高置信度错误会正常失败；由于活动依赖中的 Requirement 可能使共享槽位成为有意设计，歧义候选只做汇总。使用 `--show-warnings` 查看候选，或使用 `--strict` 让所有未解决候选导致失败。
+
+  默认使用 `--mode quick` 检查本地 XML。用 `--mode effective --unit <ID>` 查询有效卡页、格位、能力挂载、Show/Use 和字段来源。可重复传入单位 ID 来核对各形态。加 `--baseline <组件路径>` 查命令消失、移位或取消挂载。隔离副本可用 `--mods-dir <目录>` 指定活动依赖的 Mods 根目录。任何模式都可加 `--json`。旧命令传入 `--unit`、`--baseline` 或 `--mods-dir` 时仍使用有效模式。以前只传 `--json` 做全量有效分析的脚本应加上 `--mode effective`。
 - **`audit-gamestrings-anchors.py`**——检查目标显式 `Name`、`Tooltip`、`Description` 锚点、目标默认模板和显式父对象继承，按活动依赖查询同一语言的 `GameStrings.txt`。`##id##` 按实际对象展开，不建立字面占位键；不扩大到依赖中的所有隐式编辑器名称。依赖或语言资源证据不足时报告未确认并失败。可传 `--mods-dir`、`--campaigns-dir`、`--official-cache`；统一预检新增 `--locale`（默认仍为 `enUS`）并透传依赖选项。编辑器保存后可用 `--fill` 从目标 `ObjectStrings.txt` 恢复真正缺失的键，已由依赖提供的字符串无需复制。
 - **`schemas/sc2-xsd/`**——随附的 SC2 GameData 与组件/IDE 参考 XSD。CLI 会强制校验 Catalog/GameData schema；出于上述兼容原因，`SC2Layout.xsd` 仅作参考。
 

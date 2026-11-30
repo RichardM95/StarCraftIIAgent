@@ -15,9 +15,9 @@ python tools/sc2-integration.py --ui-language en diagnose
 python tools/sc2-integration.py --ui-language en register
 ```
 
-`configure` discovers Harness or accepts `--harness-exe` and `--harness-cli`. Settings live in `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`; `SC2_AGENT_INTEGRATION_CONFIG` overrides that location. Harness owns credentials. The diagnostic checks file presence without copying or reading credential contents.
+`configure` discovers Harness or accepts `--harness-exe` and `--harness-cli`. Settings live in `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`; `SC2_AGENT_INTEGRATION_CONFIG` overrides that location and `DSH_HOME` overrides the Harness home directory. Harness owns credentials. The diagnostic checks file presence without copying or reading credential contents.
 
-`register` adds the global `sc2-editor`, `deepseek-supervisor` and thin skill entry, preserving other settings and backing up the configuration. Identical registration is repeatable; different content under an existing name is a conflict. `unregister` removes only entries still matching the registration record and retains code, environments and runtime evidence. A client reconnect is required; registration alone does not prove the current chat loaded the tools.
+`register` adds the global `sc2-editor`, `deepseek-supervisor` and thin skill entry, preserving other settings and backing up the configuration. It writes both Codex `config.toml` and the Harness MCP registry `~/.dsh/skill-mcp-manager/registry.json`; `--clients codex|dsh` on `register`/`unregister` limits the run to one client, and the DSH part is skipped when no Harness install is detected. Identical registration is repeatable; different content under an existing name is a conflict. `unregister` removes only entries still matching the registration record and retains code, environments and runtime evidence. A running Harness rewrites its registry from memory whenever it saves, so entries written by `register` appear only after a Harness restart; a client reconnect is still required, and registration alone does not prove the current chat loaded the tools.
 
 To run the integration suite as a regular Windows user, with an elevated retry for the real directory symlink test, use `python tools/test-suite.py --scope integration --retry-symlink-elevated --ui-language en`. UAC is requested only if that test skips with error 1314 and all others pass. The elevated process checks its own report for that single test. Cancellation or missing pass evidence yields a nonzero exit.
 
@@ -84,7 +84,7 @@ python tools/deepseek-task.py --ui-language en cancel <task-id>
 
 Packets specify a stable request_id, explicit workspace, input_files, allowed_files, goal, constraints, acceptance and `profile:"sc2"`. Models are selected from saved Harness provider settings, with at most four tasks across entry points and a 1200-second task timeout. CLI and MCP share the project task index, request deduplication, cancellation and process-slot locks. Exiting does not automatically resubmit work.
 
-The primary agent establishes root cause, target and acceptance. Automatic delegation covers bounded sub-tasks within authorized SC2 work; other domains require an explicit request. Workers modify isolated candidates only. The file bridge reads selected data or plans candidates but cannot commit source changes. Actual diffs, conflicts, bridge events and candidate hashes require independent review.
+The primary agent establishes root cause, target and acceptance. The primary agent handles the task by default. Explicit user permission for subagents in the current task is required before delegating a bounded sub-task to a native subagent, CLI process or MCP worker. Workers modify isolated candidates only. The file bridge reads selected data or plans candidates but cannot commit source changes. Actual diffs, conflicts, bridge events and candidate hashes require independent review.
 
 Prefer importing SC2 source changes through `sc2_changes_prepare`. Other explicitly allowed files can use `integrate --review-note` or `integrate_task`. Generated Galaxy, publish paths, changed sources and competing integration are rejected. Deletion candidates require a separate plan and are not automatically integrated.
 
@@ -93,6 +93,8 @@ Historical capability evaluations are versioned references. A local diagnostic d
 ## Acceptance and maintenance
 
 Shared Dispatcher/Manager code owns parameters, protections and results for both transports. Global skills locate this workspace without changing existing Hub ownership. Run affected tests when changing implementation, plus the existing tools/docs scopes for tooling and documentation.
+
+On Windows, a path returned by `TemporaryDirectory()` and the result of `Path.resolve()` can identify the same location with different casing. Assert the identity of structured paths by comparing `Path` objects. Test string keys in migration manifests with the resolved source path specified by that format. For diagnostics, assert the resolved path the tool reports. Seventeen tool tests failed when their assertions treated the two spellings as different paths, including lookups in archive and migration manifests. After the fix, the 17 focused tests and the full `python tools/test-suite.py --scope tools --ui-language zh-CN` suite passed with the default sandbox temporary directory. A direct probe still reproduced the casing difference.
 
 Shared transactions and worker integration protect generated MapScript/Lib Galaxy and publish edits. Report static validation, Editor save/reopen, packaged runtime and visual results according to evidence. Without Editor or game evidence, the highest applicable conclusion is `static validation passed`.
 
@@ -110,7 +112,7 @@ The integration lock pins NumPy 2.5.4 and retains the original upstream lock as 
 
 The launcher uses the normal interpreter with `-E -S` and the selected environment's site-packages, preserving dependency isolation while avoiding Windows venv-redirector directory restrictions. CLI, MCP and the file bridge share this launcher.
 
-<!-- translation-source: wiki/guides/shared-tools.md; sha256: 2abc371be42acfed3fa0e2a445eec12f21c1aa764723676ac55ef6d354273d11 -->
+<!-- translation-source: wiki/guides/shared-tools.md; sha256: 800df430ca7bdeac04a6491bfae03b5f1f770cf54fdcf2c7a65475a984bf65f5 -->
 
 ## Long operations and source diagnostics
 

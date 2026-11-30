@@ -14,7 +14,7 @@ python tools/sc2_talent_export.py inspect --ui-language zh-CN
 python tools/sc2_talent_export.py export --ui-language zh-CN
 ```
 
-探测列出候选表、字段类型、实例样本、GUI 定义入口和语言。单个明确 UserData 候选可自动生成初始映射，其他结构依 [适配格式](references/mapping.md) 写项目映射，再用 `--mapping` 指定。探测本身只读。
+探测列出候选表、字段类型、实例样本、GUI 定义入口和语言。单个明确 UserData 候选可自动生成初始映射，其他结构依 [适配格式](references/mapping.md) 写项目映射，再用 `--mapping` 指定。探测本身只读，使用标准库即可。执行 `export` 前用 `python -m pip show openpyxl` 检查当前 Python 环境，缺少时运行 `python -m pip install openpyxl`。
 
 ## 适配与导出
 

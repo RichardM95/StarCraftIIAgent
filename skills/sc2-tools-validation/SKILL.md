@@ -1,6 +1,6 @@
 ---
 name: sc2-tools-validation
-description: StarCraft II mod development tooling for the active project. Use when running pre-flight tests, XML schema validation, Galaxy syntax checks, catalog queries, mod deployment, or playtest bug extraction. Covers all tools/ CLI commands and when to use each.
+description: Choose and verify StarCraft II validation for an explicit component. Use for static checks, offline packaging and runtime tests, playtest evidence and acceptance status.
 ---
 
 # SC2 Tools & Validation
@@ -11,23 +11,26 @@ Follow [the shared language policy](../../wiki/guides/agent-language.en.md). Rea
 
 ## When to Use
 
-Load this skill when running any tool from the `tools/` directory: pre-flight tests, XML validation, Galaxy syntax checks, catalog queries, deployment, or playtest bug extraction.
+Choose the route based on the evidence needed.
+
+| Request | Validation route |
+|---|---|
+| Change player text and check its keys | Verify the selected component and locale statically. |
+| Verify gameplay in an isolated map | Run the packaged scenario through `sc2_validate_run_test` and check its assertions. |
+| Open or re-save native Components, or verify an Editor operation | Use [sc2-editor-handoff](../sc2-editor-handoff/SKILL.md) for the required native steps. |
+
+For project selection, use the [initialization guide](../../wiki/guides/project-initialization.en.md). For field values and dependencies, use [sc2-catalog-xml](../sc2-catalog-xml/SKILL.md) and the [Catalog CLI reference](../../tools/README.en.md#catalog-and-gui-queries). For deployment, follow the [source and deployment workflow](../../wiki/guides/editor-handoff.en.md) and the [deployment CLI reference](../../tools/README.md#3-部署与游戏测试错误提取).
 
 ## Quick Decision Guide
 
 | If you need to... | Run this command |
 |---|---|
-| **Initialize/select project from one Mod path** | `python tools/init-project.py "<primary.SC2Mod>"` |
 | **Verify target mod edits** | `python tools/test-suite.py [--mod-dir <path>] [--primary-only]` |
 | **Check only tools, docs, or mod** | `python tools/test-suite.py --scope tools|docs|mod` |
 | **Validate GameData XML & Galaxy** | `python tools/validate-mod.py` |
 | **Inspect recursive mod dependencies** | `python tools/inspect-mod-dependencies.py` |
 | **Diagnose a packed component** | `python tools/sc2-archive.py probe "<packed.SC2Mod>"` |
 | **Preview unpacking to Components** | `python tools/sc2-archive.py unpack "<source>" --output "<new target>"` |
-| **Inspect units/abilities/data chains** | `python tools/sc2-catalog-query.py <cmd>` |
-| **Find official/partner component examples or strings** | `python tools/sc2-reference-query.py find <term> --family <Family> --component <name> --limit 20` |
-| **Refresh stale catalog query DB** | `python tools/build-sc2-catalog-graph.py --sqlite-only` |
-| **Preview/deploy mod to SC2 install** | `python tools/deploy-mod.py --dry-run` |
 | **Check GameStrings / localization anchors (read-only)** | `python tools/audit-gamestrings-anchors.py` |
 | **Restore anchors after Editor save (writes files)** | `python tools/audit-gamestrings-anchors.py --fill` |
 | **Check terrain operation coverage** | `python tools/sc2-terrain.py --ui-language <language> capabilities`; load [sc2-terrain-editing](../sc2-terrain-editing/SKILL.md) before map writes |
@@ -36,10 +39,15 @@ Load this skill when running any tool from the `tools/` directory: pre-flight te
 | **Check documentation links** | `python tools/check-doc-links.py` |
 | **Audit issue lifecycle labels/evidence** | `python tools/audit-issue-lifecycle.py` |
 
-## Pre-Flight Linters & Testing
+## Focused readback
 
-### `init-project.py` (default project setup entry)
-Pass the primary Components `.SC2Mod` folder path. The tool infers the standard SC2 layout, recursively validates local component dependencies, and atomically writes `agent-config.json` only after checks pass. Use `--dry-run` to preview; use explicit directory options only for nonstandard layouts. Do not make users manually edit JSON or enumerate dependencies.
+- **One existing text entry.** Verify the target component, locale, string table and actual consumer of the key. Edit and read back that key, check the diff, and preserve any placeholders or markup. Report the changed text and readback result.
+- **One basic unit field.** Verify the unit, current effective field value and source. Edit the target override, parse the changed XML, and query the new effective value. Reuse verified evidence for unchanged inputs. Report the unit, field and before/after values.
+- **Shared key or parent.** Trace the affected consumers before changing the shared source. Check only the extra scope that matters to the request.
+
+Focused readback completes a local source-only change. Broader static checks, packaging, Editor, game runs, model evaluations and separate acceptance reports are reserved for a request or impact that warrants them. Use offline runtime for in-game evidence and Editor handoff for a required native operation.
+
+## Pre-Flight Linters & Testing
 
 ### `test-suite.py` (select the affected scope)
 Unified pre-flight suite. It reads `agent-config.json`, resolves the configured primary mod, prints both the config and exact target, and fails if no mod is found. It follows `validation.include_dependencies` and `validation.exclude_mods`; use `--primary-only`, `--include-dependencies`, or repeatable `--exclude-mod` for one-run overrides. Runs:
@@ -68,48 +76,10 @@ Starts from the actual target and recursively follows registered dependency meta
 Queries and read-only checks accept MPQ components and Components directories through the shared reader. Preserve original archive/member provenance; ordinary queries do not convert the source. Editing, deployment and string `--fill` require a Components directory. Use explicit conversion commands from the [archive guide](../../tools/README.md#打包组件与格式转换): preview first, add `--apply` for writes; `--in-place` retains a verified backup, and `restore` retains the displaced version. Test conversions on disposable copies.
 
 ### `audit-actor-and-card-integrity.py`
-Detects:
-- Command card slot collisions
-- Attack button displacements
-
-The filename is retained for compatibility. Actor-chain validation must use catalog queries and focused Actor review until a dependency-aware Actor linter is implemented.
+Use `--mode quick` for local XML checks on slot collisions and attack button displacement. Use `--mode effective` for inherited cards and dependency-backed observations. Add `--json` to either mode for structured output. Follow [sc2-catalog-xml](../sc2-catalog-xml/SKILL.md#production--command-card-workflow) for a focused command-card diagnosis.
 
 ### `audit-gamestrings-anchors.py`
 Checks active catalog `Name`/`Tooltip`/`Description` string references against `GameStrings.txt`. Use `--fill` to restore missing keys from `ObjectStrings.txt` after an Editor save.
-
-## Catalog Navigation & Querying
-
-Use the explicit XML index for discovery. For orphan or missing-link diagnoses use `sc2_catalog_explain` and `sc2_catalog_references` with `mode="direct"` for immediate users of an object; use `full` for transitive impact on the selected project. Incomplete active dependencies leave the target unverified.
-
-### `sc2-catalog-query.py` (primary lookup tool)
-Token-efficient catalog lookup over `<project-data>/runtime/catalog/catalog.sqlite` (or `graph.json`). Use this INSTEAD of reading raw `DataEditorXML/` dumps.
-
-Common commands:
-```bash
-python tools/sc2-catalog-query.py find <term> --source-class local_mod
-python tools/sc2-catalog-query.py unit-chain <Unit:Id>
-python tools/sc2-catalog-query.py production-chain <Unit:Id>
-python tools/sc2-catalog-query.py actor-chain <Actor:Id>
-python tools/sc2-catalog-query.py show <Family:Id> --limit 30 --depth 2
-python tools/sc2-catalog-query.py unresolved --contains <term>
-```
-
-### `build-sc2-catalog-graph.py`
-Rebuilds catalog data from reference exports, the configured primary Mod, and recursively resolved local component dependencies. Use `--sqlite-only` for the current query database; omit it when JSON, GraphML, and summary reports are also needed. Primary definitions use `local_mod`; resolved dependency definitions use `active_component_dependency`.
-
-### `sc2-reference-query.py`
-Read-only, bounded search of `DataEditorXML/SC2GameDataComponents/`. Use `components` to identify a package, `find` with `--area gamedata|enus|zhcn`, `--family`, `--component`, and `--limit` for a line/string, or `object <Family:Id> --component <name>` for one complete catalog object. The top-level `DataEditorXML/*.txt` dumps already contain some identical XML; consult the graph first. The sample snapshot is not included in the graph and does not imply an active dependency.
-
-## Deployment
-
-### `deploy-mod.py` (and `deploy-mod.ps1`)
-- Reads `project.source_mode` from `agent-config.json`.
-- In `in_place` mode the configured Mod under `paths.mods_dir` is already the authoritative source, so deployment is an explicit no-op; edit and validate that source directly.
-- In `workspace_copy` mode `project.source_mod` (workspace-relative or absolute) is authoritative; missing or invalid paths stop writes. The configured source and deployment copies outward to `paths.mods_dir`. Never copy changes back from the deployed target as a normal workflow.
-- Copies the `.SC2Mod` component folder to `paths.mods_dir` from `agent-config.json` (overridable with `--mods-dir`); it never rewrites generated `Lib*.galaxy`
-- Use `--dry-run` before deployment; a source already equal to the destination is treated as a safe no-op
-
-When native regeneration is required after a `workspace_copy` deployment, open and save the mod in the SC2 Editor to regenerate compiled libraries. In `in_place` mode, skip deployment and open the authoritative source directly.
 
 ## Playtest Bug Extraction
 
@@ -137,23 +107,7 @@ If a patch helper or tool reports `os error 206` or string replacement errors:
 - `wiki/implementation/agent-context-efficiency.md` — context efficiency guidelines
 - `wiki/guides/multi-pc-setup.md` — multi-PC setup & IDE config
 
-## Chinese Task Knowledge (Merged)
-
-Distilled from `references/tools-and-validation.md` and `references/source-caveats.md`. PowerShell examples kept verbatim; duplicates above omitted. Working directory is the project root; quote Windows paths with spaces.
-
-### Catalog Query Sequence (full PowerShell sample)
-```powershell
-python tools/sc2-catalog-query.py stats
-python tools/sc2-catalog-query.py find Marine --family Unit --limit 10
-python tools/sc2-catalog-query.py providers Unit:Marine
-python tools/sc2-catalog-query.py show Unit:Marine --depth 2 --limit 20
-python tools/sc2-catalog-query.py unit-chain Unit:Marine --limit 10
-python tools/sc2-catalog-query.py production-chain Unit:Marine --limit 10
-python tools/sc2-catalog-query.py actor-chain Unit:Marine --limit 10
-```
-- `ability-chain Abil:<ActualId>` for ability chains.
-- `unresolved --contains <ActualPrefix> --limit 30` for suspicious unresolved references.
-- Add `--source-class local_mod` to `find` / chain queries to narrow to local records. **Do NOT filter with `local_mod` when querying base objects** — it would hide the base dependency entries.
+## Target selection and evidence
 
 ### Targeted Static Checks (PowerShell)
 ```powershell
@@ -172,35 +126,28 @@ These commands use the configured source. For a one-off component, add `--mod-di
 - Command-card slot collisions that may be gated by dependency requirements are non-fatal candidates by default; inspect them with `audit-actor-and-card-integrity.py --strict` before a focused command-card handoff.
 - Do not present a zero-exit run as Editor or packaged-runtime acceptance — the suite remains a static rule set.
 
-### Database Caveats
-- Default catalog queries check manifest additions, removals and changed inputs even without an active mod. Missing/invalid configured sources block current-data queries; rebuild only after repairing configuration. `--allow-stale` permits explicit historical inspection and prints a historical-only warning. `reference_export` is a TXT reference source, while `active_component_dependency` comes from the resolved component chain. Cross-check current XML, dependency declarations, and source path.
-- Default-project queries refresh missing, stale or upgradeable SQLite indexes automatically. Use `--no-auto-rebuild` for strictly read-only work; explicit indexes and `--allow-stale` never auto-refresh. For locale, cache, locking and recovery behavior, read the [index guide](../../tools/README.md#索引与部署发布). Manual refresh remains `python tools/build-sc2-catalog-graph.py --sqlite-only`; full reports require a full build.
-- Search the component snapshot only for a question the graph and selected dumps do not answer; keep source, component, family, area, and result limit narrow.
-- `audit-gamestrings-anchors.py --fill --mod-dir '<ActualPath>'` rewrites localization files. After Editor save, use it to restore anchors and review the diff.
-- `deploy-mod.py` copies components when source and target differ — verify the target first; without `--dry-run` it is NOT a read-only validation command and does not regenerate compiled libraries.
-
 ### Issue Lifecycle & Feedback
 
 Follow the [feedback workflow](../../wiki/implementation/testing-feedback-workflow.md) for gates and evidence, and the [handoff checklist](../../wiki/guides/editor-handoff.md) for Editor/game steps. Ledger checks take `--target` for the actual component, or explicit `--ledger` (mutually exclusive). Missing project ledgers skip; explicit missing ledger files fail. Verify the log source path before extraction.
+
+When resuming a cross-session acceptance task, read the active issue's `Resume Checkpoint` before rebuilding or launching. Compare the candidate's relevant members and dependencies with the saved evidence. Carry forward matching scenarios, recheck affected ones, and record the next required test or exact launch blocker. Use the [issue tracking workflow](../../docs/agents/issue-tracker.en.md) for the optional field.
 
 ### Source Caveats (from `source-caveats.md`)
 - **Localization tool:** Use the existing `audit-gamestrings-anchors.py`; documentation tool references are checked automatically by `check-doc-links.py` so removed legacy commands do not reappear unnoticed.
 - **Validation scope:** Older tool versions silently passed when no mod was scanned. Current tools share `sc2_paths.py`, accept/propagate `--mod-dir`, and fail closed when discovery finds no target.
 
-## Dependency completeness and deployment safety
-
-All investigation tools use the shared dependency-root resolver. A configured editing source keeps configured Mods; a one-off explicit component uses its own Mods ancestor. If neither applies, pass `--mods-dir` to inspection/build or the test suite. Never silently use another installation's same-name mod.
-
-Current catalog builds/queries stop for missing or damaged component dependencies. Default project refresh uses `--official-research` for verified official sources whose loading remains unconfirmed; GUI find/show/libraries/examples share this research boundary. This does not certify active loading or relax strict checks. See [official research evidence](../../wiki/reference/official-casc-cache.md#官方研究查询). `--allow-incomplete-dependencies` permits explicitly marked partial source investigation; the v7 manifest stores problems and each query repeats the warning. It does not authorize effective-value confirmation, source writes or dependency validation. Automatic index refresh preserves these permission gates. `--allow-stale` is independent historical permission. Damaged or unbound manifests require explicit rebuilding; include the actual component-list info file.
-
-Deployment preserves no-op for identical paths and rejects both ancestor/descendant overlaps before dry-run, cleaning or copying.
-
-Disabling `project.resolve_dependencies_recursive` retains only primary-component results and is a partial scope; both building and querying require `--allow-incomplete-dependencies`, with an explicit configuration-disabled warning.
-
-Index artifacts and manifests bind the same build_id; identity mismatch always stops. Every index path checks its recorded selection. Legacy history requires explicit permission and never overrides partial-dependency permission. Builds stage the complete output before publication; SQLite-only retains previous JSON/reports and manual extras.
-
-Deployment stages clean replacements or merge copies, checks source stability and copied bytes, and retains one owned previous version. Publication rollback failures preserve all surviving diagnostic paths; do not remove them automatically or treat the new version as accepted.
-
 ## Offline-first routing
 
-Follow [offline testing](../../wiki/guides/offline-testing.md) before Editor handoff. Prefer `sc2_validate_run_test` for map runtime tests; ordinary static checks launch no application. Editor acceptance is optional and requires its own observed evidence.
+<!-- eval:generation-errors -->
+Follow [offline testing](../../wiki/guides/offline-testing.md) for packaging, runtime evidence and generator failures. For `trigger_generation_unsupported`, confirm the file, node and necessary structure. If it exceeds current offline coverage, record the gap and load the Editor handoff skill for the concrete native step. Diagnose dependency, reference, compiler and environment failures in their reported phase. The Editor handoff owns the desktop controllers.
+<!-- /eval:generation-errors -->
+
+For a packaged UI scenario, declare its button IDs and expected icons, standalone icons and layouts through `ui_requirements`. Resolve reported members before runtime. Use the [handoff evidence format](../../wiki/guides/offline-testing.md#验收记录) when reporting the exact component tested, observed player action and outcome, and remaining acceptance steps.
+
+<!-- eval:probe-recovery -->
+- After fixing a dependency or editable source for a failed build, regenerate and validate the affected candidate against the new input fingerprints.
+- If only launch was blocked and `resume_available` is true, use `sc2_probe_run` with the original `probe_id` once the launch environment is ready and the source, active dependencies, build manifest and archive still match. If any identity changed or the tool reports stale inputs, prepare and validate a fresh candidate.
+- When the run has already started, collect its evidence with `sc2_probe_result` using the original `probe_id`. Read the reported phase, error code and reason before selecting a recovery action.
+<!-- /eval:probe-recovery -->
+
+For reward grants or command effects, record actual counts with the [gameplay probe](../../wiki/guides/offline-testing.md#玩法断言) and report the resulting assertion scope.

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import tempfile
 import sys
+from subprocess import CompletedProcess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +22,32 @@ SPEC = importlib.util.spec_from_file_location("test_suite_tool", TOOLS_DIR / "te
 assert SPEC is not None and SPEC.loader is not None
 SUITE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SUITE)
+
+
+class TestSummaryTests(unittest.TestCase):
+    def test_run_step_reports_framework_results_without_verbose(self):
+        scenarios = (
+            (["unittest"], 0, "", "Ran 8 tests in 1.200s\n\nOK\n", "8 run, skipped=0 in 1.200s"),
+            (["unittest"], 0, "", "Ran 8 tests in 1.200s\n\nOK (skipped=2)\n", "8 run, skipped=2"),
+            (["pytest"], 0, "5 passed, 1 skipped in 0.41s\n", "", "5 passed, 1 skipped in 0.41s"),
+            (["pytest"], 1, "===== 3 passed, 2 failed in 0.41s =====\n", "", "3 passed, 2 failed"),
+            (["pytest", "--collect-only"], 0, "10 tests collected in 0.32s\n", "", "10 tests collected"),
+        )
+        for cmd, code, stdout, stderr, expected in scenarios:
+            with self.subTest(expected=expected), patch.object(
+                SUITE.subprocess, "run", return_value=CompletedProcess(cmd, code, stdout, stderr)
+            ), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(SUITE.run_step("test", cmd, False), code == 0)
+                self.assertIn(expected, output.getvalue())
+
+    def test_verbose_keeps_stdout_and_stderr(self):
+        cmd = ["tool"]
+        with patch.object(SUITE.subprocess, "run", return_value=CompletedProcess(
+            cmd, 0, "stdout line", "stderr line"
+        )), redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(SUITE.run_step("test", cmd, True))
+        self.assertIn("stdout line", output.getvalue())
+        self.assertIn("stderr line", output.getvalue())
 
 
 class DependencyValidationTests(unittest.TestCase):
@@ -57,11 +84,11 @@ class DependencyValidationTests(unittest.TestCase):
             self.assertEqual(anchors[anchors.index('--locale') + 1], 'zhCN')
             for cmd in (inspector, gui, anchors):
                 for option, value in (('--mods-dir', target.parent), ('--campaigns-dir', campaigns), ('--official-cache', cache)):
-                    self.assertEqual(cmd[cmd.index(option) + 1], str(value))
-            self.assertFalse(any(str(shared) in c for c in commands))
+                    self.assertEqual(Path(cmd[cmd.index(option) + 1]), value)
+            self.assertFalse(any(shared in map(Path, c) for c in commands))
             # Explicit scanning wins and the old project's exclusion does not leak.
             commands = self.commands(root, target, config, '--include-dependencies')
-            self.assertTrue(any('tools/validate-mod.py' in c and str(shared) in c for c in commands))
+            self.assertTrue(any('tools/validate-mod.py' in c and shared in map(Path, c) for c in commands))
 
     def test_workspace_copy_is_current_project_and_campaign_override_reaches_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,8 +100,9 @@ class DependencyValidationTests(unittest.TestCase):
                 'source_mode': 'workspace_copy', 'source_mod': str(source)}, 'validation': {'include_dependencies': True}}
             commands = self.commands(root, source, config, '--campaigns-dir', 'archive')
             validator = next(c for c in commands if 'tools/validate-agent-config.py' in c)
-            self.assertEqual(validator[-2:], ['--campaigns-dir', str(story.parent)])
-            self.assertTrue(any('tools/validate-mod.py' in c and str(story) in c for c in commands))
+            self.assertEqual(validator[-2], '--campaigns-dir')
+            self.assertEqual(Path(validator[-1]), story.parent)
+            self.assertTrue(any('tools/validate-mod.py' in c and story in map(Path, c) for c in commands))
 
     def test_explicit_target_reaches_ledger_audit(self):
         target = Path('Other/Other.SC2Mod').resolve()
@@ -86,7 +114,8 @@ class DependencyValidationTests(unittest.TestCase):
              redirect_stdout(io.StringIO()):
             self.assertEqual(SUITE.main(), 0)
         ledger = next(c for c in commands if 'tools/audit-issue-lifecycle.py' in c)
-        self.assertEqual(ledger[-2:], ['--target', str(target)])
+        self.assertEqual(ledger[-2], '--target')
+        self.assertEqual(Path(ledger[-1]), target)
 
     def test_reads_dependency_defaults_and_exclusions(self) -> None:
         include, exclusions = SUITE.validation_settings(

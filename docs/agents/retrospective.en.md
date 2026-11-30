@@ -1,7 +1,7 @@
 # Evidence and selection of Ihanrii development lessons
 
 [中文](retrospective.md)
-<!-- translation-source: docs/agents/retrospective.md; sha256: 18d86df98daa30ab72dbad7085960d0a9688bf87ade576071e19e86e1403bb9f -->
+<!-- translation-source: docs/agents/retrospective.md; sha256: 969bbd923a88a87e4b6d0c7e81d25aaeda5160ba37cdbaad83f15d27ad0dd00b -->
 
 Author: 扯蛋虾米. This page scopes reusable lessons for maintaining the agent. Project statistics, heroes and mission contracts remain in project data/current source; historical chat never overrides current source.
 
@@ -37,6 +37,16 @@ Auxiliary chats: 01a111b7-d25f-7442-a47e-52f705539ec4 (project-data separation/i
 - S1: victory transitions and ordinary saves used different load paths. Distinguish disk Bank, memory and transition initialization. See [Bank reference (Chinese original)](../../wiki/implementation/bank-system.md) (English).
 
 Runtime cases are explained in [runtime diagnosis](../../wiki/implementation/runtime-diagnostics.en.md); source labels identify evidence, not universal engine rules.
+
+## Planning and production rework
+
+| Chat and cause of rework | When to apply the rule |
+|---|---|
+| 《重设计挑战二地图目标》. After the maps were built to the design, the user found that optional objectives did not reflect their challenges and asked what yielded biomass from machines. | When designing optional objectives across missions, use the current challenge branch to establish the gameplay hook, the discovery cue, the player's choice and the reward source. [Map adaptation guide](../../skills/sc2-map-triggers/references/map-adaptation.md#design-optional-objectives-around-the-challenge) |
+| 《修复变种单位被动天赋显示不全》. The first audit confirmed 112 omissions. Tracing the effective mechanic uncovered two more standing forms. The additional changes had static evidence and client display remained pending. | When auditing passive displays across variants, check applicable forms, entries, page reachability and overrides on release maps. [Roguelike mechanics skill](../../skills/sc2-roguelike-mechanics/SKILL.md#批量核查单位变体) |
+| 《忠诚之翼关卡制作》. Moving the spawn into the old dialogue region meant the first approach did not cross its boundary. The line played after the player left and re-entered. The revised candidate had static checks. | After moving a spawn or event region, inspect initial position, event activation order and entry conditions together. Observe dialogue playback along the normal approach. [Map adaptation guide](../../skills/sc2-map-triggers/references/map-adaptation.md#check-first-entry-after-placement-changes) |
+
+See the [routing review](sc2-routing-review.md#规划与制作案例走读) for paired scenarios and the before-and-after walkthrough.
 
 ## Claims not promoted
 

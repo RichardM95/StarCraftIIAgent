@@ -1,5 +1,9 @@
-# 发布与分发构建产物（禁止就地编辑）
+# 发布、分发与本地运行产物
 publish/
+.runtime/
+.workspace-recovery/
+/pytest-of-*/
+/.codegraph/
 
 # 本地缓存与临时文件
 __pycache__/
@@ -32,11 +36,12 @@ _backup/
 _backups/
 _tmp/
 _temp/
-# Only root-local scratch directories; do not hide nested source directories.
+# 工作区根目录下的临时工作目录
 /tmp*/
 *.bak
 *.tmp
 *.orig
+/.tmp/
 .sc2-reference-stage-*/
 .sc2-reference-backup-*/
 
@@ -56,6 +61,7 @@ _temp/
 /design-reviews/
 /build_mission_design.py
 /runtime_mission_survey.py
+/docs/superpowers/plans/2026-11-24-kerrigan-rogue-curse-balance.md
 
 # 本机地图、模组副本与运行日志；通用 tests/fixtures/ 仍正常跟踪
 /editor-tests/
@@ -64,9 +70,6 @@ _temp/
 
 # Local project acceptance records
 /integrations/RELIABILITY.md
-
-# Workspace reset recovery archive
-.workspace-recovery/
 
 # Generated validation reports (any depth) and staged publication/previous versions
 reports/
@@ -79,7 +82,6 @@ reports/
 **/.*.sc2-backup-*
 
 # Shared integration environments, local settings and build metadata
-.runtime/
 .venv/
 *.egg-info/
 integrations/**/config.json
@@ -106,10 +108,6 @@ integrations/galaxy-frontend/dist/
 
 # Keep diagnostic scripts under .runtime/, not beside reusable source.
 # Do not ignore source, test fixtures, manifests or lockfiles by extension.
-
-# Root-local CodeGraph and pytest workspaces
-/.codegraph/
-/pytest-of-*/
 
 # Root-local worker receipts; keep reusable docs and tests tracked
 /worker-*.md

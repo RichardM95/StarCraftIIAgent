@@ -53,8 +53,17 @@ class Harness2SC2Tests(unittest.TestCase):
         self.before = adapter.snapshot(self.source)
 
     def test_actual_tool_restores_both_runtime_anchors_and_preserves_other_files(self):
+        button = next(case for case in self.cases if case['case'] == 'button')
+        locale_data = self.source / button['target'] / f"{button['locale']}.SC2Data/LocalizedData"
+        game = locale_data / 'GameStrings.txt'
+        original = game.read_bytes()
+        # The ObjectStrings BOM belongs to the file, so copy bytes from its first
+        # row only after the BOM. Include CRLF and trailing spaces in the check.
+        source_row = (locale_data / 'ObjectStrings.txt').read_bytes().removeprefix(b'\xef\xbb\xbf').splitlines(keepends=True)[0]
+        self.assertTrue(source_row.endswith(b'  \r\n'))
         result, obs = adapter.SC2Adapter.check_and_apply(json.dumps(plan_for(self.cases)), self.source, self.before, self.cases)
         self.assertTrue(all(item['passed'] for item in result), result)
+        self.assertEqual(game.read_bytes(), original + source_row)
         changed = obs[-1]['actual_changed_files']
         self.assertEqual(len(changed), 2)
         self.assertTrue(all(name.endswith('/GameStrings.txt') for name in changed))

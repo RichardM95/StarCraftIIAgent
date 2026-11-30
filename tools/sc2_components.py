@@ -253,6 +253,29 @@ def parse_xml(path, **kwargs):
         return ET.parse(stream, **kwargs)
 
 
+def map_without_local_gamedata(path):
+    """Recognize a Components map with no local Catalog payload for a directory audit."""
+    root = component_path(path)
+    if root.suffix.casefold() != '.sc2map':
+        return False
+    base = root / 'Base.SC2Data'
+    if (base / 'GameData').exists() or (base / 'GameData.xml').exists():
+        return False
+    listing = root / 'ComponentList.SC2Components'
+    if not listing.is_file():
+        return False
+    from xml.etree.ElementTree import ParseError
+    try:
+        entries = parse_xml(listing).getroot()
+    except (OSError, ParseError):
+        return False
+    # The native Editor retains the generic gada slot even on maps with no payload.
+    return entries.tag == 'Components' and all(
+        (node.text or '').strip().casefold() == 'gamedata'
+        for node in entries.findall("DataComponent[@Type='gada']")
+    )
+
+
 def provenance(path, *, member_sha256=None):
     source = source_for(path)
     if source is None:

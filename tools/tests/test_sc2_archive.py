@@ -260,8 +260,9 @@ class ArchiveTests(unittest.TestCase):
         files = index_inputs(self.root, [self.archive])
         inputs = inventory(files)
         unit = packed/'Base.SC2Data/GameData/UnitData.xml'
-        source = inputs[unit.as_posix()]['source']
-        self.assertEqual(source['archive'], str(self.archive))
+        inputs_by_path = {Path(path): metadata for path, metadata in inputs.items()}
+        source = inputs_by_path[unit]['source']
+        self.assertEqual(Path(source['archive']), self.archive)
         self.assertEqual(source['member'], 'Base.SC2Data/GameData/UnitData.xml')
         self.assertEqual(source['archive_sha256'], digest(self.archive))
         index = self.root/'catalog.sqlite'
@@ -292,14 +293,14 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(builder.main(), 0)
         manifest = json.loads((out/'catalog.sqlite.inputs.json').read_text())
         self.assertEqual(manifest['version'], 8)
-        self.assertEqual(manifest['selection']['primary'], str(self.archive))
+        self.assertEqual(Path(manifest['selection']['primary']), self.archive)
         query = load('archive_query', 'sc2-catalog-query.py')
         args = query.build_parser().parse_args(['--db', str(out/'catalog.sqlite'), 'stats'])
         with redirect_stderr(io.StringIO()):
             store = query.load_store(args)
             try:
                 node = store.get_node('object:Unit:PackedUnit')
-                self.assertEqual(node['definitions'][0]['archive']['archive'], str(self.archive))
+                self.assertEqual(Path(node['definitions'][0]['archive']['archive']), self.archive)
                 self.assertIsNone(node['definitions'][0]['casc'])
             finally:
                 store.close()

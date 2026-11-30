@@ -62,6 +62,9 @@ class FakeProcess:
     def name(self):
         return self.info["name"]
 
+    def as_dict(self, attrs):
+        return {key: self.info[key] for key in attrs}
+
     def create_time(self):
         return self.info["create_time"]
 

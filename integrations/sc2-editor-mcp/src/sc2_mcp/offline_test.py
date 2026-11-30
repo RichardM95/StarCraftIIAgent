@@ -22,7 +22,7 @@ def validate_options(sample_seconds, startup_timeout, probe_timeout):
     _number(probe_timeout, 'probe_timeout', 1, 600)
 
 
-def proof_lines(token, sample_seconds=5):
+def proof_lines(token, sample_seconds=5, observations=()):
     validate_options(sample_seconds, 120, 120)
     run_id = probe_identity(token)
     return [
@@ -34,6 +34,7 @@ def proof_lines(token, sample_seconds=5):
         'BankValueSetFromString(offlineBank, "MapInit", "StageStatus", "FINISHED");',
         'BankSave(offlineBank);',
         f'Wait({sample_seconds:.4f}, c_timeGame);',
+        *observations,
         'BankValueSetFromFixed(offlineBank, "Heartbeat", "GameTime", GameGetMissionTime());',
         'BankValueSetFromString(offlineBank, "Heartbeat", "StageStatus", "FINISHED");',
         'BankValueSetFromString(offlineBank, "Run", "Status", "FINISHED");',
@@ -73,12 +74,40 @@ def context_covers_build(build, context):
     return all(fingerprints.get(norm(path))==record['sha256'] for path,record in records.items())
 
 
+def finalize_runtime_result(manifest, result):
+    """Apply probe state and current verification to the selected Bank result."""
+    logs = result.get('logs') or {}
+    finished = manifest['state'] in {'finished', 'recovered_finished'}
+    if logs.get('errors'):
+        result['verdict'] = 'failed'
+    elif (result.get('source_stale') or not finished) and result.get('verdict') != 'failed':
+        result['verdict'] = 'partial'
+    result['packaged_runtime_passed'] = bool(
+        finished
+        and manifest.get('logs_collected')
+        and result.get('verdict') == 'complete'
+        and result.get('bank')
+        and result.get('evidence_status') == 'bound_runtime'
+        and result.get('freshness_validation')
+        and not result.get('source_stale')
+        and result.get('log_deltas', []) == manifest.get('log_deltas', [])
+        and 'errors' in logs
+        and not logs['errors']
+        and not logs.get('error')
+    )
+    return result
+
+
 def enrich_result(manifest, result, *, context_verified=False):
     """Re-evaluate immutable evidence on every collection, including recovery."""
     if manifest.get('template') != 'offline_map_smoke':
         return result
     result.update(build_id=manifest['build_id'], scope='map_smoke', editor='not_run',
                   runtime_marker=manifest['runtime_marker'], log_deltas=manifest.get('log_deltas', []))
+    if 'ui_preflight' in manifest:
+        result['ui_preflight'] = manifest['ui_preflight']
+    if 'gameplay_probe' in manifest:
+        result.update(scope=manifest['gameplay_probe']['kind'], gameplay_probe=manifest['gameplay_probe'])
     try:
         result['logs'] = evaluate_logs(result['log_deltas'])
     except (SC2Error, OSError) as exc:
@@ -103,20 +132,17 @@ def enrich_result(manifest, result, *, context_verified=False):
                     raise SC2Error('galaxy_build_stale', 'Resource input changed')
     except (SC2Error, OSError) as exc:
         result.update(source_stale=True, evidence_status='stale_source', build_error=str(exc))
-    if result['logs']['errors']:
-        result['verdict'] = 'failed'
-    elif result.get('source_stale') or manifest['state'] not in {'finished', 'recovered_finished'}:
-        if result.get('verdict') != 'failed':
-            result['verdict'] = 'partial'
-    result['packaged_runtime_passed'] = (result.get('verdict') == 'complete'
-        and result.get('evidence_status') == 'bound_runtime' and bool(result.get('bank'))
-        and manifest.get('logs_collected', False))
-    return result
+    return finalize_runtime_result(manifest, result)
 
 
-def run_test(service, project_id, installation, product, sample_seconds, startup_timeout, probe_timeout, cancel):
+def run_test(service, project_id, installation, product, sample_seconds, startup_timeout, probe_timeout, cancel,
+             ui_requirements=None, launch_preflight=False, gameplay_probe=None, catalog_only=False):
     from . import trigger_pipeline, trigger_package
+    from . import ui_preflight
+    from .gameplay_probe import bank_assertions, prepare_gameplay_probe
     validate_options(sample_seconds, startup_timeout, probe_timeout)
+    requirements = ui_preflight.validate_requirements(ui_requirements)
+    gameplay = prepare_gameplay_probe(gameplay_probe)
     timings={}
     def step(phase, fn):
         started=time.perf_counter()
@@ -124,16 +150,23 @@ def run_test(service, project_id, installation, product, sample_seconds, startup
             return fn()
         except SC2Error as exc:
             error=exc.as_dict()
+            details=error.get('details',{})
+            if details.get('resume_available'):
+                action='resume_prepared_probe'
+            elif error['code']=='trigger_generation_unsupported':
+                action='diagnose_offline_generation'
+            else:
+                action='diagnose_failure'
             raise SC2Error(error['code'],error['message'],**{
-                **error.get('details',{}),'phase':phase,
-                'editor_required':False,
-                'next_action':'diagnose_offline_generation' if error['code']=='trigger_generation_unsupported' else 'diagnose_failure',
+                **details,'phase':phase,'editor_required':False,'next_action':action,
                 'stage_seconds':{**timings,phase:round(time.perf_counter()-started,3)}}) from exc
         finally:
             timings[phase]=round(time.perf_counter()-started,3)
     _, root = service.record(project_id)
     if root.suffix.lower() != '.sc2map':
         raise SC2Error('offline_map_required', 'Runtime tests require an explicit map, not a Mod.')
+    if launch_preflight:
+        step('launch_preflight', service.probes.preflight)
     before = step('snapshot',lambda:snapshot(root))
     context = step('dependencies',lambda:service.prepare_dependencies(project_id, installation=installation, product=product))
     validation = step('static',lambda:service.validate(project_id))
@@ -141,8 +174,17 @@ def run_test(service, project_id, installation, product, sample_seconds, startup
         raise SC2Error('offline_static_failed', 'Map static validation failed.', report=validation)
     if cancel and cancel.is_set():
         return {'verdict': 'partial', 'execution': 'not_started'}
-    build = step('generate',lambda:trigger_pipeline.generate(service, project_id, runtime_probe=True, sample_seconds=sample_seconds, runtime_smoke=True))
+    generate_options = {'gameplay_probe': gameplay} if gameplay else {}
+    if catalog_only:
+        generate_options['catalog_only'] = True
+    build = step('generate',lambda:trigger_pipeline.generate(service, project_id, runtime_probe=True,
+                 sample_seconds=sample_seconds, runtime_smoke=True, **generate_options))
     package = step('package',lambda:trigger_package.package_build(service, project_id, build['build_id']))
+    if cancel and cancel.is_set():
+        return {'verdict': 'partial', 'execution': 'not_started'}
+    ui_report = None
+    if requirements and any(requirements.values()):
+        ui_report = step('ui_preflight', lambda:ui_preflight.check_package(package, context, requirements))
     area = Path(package['archive']).parent
     probe_id = probe_identity(package['runtime_marker'].removeprefix('GUI_OFFLINE_EXEC_'))
     manifest = dict(probe_id=probe_id, run_id=probe_id, state='prepared', template='offline_map_smoke',
@@ -155,10 +197,19 @@ def run_test(service, project_id, installation, product, sample_seconds, startup
         archive=package['archive'], archive_sha256=package['archive_sha256'],
         bank_name='SC2MCPProbe_'+probe_id, created_at=time.time(), execution='not_started',
         verdict='not_observed', editor='not_run', visual='not_reviewed', owned_processes=[])
+    if ui_report is not None:
+        manifest['ui_preflight'] = ui_report
+    if gameplay:
+        manifest['gameplay_probe'] = gameplay
+        manifest['assertions'].extend(bank_assertions(gameplay))
+    if catalog_only:
+        manifest['script_scope'] = 'catalog_only'
     service.probes.save(manifest)
     result = step('runtime',lambda:service.probes.run(probe_id, installation, product, startup_timeout, probe_timeout, cancel))
     result['stage_seconds']=timings
     result.setdefault('packaged_runtime_passed', False)
     result.setdefault('scope', 'map_smoke')
     result.setdefault('build_id', build['build_id'])
+    if catalog_only:
+        result['script_scope'] = 'catalog_only'
     return result

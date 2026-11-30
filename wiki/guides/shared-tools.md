@@ -17,9 +17,9 @@ python tools/sc2-integration.py --ui-language zh-CN register
 
 `configure` 自动发现 Harness，也接受 `--harness-exe` 和 `--harness-cli`。离线安装可传 `--offline --wheelhouse <wheel目录>`。
 
-用户设置保存在 `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`；`SC2_AGENT_INTEGRATION_CONFIG` 可指定其他文件。凭据由 Harness 读取，工具只检查文件是否存在，不复制内容。
+用户设置保存在 `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`；`SC2_AGENT_INTEGRATION_CONFIG` 可指定其他文件，`DSH_HOME` 可指定其他 Harness 主目录。凭据由 Harness 读取，工具只检查文件是否存在，不复制内容。
 
-`register` 增量添加全局 `sc2-editor`、`deepseek-supervisor` 和薄技能入口，保留其他配置并保存备份。相同配置可重复注册；不同内容的同名服务/技能会报冲突。`unregister` 只移除仍与注册记录相符的条目，保留代码、环境与运行证据。注册成功后需由客户端重新连接，不能据此声称当前聊天已加载。
+`register` 增量添加全局 `sc2-editor`、`deepseek-supervisor` 和薄技能入口，保留其他配置并保存备份。默认同时写入 Codex 的 `config.toml` 与 Harness 的 MCP 注册表 `~/.dsh/skill-mcp-manager/registry.json`；`--clients codex|dsh`（`unregister` 同名）只处理一个客户端，未检测到 Harness 时 DSH 部分跳过。相同配置可重复注册；不同内容的同名服务/技能会报冲突。`unregister` 只移除仍与注册记录相符的条目，保留代码、环境与运行证据。Harness 运行期间会在保存时用内存状态整体重写注册表，因此 `register` 写入的条目要等 Harness 重启后才可见；注册成功后仍需由客户端重新连接，不能据此声称当前聊天已加载。
 
 如需在普通用户下运行完整集成回归并补验 Windows 的真实目录符号链接，运行 `python tools/test-suite.py --scope integration --retry-symlink-elevated --ui-language zh-CN`。仅在该用例因 1314 跳过且其余用例全部通过时请求 UAC。管理员进程只运行这一项并核对本次测试报告；取消或未取得通过证据时返回非零。
 
@@ -86,7 +86,9 @@ python tools/deepseek-task.py --ui-language zh-CN cancel <task-id>
 
 任务包使用稳定 request_id、明确 workspace、input_files、allowed_files、goal、constraints、acceptance 和 `profile:"sc2"`。模型通过 Harness 已保存的 provider 配置选择；所有入口合计最多 4 个任务、单任务 1200 秒。CLI 与 MCP 共享项目任务索引、请求去重、取消机制和进程槽位锁；进程退出不自动重派。
 
-主智能体定位根因、选择目标并定义验收；自动委派只限已授权 SC2 工作中的明确子任务，其他领域需要用户明确要求。Worker 仅修改隔离候选，其文件桥只能读取选定数据或规划候选，不能提交源修改。实际修改、源冲突、桥接事件及候选哈希均需独立复核。
+<!-- eval:delegation -->
+主智能体定位根因、选择目标并定义验收；默认由主智能体执行。当前任务获得用户明确的子代理许可后，才可将有清楚边界的子任务交给原生子代理、委派 CLI 或 MCP 工作者。Worker 仅修改隔离候选，其文件桥只能读取选定数据或规划候选，不能提交源修改。实际修改、源冲突、桥接事件及候选哈希均需独立复核。
+<!-- /eval:delegation -->
 
 SC2 源修改优先通过 `sc2_changes_prepare` 导入统一事务；其他明确允许的文件可使用 `integrate --review-note` 或 `integrate_task`。生成 Galaxy、publish 路径、源文件变化和竞争整合都会被拒绝。删除候选需要单独规划，不由监督器自动整合。
 
@@ -95,6 +97,8 @@ SC2 源修改优先通过 `sc2_changes_prepare` 导入统一事务；其他明�
 ## 验收与维护
 
 CLI 和 MCP 的参数、保护规则与结果由共享 Dispatcher/Manager 维护。全局技能只定位本工作区，不改变已有 Hub 归属。更新实现时运行相应测试；工具与文档检查使用现有 tools、docs scope。
+
+Windows 下，`TemporaryDirectory()` 生成的路径和 `Path.resolve()` 返回的路径可能指向同一位置，拼写的大小写却不同。断言结构化结果中的路径时，用 `Path` 比较路径身份。测试迁移清单的字符串键时，用该清单约定的已解析源路径；检查诊断文案时，用诊断实际输出的已解析路径。曾有 17 项工具回归因把前后两种拼写当作不同路径而失败，其中包括归档和迁移清单的键查找。修正后，17 项定向复跑及 `python tools/test-suite.py --scope tools --ui-language zh-CN` 全量复跑均在默认沙箱临时目录下通过，临时路径的拼写差异仍可由探针复现。
 
 生成 MapScript/Lib Galaxy 与 publish 编辑在统一事务及 Worker 整合层受保护。静态检查、编辑器保存重开、打包运行及视觉结果按证据分别报告。未取得编辑器或游戏证据时，适用结论最高为 `static validation passed`。
 
@@ -117,6 +121,8 @@ NumPy 在整合锁中固定为 2.5.4；原包锁文件作为来源保留。真�
 先查询当前能力及实际后端，再判断能力缺失。Windows MPQ读写使用工具内置、指纹绑定的StormLib子进程后端；格式转换入口沿用 `tools/sc2-archive.py`，无需寻找外部工具箱DLL。
 
 来源解析分别报告本地文件缺失、官方来源身份未验证和战网身份未验证。本地联合引用已解析时，战网提示不代表本地依赖缺失。来源物化缓存在套件数据目录按项目分区；报告、候选和事务备份继续使用项目状态目录，旧记录不自动迁移。
+
+自定义 Components 与 MPQ 使用相同的来源身份判定；存放在客户端安装目录内，不会使自定义模组变成官方组件。归档仍须通过内置后端读取、成员闭包、元数据和 SHA-256 核对。本地 `bnet+file` 成功解析时保留远端身份未验证提示，不据此否定本地闭包；已识别的官方同名组件仍须核对官方身份，损坏归档或缓存继续拒绝。来源规则版本变化会使旧上下文失效，必须重新准备后再提交。
 
 候选准备可传 `background=true` 和稳定 `request_id`，提交可传 `background=true`；同步调用保持兼容。任务状态包含实际阶段、处理对象数、耗时和最近进度时间。CLI继续持有后台任务直至完成，MCP按原任务ID查询；客户端或所属进程退出不等于已提交。
 

@@ -26,6 +26,7 @@ MODULES = {
     'sc2-finalize': None,
     'sc2-apply': None,
     'sc2-restore': None,
+    'sc2-judgment': None,
 }
 
 
@@ -44,6 +45,22 @@ def main() -> int:
     arguments = args.arguments
     if arguments[:1] == ['--']:
         arguments = arguments[1:]
+    if args.command == 'sc2-judgment':
+        from harness2_sc2_judgment import main as judgment_main
+        from sc2_i18n import current_language
+        mode = arguments[0] if arguments else None
+        fresh = mode in ('--blind-regression', '--route-regression', '--recovery-regression') and arguments[-1] == '--fresh'
+        if fresh:
+            arguments = arguments[:-1]
+        if mode in ('--compare', '--compare-blind', '--blind-regression', '--route-regression', '--recovery-regression'):
+            if len(arguments) != 3:
+                parser.error(f'Pass {mode} with BASELINE_RULES_JSON and RESULT_JSON.')
+        elif mode in ('--blind-baseline', '--blind-summary', '--route-baseline', '--recovery-baseline'):
+            if len(arguments) != 2:
+                parser.error(f'Pass {mode} with one JSON path.')
+        elif len(arguments) > 1:
+            parser.error('Pass one judgment answer JSON path or --live.')
+        return judgment_main(*arguments, fresh=fresh, language=current_language())
     if args.command in ('codex-configure', 'codex-probe'):
         import json
         from harness2_codex import configure, invoke

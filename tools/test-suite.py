@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -78,26 +79,50 @@ def dependency_validation_targets(
     return targets, problems
 
 
+def test_summary(cmd, output):
+    if "unittest" in cmd:
+        ran = re.search(r"^Ran (\d+) tests? in (\d+(?:\.\d+)?)s$", output, re.MULTILINE)
+        if ran:
+            status = re.search(r"^(?:OK|FAILED)(?: \(([^\n]+)\))?$", output, re.MULTILINE)
+            counts = dict(re.findall(r"(\w+)=(\d+)", status[1] or "")) if status else {}
+            counts.setdefault("skipped", "0")
+            fields = ", ".join(f"{key}={value}" for key, value in counts.items())
+            return f"unittest: {ran[1]} run, {fields} in {ran[2]}s"
+    if "pytest" in cmd:
+        if "--collect-only" in cmd:
+            match = re.search(r"^((?:\d+(?:/\d+)?|no) tests? collected(?:, [^\n]+)? in \d+(?:\.\d+)?s)$",
+                              output, re.MULTILINE)
+        else:
+            match = re.search(
+                r"^=* *((?:\d+ (?:passed|failed|skipped|errors?|xfailed|xpassed|deselected|warnings?),? )+"
+                r"in \d+(?:\.\d+)?s)(?: \([^\n]+\))? *=*$", output, re.MULTILINE)
+        if match:
+            return f"pytest: {match[1]}"
+    return None
+
+
 def run_step(name: str, cmd: list[str], verbose: bool, *, extra_env=None) -> bool:
     name = render(name)
     print(tr('--> Running {p0}...', p0=name))
-    start = time.time()
+    start = time.monotonic()
     res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace",
                          env={**child_env(language="en" if "unittest" in cmd else None), **(extra_env or {})})
-    elapsed = time.time() - start
-    if res.returncode == 0:
-        print(f"    [PASS] {name} ({elapsed:.2f}s)")
-        if verbose and res.stdout.strip():
-            for line in res.stdout.strip().splitlines():
+    elapsed = time.monotonic() - start
+    passed = res.returncode == 0
+    print(f"    [{'PASS' if passed else 'FAIL'}] {name} ({elapsed:.2f}s)")
+    output = res.stdout + "\n" + res.stderr
+    summary = test_summary(cmd, output)
+    if summary:
+        print(f"      {summary}")
+    if verbose or not passed:
+        for stream in (res.stdout, res.stderr):
+            for line in stream.strip().splitlines():
                 print(f"      {line}")
-        return True
-    else:
-        print(f"    [FAIL] {name} ({elapsed:.2f}s)")
-        if res.stdout.strip():
-            print(res.stdout.strip())
-        if res.stderr.strip():
-            print(res.stderr.strip())
-        return False
+    elif "pytest" in cmd:
+        for line in output.splitlines():
+            if line.startswith("SKIPPED "):
+                print(f"      {line}")
+    return passed
 
 
 def run_integrations(args):
@@ -107,7 +132,7 @@ def run_integrations(args):
         print("Install the sc2-editor-mcp isolated environment first", file=sys.stderr)
         return 2
     from sc2_integration_runtime import runtime_command
-    command = runtime_command("sc2-editor-mcp", "pytest", ["-q"])
+    command = runtime_command("sc2-editor-mcp", "pytest", ["-q", "-rs"])
     runtime = REPO_ROOT/'.runtime'
     runtime.mkdir(exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix='integration-tests-',dir=runtime))

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from sc2_mcp import editor
+from sc2_mcp.agent_bridge import sc2_activity as gate
 from sc2_mcp.errors import SC2Error
 
 
@@ -130,12 +131,43 @@ def test_does_not_reuse_existing_editor(tmp_path, monkeypatch):
     root, map_path = fixture(tmp_path)
     monkeypatch.setattr(editor, "_windows", lambda: None)
     monkeypatch.setattr(editor, "processes", lambda *a: [{"name": "SC2Editor_x64.exe", "pid": 22}])
+    monkeypatch.setattr(gate, "activity_dir", lambda: tmp_path / "activity")
+    monkeypatch.setattr(gate, "running_games", lambda: [])
+    monkeypatch.setattr(gate, "running_editors", lambda: ["SC2Editor_x64.exe (PID 22)"])
     def no_launch(*a, **kw):
         pytest.fail("Existing editor must not receive a map open operation")
     monkeypatch.setattr(editor.subprocess, "Popen", no_launch)
     with pytest.raises(SC2Error) as err:
         editor.open_editor(map_path, root)
+    assert err.value.code == "heavy_activity_busy"
+    assert "PID 22" in str(err.value)
+
+
+@pytest.mark.parametrize("mode,other", [("editor", "SC2_x64.exe"), ("test", "SC2Editor_x64.exe")])
+def test_private_launch_rejects_other_heavy_process(tmp_path, monkeypatch, mode, other):
+    monkeypatch.setattr(editor, "_windows", lambda: None)
+    monkeypatch.setattr(editor, "processes", lambda *a: [{"name": other, "pid": 33}])
+    def no_launch(*a, **kw):
+        pytest.fail("Cross-type process must not be reused or launched")
+    monkeypatch.setattr(editor.subprocess, "Popen", no_launch)
+    plan = {"mode": mode, "argv": ["x"], "cwd": str(tmp_path), "map": str(tmp_path / "m.SC2Map"), "selected_client": "x"}
+    with pytest.raises(SC2Error) as err:
+        editor._launch(plan)
     assert err.value.code == "APPLICATION_ALREADY_RUNNING"
+
+
+@pytest.mark.parametrize("entry", ["editor", "test"])
+def test_public_entry_gate_rejects_switcher(tmp_path, monkeypatch, entry):
+    root, map_path = fixture(tmp_path)
+    monkeypatch.setattr(editor, "_windows", lambda: None)
+    monkeypatch.setattr(editor, "_launch", lambda *a, **kw: pytest.fail("Switcher handoff must be gated"))
+    monkeypatch.setattr(editor, "_owned_process", lambda _: False)
+    monkeypatch.setattr(gate, "activity_dir", lambda: tmp_path / "activity")
+    monkeypatch.setattr(gate, "running_games", lambda: ["SC2Switcher_x64.exe (PID 77)"])
+    monkeypatch.setattr(gate, "running_editors", lambda: [])
+    with pytest.raises(SC2Error) as err:
+        (editor.open_editor if entry == "editor" else editor.launch_test)(map_path, root)
+    assert err.value.code == "heavy_activity_busy"
 
 
 def test_credentials_redacted_from_diagnostics():

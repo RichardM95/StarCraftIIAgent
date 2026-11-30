@@ -58,6 +58,8 @@ Windows Codex 负责真实模型连接，WSL 运行 Harness2 调度。SC2 适配
 
 无选择参数时保留原有 `sc2-localization` 流程，采用一次 parallel 递归：实际基线、候选执行、组合及经验记录。项目 AGENTS 与 Skill 元数据不可修改，不能增加脚本、hooks 或项目专用规则。验收覆盖世界悬停、命令卡提示、编辑器显示名称；验证实际文本、markup/占位符、目标和语言范围，以及其他文件和生成源码未变。工具提交前的提案状态为 `root cause confirmed`，宿主执行并复核后另行记录静态验收状态，两者不得混淆。
 
+按钮提示回归的根因是夹具缺少实际命令卡消费者，审计把 `ObjectStrings.txt` 的同名键视为可能的编辑器文字，缺键副本保持原样。挂上按钮后，通用 `--fill` 仍将缺失的命令卡提示留给逐键确认。宿主现在核实有效命令卡消费者，再将同语言、唯一的已确认提示行按原始字节追加至目标 `GameStrings.txt`。验收读取原始字节，覆盖现有内容、BOM、行尾、标记、占位符、等号及尾随空格。独立 `deDE` 和留出 `zhTW` 夹具均通过 `static validation passed`，原先两项失败在 29 项 Harness2 回归中通过，另有 15 项字符串审计回归通过。
+
 `sc2-finalize` 在候选选定后，另外用不同对象 ID 与语言完成基线/候选各一次真实模型调用；它不是只读状态查询。主智能体复核后修订的版本还要重新执行训练案例。只有训练与独立复核均为 3/3、完整保留约束及有效链接、技能字符数至少减少 10%，才允许 `sc2-apply` 合并。合并前核对原技能 SHA256，保留原始字节备份；源已变则停止。相同输入的已完成调用复用结果，合并不重新派发模型任务。`sc2-restore` 仅在当前技能仍匹配本次合并指纹时恢复。最终结论限定为这组案例的 `static validation passed`，不据此声称普遍提高成功率。
 
 ## 分批优化专业技能
@@ -82,6 +84,34 @@ python tools/harness2.py --ui-language zh-CN sc2-restore "<分组实验目录>"
 
 ## 状态与维护
 
+用 `python tools/harness2.py sc2-judgment` 导出九个判断用例。三个是命令卡互斥共格、预览包漏资源和候选实测范围，六个是额外目标、变体被动页和首次入区的正反例。传入回答 JSON 路径可逐项评分，也可用 `sc2-judgment --live` 让配置的 Codex 回答并评分。
+
+`sc2-judgment --compare BASELINE_RULES_JSON RESULT_JSON` 只对比六个规划与制作案例。基线 JSON 将项目入口、触发器技能、地图改编指南和肉鸽机制技能的仓库相对路径映射到改动前的 Markdown 原文。两次调用使用同一组虚构输入和评分项，各读取对应版本的相关规则摘录。结果 JSON 记录模型、规则指纹、原始回答、缺陷识别、修改决策和证据状态。游戏行为仍按实际目标的运行证据验收。[固定用例](../../docs/agents/sc2-routing-cases.json)
+
+`sc2-judgment --compare-blind BASELINE_RULES_JSON RESULT_JSON` 使用同一份基线，改用六条虚构制作工单和自由文本回答。两版只看到工单及规则摘录。导出原始回答与用例指纹后，用本地评分标准逐项复核漏判、误改、夸大验收和复测范围遗漏。[盲测工单与评分标准](../../docs/agents/sc2-planning-blind-cases.json)
+
+在改规则前用 `sc2-judgment --blind-baseline BASELINE_RULES_JSON` 保存基线。改完后一条命令跑原盲测和迁移盲测，共 12 条工单，两组各自使用前后规则摘录，完全相同的已完成调用复用 Harness2 缓存。报告文件名每次使用新的路径。[迁移工单与评分标准](../../docs/agents/sc2-planning-transfer-cases.json)
+
+```powershell
+python tools/harness2.py --ui-language zh-CN sc2-judgment --blind-regression BASELINE_RULES_JSON RESULT_JSON
+```
+
+末尾加 `--fresh` 可让四次调用重新生成回答。它只改变 Harness2 的本地缓存键，发送的工单和规则摘录保持一致。
+
+报告的每条工单带原始回答、本地评分标准和两版 `review`。逐项填写 `omissions`、`wrong_changes`、`overclaims`，用字符串数组记录具体发现，确认无问题填 `[]`，待审保留 `null`。用 `sc2-judgment --blind-summary RESULT_JSON` 对比每组两版的已审查数和有问题的工单数；退出码 `2` 表示仍有待审项。
+
 入口将基准结果保存到 `.runtime/harness2/runs/`；上游依赖在 `integrations/harness2/dependencies/` 的各自子目录。环境、凭据、缓存及结果均已忽略。实验产物应先检查差异和证据，再决定是否纳入工作区规则。
 
 复装可在 Linux 中用 Python 3.12 创建 `.venv-linux`，安装 `integrations/harness2[render]`；离线 wheel 保存于本机 `temp/harness2-wheels/`。无需可选 `bridge` 依赖即可运行 demo。只运行 `check` 或 `--help` 不证明模型联通，demo 通过也不代表模型基准或 SC2 编辑器、游戏验收通过。
+
+### 离线与编辑器路由回归
+
+修改入口规则前运行 `sc2-judgment --route-baseline BASELINE_JSON`。修改后运行 `sc2-judgment --route-regression BASELINE_JSON RESULT_JSON --fresh`，两次调用分别回答相同八条工单。两条命令均以 `python tools/harness2.py --ui-language zh-CN` 开头。沿用上述本地审阅与汇总命令，额外填写 `redundant_steps` 记录可避免的重复操作。每次使用新的输出路径。
+
+### 探针恢复与委派授权回归
+
+修改规则前运行 `sc2-judgment --recovery-baseline BASELINE_JSON`，修改后运行 `sc2-judgment --recovery-regression BASELINE_JSON RESULT_JSON --fresh`。使用上节相同的命令前缀和汇总方式。四条案例分别对照等待期间依赖是否变化、当前任务是否明确授权委派。报告保留实际发送的两版规则摘录及哈希，评分标准在本地审阅。
+
+## 工单语言
+
+实际界面语言决定结构化工单、盲测工单及回答所用语言。用 `--ui-language en` 获取英文工单，用 `--ui-language zh-CN` 复跑中文版。评分标准留在本地。报告保存 `case_language`、请求指纹与规则指纹。比较时核对语言与输入是否一致。 [英文工单](../../docs/agents/sc2-judgment.en.json)

@@ -147,8 +147,30 @@ def test_live_user_client_blocks_without_launch_or_kill(prepared,monkeypatch):
     monkeypatch.setattr(editor,'processes',lambda *args:[{'pid':123,'name':'SC2_x64.exe'}])
     monkeypatch.setattr(editor,'launch_test',lambda *args:pytest.fail('must not launch'))
     monkeypatch.setattr(manager,'stop_owned',lambda *args:pytest.fail('must not stop user'))
-    result=manager.run(manifest['probe_id'],Path('D:/StarCraft II'))
-    assert result['state']=='blocked' and result['execution']=='not_started'
+    with pytest.raises(SC2Error) as blocked:
+        manager.run(manifest['probe_id'],Path('D:/StarCraft II'))
+    assert blocked.value.code=='heavy_activity_busy'
+    assert blocked.value.details['resume_available']
+    assert blocked.value.details['archive_sha256']==manifest['archive_sha256']
+    assert manager.read(manifest['probe_id'])['state']=='prepared'
+
+
+def test_late_application_block_keeps_same_prepared_probe(prepared, monkeypatch):
+    manager, manifest, _ = prepared
+    manifest.update(state='blocked', execution='not_started', blocked={'code':'application_running'})
+    manager.save(manifest)
+    monkeypatch.setattr(editor,'processes',lambda *args:[])
+    monkeypatch.setattr(editor,'log_files',lambda *args:[])
+    def blocked(*args):
+        raise SC2Error('APPLICATION_ALREADY_RUNNING', 'client appeared')
+    monkeypatch.setattr(editor,'launch_test',blocked)
+    monkeypatch.setattr(manager,'stop_owned',lambda *args:pytest.fail('must not stop user'))
+    with pytest.raises(SC2Error) as error:
+        manager.run(manifest['probe_id'],Path('D:/StarCraft II'))
+    assert error.value.details['resume_available']
+    saved=manager.read(manifest['probe_id'])
+    assert saved['state']=='prepared' and 'launched_at' not in saved
+    assert saved['archive_sha256']==manifest['archive_sha256']
 
 
 def test_startup_timeout_keeps_missing_and_does_not_mark_success(prepared,monkeypatch):

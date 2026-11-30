@@ -45,7 +45,7 @@ class ProjectBoundaryTests(unittest.TestCase):
             (root/"agent-config.json").write_text(json.dumps(config))
             with patch.object(DEPLOY,"REPO_ROOT",root),patch.object(sys,"argv",["deploy-mod.py","--dry-run"]),redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(DEPLOY.main(),0)
-                self.assertIn(str(mods/"Campaign"/"Main.SC2Mod"),output.getvalue())
+                self.assertIn(str((mods/"Campaign"/"Main.SC2Mod").resolve()),output.getvalue())
             nested=mods/"Campaign"/"Main.SC2Mod"; nested.mkdir(parents=True)
             config["project"]["source_mode"]="in_place"
             (root/"agent-config.json").write_text(json.dumps(config))
@@ -53,7 +53,7 @@ class ProjectBoundaryTests(unittest.TestCase):
                 self.assertEqual(DEPLOY.main(),0);copy.assert_not_called()
             with patch.object(DEPLOY,"REPO_ROOT",root),patch.object(sys,"argv",["deploy-mod.py","--source",str(source),"--dry-run"]),redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(DEPLOY.main(),0)
-                self.assertIn("Target: "+str(mods/"Main.SC2Mod"),output.getvalue())
+                self.assertIn("Target: "+str((mods/"Main.SC2Mod").resolve()),output.getvalue())
 
     def test_deployment_target_rejects_escape_before_cleaning_or_copying(self):
         with tempfile.TemporaryDirectory() as tmp:

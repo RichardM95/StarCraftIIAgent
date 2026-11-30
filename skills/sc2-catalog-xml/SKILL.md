@@ -109,20 +109,7 @@ Consult `DataEditorXML/* Footprints.txt` before changing `CUnit.Footprint`. Foot
 
 ## Localization Anchors
 
-For player-visible text, add explicit XML anchors:
-```xml
-<CUnit id="MyUnit">
-    <Description value="Unit/Tooltip/MyUnit"/>
-</CUnit>
-```
-
-Then in `GameStrings.txt`:
-```text
-Unit/Tooltip/MyUnit=Player-facing description.
-```
-For new catalog objects readable in the Data Editor, update `ObjectStrings.txt` with `Type/EditorPrefix/ID` and `Type/Name/ID`.
-
-After Editor save, run: `python tools/audit-gamestrings-anchors.py --fill`
+Use the effective XML field to resolve the displayed string. Put player text in `GameStrings.txt` and Data Editor metadata or confirmed editor-only labels in `ObjectStrings.txt`. Follow the [Catalog text workflow](../sc2-localization/SKILL.md#catalog-text-workflow) for new references, handoff audits, and restoration after an Editor save.
 
 ## EditorCategories
 
@@ -150,6 +137,10 @@ Do not copy `EditorCategories` from inactive exports. Grep active `DataEditorXML
 Distilled from `references/data-and-production.md` and `references/source-caveats.md`. Chinese narrative compressed to operational bullets; duplicates with sections above omitted.
 
 ### Production & Command Card Workflow
+
+For an inherited or missing command, run `python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<component>" --unit "<UnitID>" --json`. Repeat `--unit` for alternate forms and supply `--baseline "<earlier component>"` to inspect removed, moved or unmounted commands. Review field providers, card page, coordinates and Show/Use gates. Reproduce unresolved overlaps in the actual player state before changing slots.
+
+When an isolated map and a campaign map disagree, compare the map's declared dependencies, the Catalog provider for each affected field, and the client's observed result. Repeat `--mod-dir` for the explicit campaign maps and use `--strict --json` to find incomplete dependency reports. Compare the slot, command binding and provider for each expected map, including maps that inherit the common definition. Follow the [campaign-map acceptance workflow](../../wiki/guides/offline-testing.en.md#campaign-map-command-card-acceptance) for representative native checks.
 - Trace `Unit → Ability / Weapon → Effect → Behavior / Validator / Requirement`, then bring producer, button, Actor, Model, Sound, Mover, Turret, and localization into the same change.
 - Verify, in order: producer `AbilArray`, the producing ability's `InfoArray`, target `Unit`, button `Face`, `Type="AbilCmd"` with exact `AbilCmd`, actual card layout & inherited slot, then `Show`/`Use` Requirements.
 - Same-coordinate faction buttons rely on mutually exclusive requirements — check both the button and the command-card entry so only the intended one is active for the current player. Preserve inherited `Attack`/`Stop`/`Rally`/morph slots.

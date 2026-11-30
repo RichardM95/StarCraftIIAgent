@@ -464,11 +464,22 @@ def create_operations(service):
 
 
     @register(False)
-    def sc2_validate_run_test(project_id: str, installation: str, product: str='s2_cn', sample_seconds: float=5, startup_timeout: int=120, probe_timeout: int=120) -> dict:
-        """Offline build, package and background map smoke test; no Editor launch. Collect with job status and probe result."""
+    def sc2_validate_run_test(project_id: str, installation: str, product: str='s2_cn', sample_seconds: float=5,
+                              startup_timeout: int=120, probe_timeout: int=120, ui_requirements: dict | None=None,
+                              gameplay_probe: dict | None=None, catalog_only: bool=False) -> dict:
+        """Build and run a map offline. Optional UI resources and gameplay probes extend the runtime evidence."""
         from .offline_test import run_test, validate_options
+        from .gameplay_probe import prepare_gameplay_probe
+        from .ui_preflight import validate_requirements
         validate_options(sample_seconds, startup_timeout, probe_timeout)
-        return service.jobs.submit('offline_map_smoke', lambda cancel: run_test(service, project_id, installation, product, sample_seconds, startup_timeout, probe_timeout, cancel))
+        requirements = validate_requirements(ui_requirements)
+        prepare_gameplay_probe(gameplay_probe)
+        if not isinstance(catalog_only,bool):
+            raise SC2Error('invalid_catalog_probe_scope','catalog_only must be a boolean.')
+        scope={'catalog_only':True} if catalog_only else {}
+        return service.jobs.submit('offline_map_smoke', lambda cancel: run_test(
+            service, project_id, installation, product, sample_seconds, startup_timeout, probe_timeout, cancel,
+            ui_requirements=requirements, launch_preflight=True, gameplay_probe=gameplay_probe, **scope))
 
     @register(False)
     def sc2_validate_launch_test(project_id: str, installation: str, product: str='s2_cn') -> dict:
@@ -544,7 +555,7 @@ def create_operations(service):
 
     @register(False)
     def sc2_catalog_patch(project_id: str, operations: list[dict], source_context_id: str|None=None) -> dict:
-        """按已支持字段与明确数组索引生成事务候选；未知合并规则拒绝。"""
+        """预览 Catalog 事务候选。set/create 可用 game_strings={字段:{语言:文案}} 为本操作写入的 Name/Tooltip/Description 同步 GameStrings.txt。"""
         return service.prepare_catalog_patch(project_id,operations,source_context_id)
 
 
@@ -644,12 +655,7 @@ def create_operations(service):
     @register(False)
     def sc2_probe_run(probe_id: str, installation: str, product: str='s2_cn', startup_timeout: int=120, probe_timeout: int=120) -> dict:
         """后台串行运行诊断；已有客户端阻塞，超时/中断保留partial，仅终止核实归属的测试进程。"""
-        from .agent_bridge import sc2_activity
-        try:
-            with sc2_activity.heavy_activity("探针启动预检"):
-                pass  # The worker acquires the gate again and holds it through collection.
-        except sc2_activity.ActivityBusy as exc:
-            raise SC2Error("heavy_activity_busy",str(exc)) from exc
+        service.probes.preflight(probe_id)
         return service.jobs.submit('probe_run',lambda cancel:service.probes.run(probe_id,installation,product,startup_timeout,probe_timeout,cancel))
 
 

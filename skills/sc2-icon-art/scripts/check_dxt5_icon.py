@@ -5,10 +5,13 @@ import struct
 import sys
 from pathlib import Path
 
-from PIL import Image
-
-
 def check_icon(path, opaque):
+    try:
+        from PIL import Image
+    except ModuleNotFoundError as error:
+        if error.name != "PIL":
+            raise
+        raise ValueError("Pillow is required. Run python -m pip install Pillow.") from error
     with path.open("rb") as stream:
         header = stream.read(128)
         if len(header) != 128 or header[:4] != b"DDS ":

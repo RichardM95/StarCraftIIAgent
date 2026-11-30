@@ -15,7 +15,7 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from sc2_dependencies import build_dependency_graph, dependency_problems
-from sc2_triggers import Document, Index, Target, build_index, check, describe, editable_structure_errors, remap_local_ids, references, walk
+from sc2_triggers import Document, Index, Target, build_index, check, describe, editable_structure_errors, preset_alias, remap_local_ids, references, walk
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("trigger_query", TOOLS / "sc2-trigger-query.py")
@@ -42,6 +42,16 @@ def call(library, ident="00000001", extra=""):
 
 
 class TriggerTests(unittest.TestCase):
+    def test_duplicate_function_bindings_are_fatal_even_for_disabled_calls(self):
+        body = definition() + definition("00000002")
+        bindings = call("", extra='<Disabled/><FunctionDef Type="FunctionDef" Id="00000002"/>')
+        root = component(Path(self.tmp.name) / "Bindings.SC2Map", body=body + bindings)
+        report = check(Target(root, self.mods, self.campaigns))
+        errors = '\n'.join(report["errors"])
+        self.assertIn("A0000001", errors)
+        self.assertIn("FunctionCall has 2 FunctionDef bindings", errors)
+        self.assertIn(str((root / "Triggers").resolve()), errors)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -325,6 +335,29 @@ class TriggerTests(unittest.TestCase):
                 (p / 'Triggers').write_text('<TriggerData>' + changed + '</TriggerData>')
                 self.assertIn('preset is not in its declared preset type', str(check(Target(p, self.mods, self.campaigns))['errors']))
 
+    def test_editor_campaign_volume_accepts_native_speech_and_game_only(self):
+        group = ('SwaC', 'Preset', '5D3A1C86')
+        native_group = ('Ntve', 'Preset', 'CC07E877')
+        speech = ('Ntve', 'PresetValue', '2533E455')
+        game = ('Ntve', 'PresetValue', '8D1C3764')
+        cinematic = ('Ntve', 'PresetValue', '60E8BE40')
+        integer = '<Preset><PresetInteger/><BaseType Value="int"/>{}</Preset>'
+        nodes = {group: ET.fromstring(integer.format('')),
+                 native_group: ET.fromstring(integer.format(''.join(
+                     f'<Item Type="PresetValue" Library="Ntve" Id="{key[2]}"/>'
+                     for key in (speech, game, cinematic))))}
+        nodes.update({key: ET.Element('PresetValue') for key in (speech, game, cinematic)})
+        document = type('PresetDocument', (), {'elements': nodes})()
+
+        def resolve(key, _document):
+            return document, nodes[key]
+
+        self.assertTrue(preset_alias(speech, group, document, resolve))
+        self.assertTrue(preset_alias(game, group, document, resolve))
+        self.assertFalse(preset_alias(cinematic, group, document, resolve))
+        nodes[group].find('BaseType').set('Value', 'string')
+        self.assertFalse(preset_alias(speech, group, document, resolve))
+
     def test_gamelink_string_lowering_keeps_link_validation(self):
         body = definition(extra='<Parameter Type="ParamDef" Id="00000002"/>')
         body += '<Element Type="ParamDef" Id="00000002"><ParameterType><Type Value="string"/></ParameterType></Element>'
@@ -546,8 +579,9 @@ class TriggerTests(unittest.TestCase):
         commands=[args.args[1] for args in run.call_args_list if args.args[0]=='GUI Trigger Dependency Validator']
         self.assertEqual(len(commands),1)
         self.assertEqual(commands[0][-1],'check')
-        self.assertIn(str(self.campaigns),commands[0])
-        self.assertIn(str(self.mods),commands[0])
+        command=commands[0]
+        self.assertEqual(Path(command[command.index('--campaigns-dir')+1]),self.campaigns)
+        self.assertEqual(Path(command[command.index('--mods-dir')+1]),self.mods)
         self.assertNotIn('--primary-only',commands[0]); self.assertNotIn('--exclude-mod',commands[0])
 
     def test_reference_cli_agrees_with_check_and_allows_research(self):

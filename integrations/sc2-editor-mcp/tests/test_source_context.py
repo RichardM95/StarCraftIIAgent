@@ -351,13 +351,77 @@ def test_official_named_local_component_under_install_stays_unverified(tmp_path,
     assert "local_source_bnet_identity_unverified" not in result["dependency_report"]["warnings"]
 
 
-def test_archive_under_install_remains_unknown_install_component(tmp_path, monkeypatch):
+def test_archive_under_install_custom_component_completes(tmp_path, monkeypatch):
     install = install_fixture(tmp_path, monkeypatch)
     root = component(tmp_path / "map.SC2Map", ["file:Mods/Custom.SC2Mod"])
     dep_source = component(tmp_path / "dep_source")
     archive = make_archive(tmp_path, dep_source, install / "Mods/Custom.SC2Mod")
     context = prepare(root, tmp_path, installation=install)
     node = next(node for node in context["dependency_report"]["nodes"] if node["source_kind"] == "mpq")
-    assert node["build_identity"] == "unknown_install_component"
-    assert {"code": "installation_component_build_unverified", "path": str(archive)} in context["unknown"]
+    assert node["install_relative"] == "Mods/Custom.SC2Mod"
+    assert node["build_identity"] == "component_fingerprint_only"
+    assert node["cache_readonly"] is True
+    assert not [item for item in context["unknown"] if item["code"].startswith("installation_component")]
+    assert "unknown_install_component" not in {item["build_identity"] for item in context["dependency_report"]["nodes"]}
+    assert context["complete"] and context["dependency_report"]["complete"]
+
+
+def test_official_named_archive_under_install_stays_unverified(tmp_path, monkeypatch):
+    install = install_fixture(tmp_path, monkeypatch)
+    root = component(tmp_path / "map.SC2Map", ["file:Mods/Liberty.SC2Mod"])
+    dep_source = component(tmp_path / "dep_source")
+    archive = make_archive(tmp_path, dep_source, install / "Mods/Liberty.SC2Mod")
+    context = prepare(root, tmp_path, installation=install)
+    node = next(node for node in context["dependency_report"]["nodes"] if node["source_kind"] == "mpq")
+    assert node["build_identity"] == "official_install_component"
+    assert {"code": "installation_component_build_unverified", "path": str(archive),
+            "relative": "Mods/Liberty.SC2Mod"} in context["unknown"]
     assert not context["complete"]
+    assert "local_source_bnet_identity_unverified" not in context["dependency_report"]["warnings"]
+
+
+def test_local_bnet_file_archive_completes_but_remote_identity_unverified(tmp_path, monkeypatch):
+    install = install_fixture(tmp_path, monkeypatch)
+    root = component(tmp_path / "map.SC2Map", ["bnet:id,file:Mods/Custom.SC2Mod"])
+    dep_source = component(tmp_path / "dep_source")
+    archive = make_archive(tmp_path, dep_source, install / "Mods/Custom.SC2Mod")
+    context = prepare(root, tmp_path, installation=install)
+    assert context["complete"]
+    edge = next(edge for edge in context["dependency_report"]["edges"] if edge["reference"] == "bnet:id,file:Mods/Custom.SC2Mod")
+    assert edge["resolved"] and edge["bnet_identity_verified"] is False
+    assert edge["local_source_resolution"] is True and edge["remote_identity_verified"] is False
+    node = next(node for node in context["dependency_report"]["nodes"] if node["source_kind"] == "mpq")
+    assert node["build_identity"] == "component_fingerprint_only"
+    warning = next(item for item in context["unknown"] if item["code"] == "local_source_bnet_identity_unverified")
+    assert warning["remote_identity_verified"] is False and warning["local_source"] == str(archive)
+    root_node = next(node for node in context["dependency_report"]["nodes"] if node["kind"] == "root")
+    assert root_node["local_source_warnings"][0]["code"] == "local_source_bnet_identity_unverified"
+    assert "battle_net_identity_not_verified" not in context["dependency_report"]["warnings"]
+
+
+def test_custom_archive_under_install_hash_mutation_and_cache_tamper_rejected(tmp_path, monkeypatch):
+    install = install_fixture(tmp_path, monkeypatch)
+    root = component(tmp_path / "map.SC2Map", ["file:Mods/Custom.SC2Mod"])
+    dep_source = component(tmp_path / "dep_source")
+    archive = make_archive(tmp_path, dep_source, install / "Mods/Custom.SC2Mod")
+    context = prepare(root, tmp_path, installation=install)
+    assert context["complete"]
+    node = next(node for node in context["dependency_report"]["nodes"] if node["source_kind"] == "mpq")
+    assert node["build_identity"] == "component_fingerprint_only"
+    assert context["fingerprints"][str(archive)] == sources._hash_file(archive)
+    changed = component(tmp_path / "dep_source", amount="77")
+    replacement = make_archive(tmp_path, changed, tmp_path / "replacement.SC2Mod")
+    archive.write_bytes(replacement.read_bytes())
+    with pytest.raises(SC2Error) as error:
+        sources.assert_source_context_current(context)
+    assert error.value.code == "source_context_stale"
+    fresh = prepare(root, tmp_path, installation=install)
+    assert fresh["source_context_id"] != context["source_context_id"]
+    assert fresh["complete"]
+    target = Path(next(item for item in fresh["dependency_report"]["nodes"]
+                       if item["source_kind"] == "mpq")["materialized_root"]) / "Base.SC2Data/GameData/UnitData.xml"
+    target.chmod(stat.S_IREAD | stat.S_IWRITE)
+    target.write_bytes(b"tampered")
+    with pytest.raises(SC2Error) as error:
+        prepare(root, tmp_path, installation=install)
+    assert error.value.code == "source_cache_tampered"

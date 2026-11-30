@@ -14,6 +14,7 @@ from sc2_mcp.agent_bridge import sc2_activity as gate
 def local_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(gate,"activity_dir",lambda:tmp_path)
     monkeypatch.setattr(gate,"running_games",lambda:[])
+    monkeypatch.setattr(gate,"running_editors",lambda:[])
     return tmp_path
 
 
@@ -67,6 +68,8 @@ def test_ignore_only_old_threadless_clients(monkeypatch):
     sample=[(1,0,now-86400),(2,0,now),(3,2,now-86400),(4,None,now-86400)]
     rows=[SimpleNamespace(pid=pid,info={"name":"SC2_x64.exe","create_time":created,"num_threads":threads})
           for pid,threads,created in sample]
+    for row in rows:
+        row.as_dict=lambda attrs,row=row:{key:row.info[key] for key in attrs}
     monkeypatch.setattr(psutil,"process_iter",lambda fields:rows)
     seen=" ".join(gate.running_games())
     assert "PID 1" not in seen and all(f"PID {pid}" in seen for pid in (2,3,4))

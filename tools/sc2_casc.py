@@ -178,7 +178,11 @@ class NativeCasc:
         try:
             size = C.c_uint64()
             if not self.dll.CascGetFileSize64(handle, C.byref(size)):
-                raise ValueError(f'CascGetFileSize64 {name}: {C.get_last_error()}')
+                error = C.get_last_error()
+                # The filename index can contain a locale absent from the install.
+                if error in {2, 3}:
+                    return None
+                raise ValueError(f'CascGetFileSize64 {name}: {error}')
             if size.value > 64 * 1024 * 1024:
                 raise ValueError('Oversized CASC file: ' + name)
             chunks, remaining = [], size.value

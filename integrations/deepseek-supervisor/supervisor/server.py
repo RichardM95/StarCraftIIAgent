@@ -19,7 +19,7 @@ async def lifespan(server):
 
 
 mcp = FastMCP("deepseek-supervisor", lifespan=lifespan, log_level="WARNING",
-    instructions="Delegate bounded sub-tasks within authorized SC2 work. Other domains need an explicit user request. Workers edit isolated candidates; the primary agent reviews actual diffs and validates before integrating. Do not repeat uncertain submissions; query their request/task IDs first.")
+    instructions="Delegate bounded sub-tasks only with explicit user permission to use subagents in the current task. Workers edit isolated candidates; the primary agent reviews actual diffs and validates before integrating. Do not repeat uncertain submissions; query their request/task IDs first.")
 
 
 @mcp.tool()

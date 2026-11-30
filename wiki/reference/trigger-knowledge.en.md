@@ -1,7 +1,7 @@
 # Trigger queries, dependencies and examples
 
 [中文](trigger-knowledge.md)
-<!-- translation-source: wiki/reference/trigger-knowledge.md; sha256: 94607a5cfbc40a0ac32b717d23d56d47e19c0950c16c9318b9159b2ce5703681 -->
+<!-- translation-source: wiki/reference/trigger-knowledge.md; sha256: add8f51100b0818241dfffd8a61bca6486ed71b59c18011919b40b09e7271731 -->
 
 This is the GUI-trigger query entry. Keep raw definitions, official cases and target availability separate: a reference hit does not prove loading. See [in-game dialogue cases](trigger-dialogue-examples.en.md) and [44 user scenarios](trigger-agent-dialogue-examples.en.md). There are 27 curated entries across 11 mechanisms; the seven original templates retain their own acceptance scope.
 
@@ -67,6 +67,8 @@ Preserve an existing declaration's directory membership when updating it. In the
 When tool source changes after a long-lived MCP service starts, the on-disk version does not prove its imported functions were refreshed. Reload that service before using its write operations; use a fresh CLI process with the verified implementation in the meantime. Preserve the original transaction, source checks and Editor protection rather than creating another patch merely to change entry points.
 
 Target check adds these structural checks independently of missing external libraries, without exempting dependencies or deleting/copying nodes automatically. Rootless reference fragments do not imply global registration; ParamDef defaults are not owned execution instances. Inspect orphan calls/parameters before cleanup.
+
+Offline generation supports the exact official `Ntve/FunctionDef/1A5B44D4` (`WithinBounds`) expression template. It reads `value/min/max` in declared slot order and emits `((value >= min) && (value <= max))`, preserving inclusive endpoints, short circuiting and the original two evaluations of value. It does not cache value or swap bounds. Only the verified numeric signature, bool return, flags and template are accepted; the official min/max default references may be omitted, while calls still require explicit arguments. Identity, signature or template drift is not admitted by name. [Focused regressions](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_within_bounds.py) cover integers, fixed point values, endpoints, reversed bounds and definition drift. This is not Editor or game acceptance.
 
 ## Validation scope
 

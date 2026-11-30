@@ -81,6 +81,10 @@ def configure_utf8():
             stream.reconfigure(encoding='utf-8', errors='replace')
 
 
+def current_language():
+    return _language.get()
+
+
 def child_env(*, language=None):
     return {**os.environ, 'SC2AGENT_UI_LANGUAGE': language or _language.get(),
             'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'}

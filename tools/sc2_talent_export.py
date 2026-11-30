@@ -1,7 +1,7 @@
 """Project-aware, read-only talent discovery and spreadsheet export."""
 from __future__ import annotations
 
-import argparse
+from importlib.util import find_spec
 import hashlib
 import json
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from sc2_components import component_path, component_session
 from sc2_dependencies import build_dependency_graph, resolve_dependency_root
+from sc2_i18n import UIArgumentParser, tr
 from sc2_migrate import ComponentLoader
 from sc2_migrate_catalog import Catalog, elements, flatten
 from sc2_paths import find_project_mods, load_project_config, project_data_dir
@@ -223,7 +224,7 @@ class Study:
         owner = (spec["library"], "FunctionCall", spec["switch"])
         docs = [d for d in self.documents if owner in d.elements]
         if len(docs) != 1:
-            raise ValueError("品质分支无法唯一定位: " + str(owner))
+            raise ValueError(tr("Cannot identify a unique rarity branch: {p0}", p0=owner))
         doc = docs[0]
         def children(node, tag):
             return [doc.elements[ref_key(ref, owner)] for ref in node.findall(tag)]
@@ -232,7 +233,7 @@ class Study:
             return ref.get("Id") if ref is not None and ref.get("Library") == "Ntve" else None
         switch = doc.elements[owner]
         if native(switch) != "91C49196":
-            raise ValueError("映射入口不是 GUI Switch: " + str(owner))
+            raise ValueError(tr("Mapping entry is not a GUI Switch: {p0}", p0=owner))
         labels = {}
         for case in children(switch, "FunctionCall"):
             if native(case) != "3A1227AB":
@@ -251,7 +252,7 @@ class Study:
             if value is None or len(texts) != 1:
                 continue
             if value in labels:
-                raise ValueError("重复的 GUI case: " + value)
+                raise ValueError(tr("Duplicate GUI case: {p0}", p0=value))
             param = texts[0].get("Id")
             key = f"Param/Value/lib_{owner[0]}_{param}"
             labels[value] = {"label": plain_text(self.text("zhCN", key, case.get("Id"))),
@@ -377,13 +378,14 @@ def write_workbook(path, study, rows, mapping):
 
 @component_session
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = UIArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["inspect", "export"])
     parser.add_argument("--mod")
     parser.add_argument("--mapping", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--ui-language", default="zh-CN", choices=["zh-CN", "en"])
     args = parser.parse_args()
+    if args.command == "export" and find_spec("openpyxl") is None:
+        parser.error(tr("Excel export requires openpyxl. Run python -m pip install openpyxl."))
     config = load_project_config(ROOT)
     mods = find_project_mods(ROOT, args.mod, config=config)
     if len(mods) != 1:

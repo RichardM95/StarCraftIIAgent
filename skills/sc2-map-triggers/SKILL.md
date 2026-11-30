@@ -9,6 +9,8 @@ description: Read, create and modify editable SC2 GUI events, conditions, action
 
 The explicit map or mod is the target. Follow the project entry's task routing, then open that target through the shared CLI/MCP. Query-only work uses a read-only project. Choose its actual configured editing source for authorized changes.
 
+For routine GUI authoring, build and preview changes with the offline candidate pipeline. Follow [offline testing](../../wiki/guides/offline-testing.md#何时使用编辑器) to route an explicit native request or diagnose whether a generation failure needs an Editor handoff.
+
 1. Read `sc2_trigger_context` with project_id and a bounded selection or query. Confirm the category, parent, role, execution order, active definitions, resources and fingerprint. Read existing initialization before adding another entry.
 2. For queries, answer from that context. For new functionality, describe events, conditions, ordered actions and declarations using `sc2_trigger_author`. For modifications, select exact existing nodes and use insert, replace, replace_branch, reorder, move or delete.
 3. Bind definitions, slots and presets by `Library/Type/Id`. Bind the actual named region uniquely. Use request-local names for new nodes. Preset declarations resolve `TypeElement` to the exact Preset's `BaseType`.
@@ -21,7 +23,7 @@ The [behavior authoring contract](../../wiki/guides/trigger-author.md) owns the 
 
 For existing regions or placed units, inspect and bind them before planning changes. A missing or ambiguous region reports the requested name, target and actual candidates. Whole-map defaults are appropriate only when requested.
 
-When terrain work creates or moves a region/object, continue on the handed-off working copy. Read fresh trigger context there and rebind its actual ID. The project entry owns the mixed-task order. For physical rescue interactions, sidequests and category organization, read [map adaptation](references/map-adaptation.md).
+When terrain work moves a spawn point or creates or moves a region/object, continue on the handed-off working copy. Read fresh trigger context there and rebind its actual IDs. For [first-entry events](references/map-adaptation.md#check-first-entry-after-placement-changes), check spawn position, region and trigger timing together. For optional objective design, physical rescue interactions and category organization, read [map adaptation](references/map-adaptation.md).
 
 ## Definitions and extensions
 

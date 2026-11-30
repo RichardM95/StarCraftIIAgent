@@ -58,6 +58,8 @@ Windows Codex owns real model connectivity while WSL runs Harness2 orchestration
 
 Without selection options, the original `sc2-localization` flow remains available, with one parallel recursion involving real baseline, candidate and composed executions plus experience capture. Project AGENTS and Skill metadata are immutable; scripts, hooks and project-specific rules cannot be added. Acceptance covers world hover, command-card tooltips and editor display names, checking actual text, markup/placeholders, target/locale containment and unchanged unrelated/generated files. Pre-execution proposals report `root cause confirmed`; the host records static acceptance only after execution and verification. These phases must remain distinct.
 
+The tooltip regression fixture lacked a command-card consumer. The audit treated the matching key in `ObjectStrings.txt` as possible editor text and left the missing-key copy untouched. Once mounted, the tooltip was reported for individual review by bulk `--fill`. The host now confirms the effective command-card consumer and appends the unique same-locale tooltip row to `GameStrings.txt` as raw bytes. Verification checks the original content, BOM, line endings, markup, placeholders, equals signs and trailing spaces. The isolated `deDE` and held-out `zhTW` fixtures reached `static validation passed`. The original two failures passed within the 29 Harness2 tests, and all 15 string audit tests passed.
+
 After candidate selection, `sc2-finalize` performs two additional real model calls for baseline and candidate on held-out object IDs and locales; it is not a status query. Primary-agent revisions also require fresh training execution. `sc2-apply` requires 3/3 training and 3/3 held-out cases, preserved constraints and valid links, and at least 10% fewer Skill characters. Before merging it checks the original Skill SHA256 and retains its exact bytes; source changes stop the merge. Completed calls with identical inputs are reused; applying a candidate does not resubmit model tasks. `sc2-restore` restores only if the live Skill still matches the applied fingerprint. Conclusions remain scoped to `static validation passed` on these cases, without claims of generally improved success rates.
 
 ## Professional Skill batches
@@ -82,8 +84,36 @@ Each Skill has three training and three independent reference questions, plus ch
 
 ## State and maintenance
 
+Use `python tools/harness2.py sc2-judgment` to export nine decision cases. Three cover shared command slots, missing preview resources and the evidence scope of a tested candidate. Six paired cases cover optional objectives, passive displays and first-entry events. Pass an answer JSON path to score it, or use `sc2-judgment --live` to generate and score an answer with the configured Codex.
+
+`sc2-judgment --compare BASELINE_RULES_JSON RESULT_JSON` compares only the six planning and production cases. The baseline JSON maps repository-relative paths for the project entry, trigger skill, map adaptation guide and roguelike skill to their previous Markdown text. Both calls use the same fictional inputs and scoring criteria with the relevant rule excerpts for their version. The result JSON records the model, rule hashes, raw answers, defect detection, proposed edits and evidence status. Gameplay acceptance still requires observations on the actual target. [Fixed cases](../../docs/agents/sc2-routing-cases.json)
+
+`sc2-judgment --compare-blind BASELINE_RULES_JSON RESULT_JSON` uses the same baseline with six fictional production tickets and free-text replies. Each call receives the tickets and its rule excerpts. Use the saved raw answers and fixture hash to review missed issues, unwarranted changes, overstated acceptance and gaps in retest coverage against the local rubric. [Blind tickets and rubric](../../docs/agents/sc2-planning-blind-cases.json)
+
+Before editing rules, save the baseline with `sc2-judgment --blind-baseline BASELINE_RULES_JSON`. After editing, run both blind suites with a single command. It compares the before and after excerpts on 12 tickets across two suites, reusing completed Harness2 calls with identical inputs. Use a new report path for each run. [Transfer tickets and rubric](../../docs/agents/sc2-planning-transfer-cases.json)
+
+```powershell
+python tools/harness2.py --ui-language en sc2-judgment --blind-regression BASELINE_RULES_JSON RESULT_JSON
+```
+
+Append `--fresh` to generate new answers for all four calls. It changes the local Harness2 cache keys while preserving the tickets and rule excerpts sent to the model.
+
+Each case in the report contains the raw answers, local rubric and a `review` for both versions. Fill `omissions`, `wrong_changes` and `overclaims` with arrays of findings. Use `[]` for a reviewed check with no findings and `null` for an unreviewed item. Run `sc2-judgment --blind-summary RESULT_JSON` to compare reviewed counts and cases with issues by suite and version. Exit code `2` indicates pending review.
+
 The wrapper stores benchmark results in `.runtime/harness2/runs/`. Downloaded upstream dependencies use subdirectories of `integrations/harness2/dependencies/`. Environments, credentials, caches and results are ignored. Review experiment diffs and evidence before adopting changes to workspace rules.
 
 To reinstall on Linux, create `.venv-linux` with Python 3.12 and install `integrations/harness2[render]`. Local offline wheels are retained under `temp/harness2-wheels/`. The demo does not require optional `bridge` dependencies. Help or preflight success does not prove model connectivity; demo success does not establish model benchmark success or SC2 Editor/game acceptance.
 
-<!-- translation-source: wiki/guides/harness2.md; sha256: 6b157360744e9fbd501e50b61773c669b308d946f0ac9f30f000b7089c38f94e -->
+<!-- translation-source: wiki/guides/harness2.md; sha256: 171f4fb5a9af389c2240334a21af5b440541c1c4696d5a723cd7114fea6b638e -->
+
+### Offline and Editor routing regression
+
+Before changing routing rules, run `sc2-judgment --route-baseline BASELINE_JSON`. After the change, run `sc2-judgment --route-regression BASELINE_JSON RESULT_JSON --fresh`. Prefix both commands with `python tools/harness2.py --ui-language en`. Each call answers the same eight tickets under one rule version. Use a new output path and the blind review and summary workflow above, recording avoidable repeated actions in `redundant_steps`.
+
+### Probe recovery and delegation regression
+
+Run `sc2-judgment --recovery-baseline BASELINE_JSON` before editing the rules and `sc2-judgment --recovery-regression BASELINE_JSON RESULT_JSON --fresh` afterward. Use the same command prefix and review workflow as above. The four tickets vary dependency freshness during a blocked launch and explicit permission to delegate the current task. The report retains the supplied excerpts and hashes for both versions. Review against the local rubric.
+
+## Ticket language
+
+The effective UI language selects the structured and blind ticket text and answer language. Use `--ui-language en` for English and `--ui-language zh-CN` to reproduce a Chinese benchmark. The local rubrics stay out of the model request. Reports record `case_language` and request and rule fingerprints. Compare results from matching languages and inputs. [English ticket fixture](../../docs/agents/sc2-judgment.en.json)

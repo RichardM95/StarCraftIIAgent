@@ -1,10 +1,10 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: 6b0c931dbaf5e1d6d42eec37ac80af4c38fab22df74e76805666ccb0f70c5418 -->
-## Offline-first validation
+<!-- translation-source: AGENTS.md; sha256: c11af3d630973a5cbbffaf499d4a46e23d067c64a14793609b08349810dd0f71 -->
+## Offline-first authoring and validation
 
-Ordinary checks launch neither the Editor nor the game. Map runtime tests prefer `sc2_validate_run_test`: offline generation, checking, packaging, direct game launch, Bank and incremental-log collection. Use the Editor only for unsupported structures, required native saves or specific Editor acceptance, explaining the reason first. See [offline testing](wiki/guides/offline-testing.en.md) for routing and evidence.
+Start GUI trigger work with editable source, offline Galaxy generation and static checks. Use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. Use the Editor handoff when a necessary structure exceeds offline generation support, the user requests a native operation, or acceptance requires an observation in the Editor. State the reason before launch. [Offline workflow](wiki/guides/offline-testing.en.md)
 
 `Editor accepted` is an optional branch. An offline run may advance from `static validation passed` directly to scoped `packaged runtime passed`, without claiming Editor acceptance. Ledgers with `Validation Route: offline` require `Offline Validation` and runtime evidence; legacy ledgers default to `editor`.
 
@@ -71,7 +71,11 @@ Prefer editable GUI events/conditions/actions for new or converted triggers. Use
 
 Maps call exported mod GUI actions as the conservative handoff practice. Check generated calls; the [Editor evidence boundary](wiki/reference/trigger-knowledge.en.md#editor-behavior-evidence-boundary) distinguishes practice from proven linker behavior.
 
-Before XML edits run tools/sc2-catalog-query.py; inspect exact exports or tools/sc2-reference-query.py for field shapes. Names/IDs are case-sensitive; samples do not prove active loading. Validate actual changed components; tools/docs use their own scopes. After a successful Editor save, first audit strings read-only, then explicitly use `python tools/audit-gamestrings-anchors.py --locale zhCN --fill` for missing player anchors; other projects use their actual locale.
+Before XML edits run tools/sc2-catalog-query.py; inspect exact exports or tools/sc2-reference-query.py for field shapes. Names/IDs are case-sensitive; samples do not prove active loading. Validate actual changed components; tools/docs use their own scopes.
+
+When adding or changing Catalog text, use the target locale's `GameStrings.txt` for player text and `ObjectStrings.txt` for Data Editor text. Follow [sc2-localization](skills/sc2-localization/SKILL.md) to verify effective references, audit before handoff, and restore missing entries after an Editor save.
+
+Follow the [data naming and player text skill](skills/sc2-data-naming-and-text/SKILL.md) when writing, revising, or reviewing player-facing descriptions for talents, abilities, upgrades, buttons, and status effects.
 
 XML comments/attributes use ASCII. AbilAutoCmd is not a valid SC2 button type; CBehaviorBuff does not support InitEffect. Pure-comment Catalog files are rejected. Check existing dependencies for validators/entities before adding duplicates.
 
@@ -79,7 +83,11 @@ Galaxy locals belong at the start of the function, before executable statements.
 
 ## Editor operations and precautions
 
-Opening/saving Blizzard maps requires the user's Editor/account. For terrain editing, map expansion, scene composition and bridge/tunnel connections, load `skills/sc2-terrain-editing/SKILL.md` and query capabilities and scoped evidence for the explicitly supplied map. Mission objects and GUI organization also load `skills/sc2-map-triggers/SKILL.md`. Implemented operations may write isolated Components copies; gaps follow that skill's controlled Editor experiments; exhaustive Editor parity remains optional. The agent may perform authorized Editor steps when GUI control is verifiably available; request user action only for necessary unavailable steps. Record acceptance separately for the observed operation, artifact and result. Cinematics still need Editor work. For initialization obtain a real Components source (setup guidance); explicit archive conversion is available separately. Never open a map while the project mod is active as an external override. Add dependencies via Map → Modules → Dependencies → `<ModName>.SC2Mod`.
+When the user asks to open a `.SC2Map` or `.SC2Mod`, or the task requires the native Editor, use `agent-desktop` first and `computer-use` as the desktop fallback for the configured `Support64\SC2Editor_x64.exe`. Reconfirm the same session, document and authorization before switching controllers. [Editor handoff](wiki/guides/editor-handoff.en.md#open-maps-and-mods)
+
+For an authorized native Components save, use the available desktop controller, reopen the target path and read back the change. Hand off the remaining step if both controllers are blocked. Opening/saving Blizzard maps requires the user's Editor/account. For terrain editing, map expansion, scene composition and bridge/tunnel connections, load `skills/sc2-terrain-editing/SKILL.md` and query capabilities and scoped evidence for the explicitly supplied map. Mission objects and GUI organization also load `skills/sc2-map-triggers/SKILL.md`. Implemented operations may write isolated Components copies; gaps follow that skill's controlled Editor experiments; exhaustive Editor parity remains optional. The agent may perform authorized Editor steps when GUI control is verifiably available; request user action only for necessary unavailable steps. Record acceptance separately for the observed operation, artifact and result. Cinematics still need Editor work. For initialization obtain a real Components source (setup guidance); explicit archive conversion is available separately. Never open a map while the project mod is active as an external override. Add dependencies via Map → Modules → Dependencies → `<ModName>.SC2Mod`.
+
+The primary agent handles tasks by default. Delegate to a native subagent, CLI or MCP worker only with explicit user permission for the current task.
 
 ## Independent workspace and execution scope
 
@@ -89,7 +97,8 @@ This directory owns its Git, ignores, tools, skills and suite docs. Relative use
 |---|---|
 | Query/explanation/read-only research | Read targeted evidence and answer; no maintenance ceremony |
 | Documentation/local tool changes | Relevant links, skill entry or regressions; docs/tools scope |
-| Mod/map changes | Verify effective values, edit actual source, validate affected target/mod scope |
+| One existing text entry or unit field | Verify the actual reference or effective value and read back the edit. Check the scope of shared keys or inherited values before editing. |
+| Mod/map changes spanning components | Select checks for the affected components. Use `--scope mod` on the explicit target when broad static coverage is needed. |
 | Shared tools/full tests | Tool/docs plus necessary actual target checks; without project run tools and docs separately |
 | Deployment/recovery | Perform when requested/needed within authorization; keep path protections and recovery |
 

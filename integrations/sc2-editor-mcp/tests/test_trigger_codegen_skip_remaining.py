@@ -54,13 +54,20 @@ def test_skip_remaining_emits_plain_return_only_in_void_function(tmp_path, retur
     assert not getattr(generator, 'void_action_scope', False)
 
 
-@pytest.mark.parametrize('kind,returns', [('FunctionDef', 'bool'), ('FunctionDef', 'int'), ('Trigger', None)])
+@pytest.mark.parametrize('kind,returns', [('FunctionDef', 'bool'), ('FunctionDef', 'int')])
 def test_skip_remaining_does_not_guess_value_or_trigger_default_return(tmp_path, kind, returns):
     generator, doc, _, _ = skip_case(tmp_path)
     key, caller = executable(kind, returns)
     with pytest.raises(SC2Error, match='unsupported expression template'):
         generator.body(doc, key, caller)
     assert not getattr(generator, 'void_action_scope', False)
+
+
+def test_skip_remaining_in_native_trigger_callback_returns_true(tmp_path):
+    generator,doc,_,_=skip_case(tmp_path)
+    key,caller=executable('Trigger')
+    assert generator.body(doc,key,caller)=='return true;'
+    assert not getattr(generator,'trigger_callback_scope',False)
 
 
 @pytest.mark.parametrize('kwargs', [{'template': 'return true;'}, {'shadow': True}])

@@ -8,7 +8,7 @@
 2. `sc2_trigger_context` 读取相关节点、活动定义与区域，保存 fingerprint。引用从结果选择，名称仅用于搜索。
 3. 提交行为请求和正反例，先用 `mode=preview`。修复 spec_path 上的错误后，以相同请求调用 `mode=candidate`。
 4. 查看 behavior_summary、node_map、impacts、candidate_fingerprint、validation，通过 `sc2_changes_apply` 提交。详细差异保存在 diff_file，需要完整返回时传 include_diff=true。两种模式都验证隔离副本的实际候选字节：GUI 引用检查 → 离线生成 → 真实 Galaxy 静态前端。
-5. 编辑器保存、重开并核对官方脚本后记 `Editor accepted`；独立归档显示场景总 PASS 与该构建专属标记后记 `packaged runtime passed`。静态通过只记 `static validation passed`。
+5. 静态通过记 `static validation passed`。需要游戏证据时，对明确地图调用 `sc2_validate_run_test`，按本轮构建和场景观测记录 `packaged runtime passed`。需要原生保存或专项验收时再进编辑器，保存、重开并核对官方脚本后记 `Editor accepted`。路线和证据见[离线构建与测试](offline-testing.md)。
 
 CLI 使用 `python tools/sc2-local.py --ui-language zh-CN call <operation> --arguments-file <file>`，外层参数以 `tools` 清单为准。候选提交、源保护与回滚沿用原事务，不直接修改生成的 Galaxy。
 
@@ -48,6 +48,8 @@ CLI 使用 `python tools/sc2-local.py --ui-language zh-CN call <operation> --arg
 调用另可带 branches=`{官方角色名:[行为]}`、disabled。角色取自上下文。事件只能写在 events 中。省略实参仅在官方槽确有 Default 时复制默认树；每个调用与参数实例分别分配 ID，不共享可变实例。
 
 表达式支持 JSON 原生布尔/整数/小数/字符串，以及：
+
+已有地图资源可使用 `{"unit":645}`、`{"point":505}` 或 `{"region":13}`。单位和点必须唯一匹配当前地图 Objects 中相应类型的 ID；工具生成原生 ValueType／ValueId 引用，不创建或移动对象。未知、重复或类型不匹配的 ID 会拒绝，资源变化后须重新读取 fingerprint。
 
 ```json
 {"var":"evacObjective"}

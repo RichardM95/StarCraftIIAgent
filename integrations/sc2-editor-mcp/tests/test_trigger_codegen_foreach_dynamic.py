@@ -72,7 +72,7 @@ def test_callback_auto_declarations_precede_guard_but_evaluation_follows(monkeyp
     t,key,_=loop_tree();g=generator(t);end=variable(t,'Bound');replace_arg(t,key,2,end)
     tr=t.put('Trigger');E.SubElement(t.nodes[tr],'Identifier').text='Probe';t.ref(t.nodes[tr],'Action',key)
     root=E.Element('TriggerData');r=E.SubElement(root,'Root');t.ref(r,'Item',tr);t.ref(r,'Item',end)
-    t.doc.root=root;t.doc.component=Path('.');t.doc.standard='';t.documents=[t.doc];t.graph={}
+    t.doc.root=root;t.doc.component=Path('.');t.path=t.doc.component;t.doc.standard='';t.documents=[t.doc];t.graph={}
     g.bindings=SimpleNamespace(used=[],type=lambda e,d,k,tag:e.find(tag+'/Type').get('Value'))
     import sc2_triggers,sc2_mcp.trigger_writer
     monkeypatch.setattr(sc2_triggers,'check',lambda target:{'errors':[]})

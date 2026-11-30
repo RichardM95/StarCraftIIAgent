@@ -5,7 +5,9 @@ description: Delegate bounded SC2 sub-tasks to Harness-configured models, includ
 
 # SC2 model sub-tasks through Harness
 
-Follow [shared-tool routing](../sc2-shared-tools/SKILL.md) and the [task guide](../../wiki/guides/shared-tools.md#deepseek). Automatic delegation is authorized only for bounded SC2 sub-tasks. Other domains require an explicit user request. The user can stop or narrow delegation at any time.
+<!-- eval:delegation -->
+Follow [shared-tool routing](../sc2-shared-tools/SKILL.md) and the [task guide](../../wiki/guides/shared-tools.md#deepseek). The primary agent handles the task by default. Delegate only after the user explicitly authorizes subagents for the current task. This applies to native subagents, delegated CLI processes and MCP workers. Choose a bounded sub-task when delegation helps. The user can stop or narrow delegation at any time.
+<!-- /eval:delegation -->
 
 The primary agent owns uncertain root causes, architecture, target selection and acceptance. Delegate a concrete independent task after those boundaries are clear. Read current capability evidence; historical evaluations do not certify this Harness/model installation.
 

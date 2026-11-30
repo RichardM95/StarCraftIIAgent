@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import tempfile
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -13,10 +14,11 @@ from xml.etree import ElementTree as ET
 from sc2_archive import scan, no_links, allowed_target
 from sc2_components import component_path, require_editable
 from sc2_publication import staged_directory, publish_component
-from sc2_migrate_catalog import digest, elements, semantic_index, render_node, encode_node, Catalog, semantic_node
-from sc2_migrate_links import links, TEXT_REF, DATA_REF
+from sc2_migrate_catalog import (digest, elements, semantic_index, child_slots,
+                                 render_node, encode_node, Catalog, semantic_node)
+from sc2_migrate_links import actor_catalog_references, actor_reference_tokens, links, schema_shape, TEXT_REF, DATA_REF
 from sc2_migrate import (VERSION, safe_relative, locate, decode, Resources, component_listing,
-                         ComponentLoader, Context)
+                         ComponentLoader, Context, TEXT_PARTS)
 
 MANIFEST = 'migration-manifest.json'
 
@@ -84,37 +86,66 @@ def rewrite_node(node, identity, mapping, text_mapping):
     if diagnostics:
         raise ValueError('Dynamic references cannot be renamed: ' + str(diagnostics))
     handled = set()
+    actor_edits = {}
+    old_ids = {key.split(':',1)[1] for key,new in mapping.items() if key.split(':',1)[1]!=new}
     for row in rows:
         key = row['target']
         new = text_mapping.get(key[5:]) if key.startswith('text:') else mapping.get(key)
-        if not new or row.get('role')=='parent':
+        old = key.split(':',1)[1]
+        if row.get('role')=='parent' or (not new and old not in old_ids):
             continue
         parent, attr = lookup_node(result,row.get('lookup',''))
         attrs = parent['attributes']
         attr = attr or next((a for a in ('Link','value','Value') if a in attrs),None)
         if attr is None:
             raise ValueError('Cannot locate reference attribute: ' + str(row))
-        old = key.split(':',1)[1]
+        handled.add((id(parent),attr))
+        if not new:
+            continue  # This typed reference belongs to a different catalog.
         value = attrs[attr]
-        if value == old:
+        if identity[0]=='Actor' and row.get('role') in {
+                'actor_event','actor_message','actor_identity_condition','actor_scope_key'}:
+            family = key.split(':',1)[0]
+            marker = (id(parent),attr)
+            if marker not in actor_edits:
+                refs = list(actor_catalog_references(attr,value))
+                actor_edits[marker] = (attrs,value,refs,{})
+            _,_,refs,spans = actor_edits[marker]
+            for kind,token,role,start,end in refs:
+                if kind==family and token==old and role==row['role']:
+                    spans[start,end] = new
+        elif value == old:
             attrs[attr] = new
         else:
             attrs[attr] = re.sub(r'(?<![A-Za-z0-9_])'+re.escape(old)+r'(?![A-Za-z0-9_])',lambda _:new,value)
-        handled.add((id(parent),attr))
+    for (_,attr),(attrs,value,_,spans) in actor_edits.items():
+        for (start,end),new in sorted(spans.items(),reverse=True):
+            value = value[:start]+new+value[end:]
+        attrs[attr] = value
     # Reject catalog IDs in unknown literal positions instead of silently leaving
     # source references behind. Editor labels and generated target IDs are excluded.
-    old_ids = {key.split(':',1)[1] for key,new in mapping.items() if key.split(':',1)[1]!=new}
-    def audit(current):
+    def audit(current,ctype):
+        children,attributes = schema_shape(ctype)
         for attr,value in current.get('attributes',{}).items():
-            if attr not in {'id','parent','index'} and value in old_ids and (id(current),attr) not in handled:
+            kind = attributes.get(attr,'').removeprefix('simple_')
+            other = re.fullmatch(r'C(\w+)Link',kind)
+            stable_typed = (bool(re.fullmatch(r'E[A-Z]\w*',kind)) or
+                            bool(other and mapping.get(other[1]+':'+value,value)==value))
+            if (attr not in {'id','parent','index'} and value in old_ids
+                    and (id(current),attr) not in handled and not stable_typed):
                 raise ValueError('Unclassified reference requires review: '+current['@tag']+'/@'+attr+'='+value)
             if '##' in value or '$' in value:
                 raise ValueError('Unexpanded token/expression: '+value)
-            if attr in {'Send','Terms','Target','Subject'} and set(re.findall(r'[A-Za-z0-9_]+',value)) & old_ids:
-                raise ValueError('Unclassified actor message reference: '+value)
+            if attr in {'Send','Terms','Target','Subject'}:
+                edits = actor_edits.get((id(current),attr))
+                refs = actor_catalog_references(attr,value) if edits is None else edits[2]
+                stable = {token for fam,token,_,_,_ in refs
+                          if mapping.get(fam+':'+token,token)==token}
+                if (actor_reference_tokens(attr,value) & old_ids)-stable:
+                    raise ValueError('Unclassified actor message reference: '+value)
         for child in elements(current):
-            audit(child)
-    audit(result)
+            audit(child,children.get(child['@tag'],''))
+    audit(result,result['@tag'])
     return result
 
 
@@ -131,6 +162,66 @@ def rewrite_text(value, mapping, text_mapping):
         old=match.group(1);new=text_mapping.get(old)
         return match.group(0).replace(old,new,1) if new else match.group(0)
     return TEXT_REF.sub(text,value)
+
+
+def preserved_text_mappings(candidates, target_texts):
+    """Reserve canonical keys first and isolate explicitly referenced text conflicts."""
+    ids, records, explicit = {}, {}, {}
+    for row in candidates:
+        sid, chain = row['source'], row['chain']
+        ids.setdefault(sid,{}).update((key,obj['id']) for key,obj in chain['objects'].items())
+        by_key = records.setdefault(sid,{})
+        for record in chain['texts'].values():
+            identity = (record['locale'],record['file'])
+            by_key.setdefault(record['key'],{})[identity] = record['value']
+        explicit.setdefault(sid,set()).update((edge['source'],edge['target'][5:]) for edge in chain['edges']
+                                             if edge['target'].startswith('text:') and edge.get('role')!='implicit_text')
+    mappings, owners = {}, {}
+    for sid, by_key in records.items():
+        mappings[sid], owners[sid] = {}, {}
+        for key in by_key:
+            parts = key.split('/',2)
+            owner = parts[0]+':'+parts[2] if len(parts)==3 and parts[1] in TEXT_PARTS else None
+            if owner in ids[sid]:
+                owners[sid][key] = owner
+                mappings[sid][key] = '/'.join([*parts[:2],ids[sid][owner]])
+            else:
+                mappings[sid][key] = key
+    reserved = {key for by_key in mappings.values() for key in by_key.values()}
+    reserved.update(key for _,_,key in target_texts)
+    # A changed <s ref> can make a previously matching string differ.
+    while True:
+        seen = {identity:None if record.get('conflicting_values') else record['value']
+                for identity,record in target_texts.items()}
+        changed = False
+        for sid, by_key in sorted(records.items()):
+            for key, raw in sorted(by_key.items()):
+                new = mappings[sid][key]
+                values = {(*identity,new):rewrite_text(value,ids[sid],mappings[sid]) for identity,value in raw.items()}
+                if any(identity in seen and seen[identity]!=value for identity,value in values.items()):
+                    owner = owners[sid].get(key)
+                    if (owner and (owner,key) not in explicit[sid]) or any(name=='GameHotkeys.txt' for _,name in raw):
+                        for row in candidates:
+                            chain = row['chain']
+                            if row['source']==sid and any(record['key']==key for record in chain['texts'].values()):
+                                issue = {'code':'implicit_text_key_conflict','key':new}
+                                if issue not in chain['issues']:
+                                    chain['issues'].append(issue)
+                                chain['executable'] = False
+                        continue
+                    base = 'Migration/Dread/'+new
+                    alternate = base
+                    suffix = 2
+                    while alternate in reserved:
+                        alternate = f'{base}_{suffix}'
+                        suffix += 1
+                    mappings[sid][key] = alternate
+                    reserved.add(alternate)
+                    changed = True
+                else:
+                    seen.update(values)
+        if not changed:
+            return mappings
 
 
 @lru_cache(maxsize=1)
@@ -155,6 +246,70 @@ def validate_payloads(files):
                     raise ValueError('Non-ASCII XML attribute in '+relative)
 
 
+def runtime_catalog_shape(node):
+    """Compare data fields without treating unrelated XML sibling order as a value."""
+    shape = semantic_node(node)
+    if shape is None:
+        return None
+
+    def group_fields(original,current):
+        owned_children = elements(original)
+        counts = Counter(child['@tag'] for child in owned_children)
+        arrays = {child['@tag'] for child in owned_children
+                  if child['@tag'].endswith('Array') or counts[child['@tag']]>1
+                  or semantic_index(child) is not None}
+        kept = []
+        for ((_,index),child),normalized in zip(child_slots(owned_children,arrays),current['children']):
+            if child['attributes'].get('removed') == '1':
+                continue
+            if index is not None and semantic_index(child) is None:
+                normalized['attributes']['index'] = index
+            group_fields(child,normalized)
+            kept.append(normalized)
+        # Keep relative order within any array, including actor event rows.
+        current['children'] = sorted(kept, key=lambda child: child['tag'])
+
+    group_fields(node,shape)
+    if shape['tag']=='CAbilTrain':
+        # Core fills unused training slots with an empty button. There is no
+        # train command until a slot has a unit or other authored data.
+        empty_button = {'tag':'Button','attributes':{},'children':[
+            {'tag':'Flags','attributes':{'index':'AllowMinimap','value':'0'},'children':[]}
+        ]}
+        shape['children'] = [child for child in shape['children'] if not (
+            child['tag']=='InfoArray' and child['attributes'].keys()=={'index'}
+            and re.fullmatch(r'Train(?:[1-9]|[12][0-9]|30)', child['attributes']['index'])
+            and child['children']==[empty_button]
+        )]
+    return shape
+
+
+def catalog_shape_difference(wanted, actual, path=''):
+    """Name the first differing field in a pair of normalized Catalog shapes."""
+    if wanted is None or actual is None:
+        present = actual if wanted is None else wanted
+        value = repr(present['attributes'])[:180]
+        return f'{path or "object"}: {"unexpected" if wanted is None else "missing"} {value}'
+    if wanted['tag'] != actual['tag']:
+        return f'{path or "type"}: expected {wanted["tag"]}, resolved {actual["tag"]}'
+    expected_attrs, actual_attrs = wanted['attributes'], actual['attributes']
+    for key in sorted(expected_attrs.keys() | actual_attrs.keys()):
+        if expected_attrs.get(key) != actual_attrs.get(key):
+            field = f'{path}.@{key}' if path else f'@{key}'
+            return f'{field}: expected {repr(expected_attrs.get(key))[:120]}, resolved {repr(actual_attrs.get(key))[:120]}'
+    expected_children, actual_children = [
+        {(child['tag'], child['attributes'].get('index')): child for child in shape['children']}
+        for shape in (wanted, actual)
+    ]
+    for key in dict.fromkeys((*expected_children, *actual_children)):
+        before, after = expected_children.get(key), actual_children.get(key)
+        if before != after:
+            tag, index = key
+            field = tag if index is None else f'{tag}[{index}]'
+            return catalog_shape_difference(before, after, f'{path}.{field}' if path else field)
+    return f'{path or "object"}: field order differs'
+
+
 def validate_target_semantics(manifest,files):
     """Re-resolve exported records under the actual target defaults/dependencies."""
     target=Context(Path(manifest['target']['path']),**manifest['target'].get('context',{}))
@@ -169,18 +324,22 @@ def validate_target_semantics(manifest,files):
                 desired[(family_name(node['@tag']),node['attributes']['id'])]=node
             additions.append({'source_id':'migration:generated','path':relative,'nodes':[root]})
     existing_files=[]
-    # Remove prior copies of these exact IDs when verifying an idempotent replay.
+    # Replace prior local copies during replay, while keeping inherited layers.
     for record in target.catalog.files:
-        record=copy.deepcopy(record)
-        root=record['nodes'][0]
-        root['children']=[n for n in root.get('children',[]) if '@tag' not in n or
-                          (family_name(n['@tag']),n.get('attributes',{}).get('id')) not in desired]
+        if record['source_id'] == target.primary_id:
+            record=copy.deepcopy(record)
+            root=record['nodes'][0]
+            root['children']=[n for n in root.get('children',[]) if '@tag' not in n or
+                              (family_name(n['@tag']),n.get('attributes',{}).get('id')) not in desired]
         existing_files.append(record)
     generated={'id':'migration:generated','name':'Generated','fingerprint':digest(sorted(desired))}
     resolved=Catalog([*target.sources,generated],existing_files+additions)
     for identity,wanted in desired.items():
-        if semantic_node(resolved.effective(*identity))!=semantic_node(wanted):
-            raise ValueError('Target default semantics differ for '+':'.join(identity))
+        expected = runtime_catalog_shape(wanted)
+        actual = runtime_catalog_shape(resolved.effective(*identity))
+        if actual != expected:
+            raise ValueError(f'Target default semantics differ for {":".join(identity)} at '
+                             + catalog_shape_difference(expected, actual))
 
 
 def export_package(plan, output, *, casc=None):
@@ -217,14 +376,16 @@ def export_package(plan, output, *, casc=None):
                 if src and src['action']=='reuse' and dst and dst['action']=='copy':
                     raise ValueError('Combined selection changes reuse semantics; reanalyze selected roots')
         owned_texts={k:v for c in chosen if c['source']==sid for k,v in c['chain']['texts'].items()}
-        text_mapping={}
-        for record in owned_texts.values():
-            key=record['key'];parts=key.split('/',2)
-            canonical_id=mapping.get(parts[0]+':'+parts[2]) if len(parts)==3 else None
-            if canonical_id and parts[1] in {'Name','Tooltip','EditorPrefix','EditorSuffix','Hotkey'}:
-                text_mapping[key]=parts[0]+'/'+parts[1]+'/'+canonical_id
-            else:
-                text_mapping[key]='Migration/'+plan['prefix']+Path(sid).stem+'/'+key
+        text_mapping=plan.get('text_mapping',{}).get(sid)
+        if text_mapping is None:
+            text_mapping={}
+            for record in owned_texts.values():
+                key=record['key'];parts=key.split('/',2)
+                canonical_id=mapping.get(parts[0]+':'+parts[2]) if len(parts)==3 else None
+                if canonical_id and parts[1] in TEXT_PARTS:
+                    text_mapping[key]=parts[0]+'/'+parts[1]+'/'+canonical_id
+                else:
+                    text_mapping[key]='Migration/'+plan['prefix']+Path(sid).stem+'/'+key
         for key,obj in objects.items():
             if obj['action']!='copy':
                 continue
@@ -240,7 +401,10 @@ def export_package(plan, output, *, casc=None):
             relative=record['locale']+'.SC2Data/LocalizedData/'+record['file']
             key=text_mapping[record['key']]
             value=rewrite_text(record['value'],mapping,text_mapping)
-            texts.setdefault(relative,{})[key]=value
+            localized=texts.setdefault(relative,{})
+            if key in localized and localized[key]!=value:
+                raise ValueError('Cross-source text conflict: '+relative+':'+key)
+            localized[key]=value
         for candidate in chosen:
             if candidate['source']!=sid:
                 continue
@@ -282,11 +446,14 @@ def export_package(plan, output, *, casc=None):
               'unit_roots':[{'source':c['source'],'id':c['id']} for c in chosen],
               'chains':[{'source':c['source'],'root':c['chain']['root'],
                          'references':c['chain']['edges'],'resources':c['chain']['resources'],
-                         'texts':c['chain']['texts'],'objects':c['chain']['objects']} for c in chosen],
+                         'texts':c['chain']['texts'],'objects':c['chain']['objects'],
+                         'native_defaults':c['chain'].get('native_defaults',[])} for c in chosen],
               'object_evidence':{sid:{key:plan['object_evidence'][sid][key] for key in objects
                                       if key in plan.get('object_evidence',{}).get(sid,{})}
                                  for sid,objects in objects_by_source.items()},
               'files':{name:{'sha256':digest(raw),'size':len(raw)} for name,raw in files.items()}}
+    if 'id_policy' in plan:
+        manifest.update(id_policy=plan['id_policy'],id_conflicts=plan['id_conflicts'],text_mapping=plan['text_mapping'])
     manifest['package_id']=digest(manifest)
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.migration-package-',dir=output.parent) as stage:

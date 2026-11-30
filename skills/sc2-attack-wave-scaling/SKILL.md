@@ -7,6 +7,8 @@ description: Modify StarCraft II component-map attack waves in editable Triggers
 
 Preserve editable component sources while scaling GUI attack-wave quantities or migrating AI-module personality waves into normal GUI triggers.
 
+Run all examples from the StarCraftIIAgent workspace root. Quoted paths show where to supply the target file or folder.
+
 ## Choose a Mode
 
 - For quantity scaling in existing GUI triggers, follow **Quantity Modifier Workflow** below and use `scripts/wrap_attack_wave_counts.py`.
@@ -21,14 +23,14 @@ Preserve editable component sources while scaling GUI attack-wave quantities or 
 3. Run the bundled script without `--apply` to report target calls, already wrapped quantities, and pending quantities:
 
    ```powershell
-   python scripts/wrap_attack_wave_counts.py "X:\path\Map.SC2Map\Triggers"
+   python skills/sc2-attack-wave-scaling/scripts/wrap_attack_wave_counts.py "X:\path\Map.SC2Map\Triggers"
    ```
 
-4. Review whether the detected profile matches the active dependency. The defaults represent the AeonOfIhanrii library profile documented below. Override IDs through the script options when another library exposes equivalent GUI functions.
+4. Review whether the detected profile matches the active dependency. The defaults represent the AeonOfIhanrii library profile documented below. For another project, trace the action and quantity parameter definitions through the target map’s active dependency libraries. Use the matching library, function and parameter IDs with the script options shown by `--help`. If the profile differs, report the observed IDs and preview the corrected profile before applying.
 5. If the target is outside the writable workspace, request authorization immediately before mutation. Apply atomically:
 
    ```powershell
-   python scripts/wrap_attack_wave_counts.py "X:\path\Map.SC2Map\Triggers" --apply
+   python skills/sc2-attack-wave-scaling/scripts/wrap_attack_wave_counts.py "X:\path\Map.SC2Map\Triggers" --apply
    ```
 
 6. Run with `--check`; it fails if any supported quantity remains unwrapped. Also parse the XML, check duplicate element IDs, and run the available SC2 static validator against the actual map directory.
@@ -48,8 +50,8 @@ The transformation wraps both literal values and existing expressions such as a 
 Scale only integer leaves inside an existing `AttackWaveModifier` input tree, including nested difficulty-value expressions and migrated trigger-script calls. Preview first, then apply with a distinct backup:
 
 ```powershell
-python scripts/scale_attack_wave_modifier_inputs.py "X:\path\Map.SC2Map\Triggers"
-python scripts/scale_attack_wave_modifier_inputs.py "X:\path\Map.SC2Map\Triggers" --apply --backup "X:\safe-backups\Map.Triggers.bak"
+python skills/sc2-attack-wave-scaling/scripts/scale_attack_wave_modifier_inputs.py "X:\path\Map.SC2Map\Triggers"
+python skills/sc2-attack-wave-scaling/scripts/scale_attack_wave_modifier_inputs.py "X:\path\Map.SC2Map\Triggers" --apply --backup "X:\safe-backups\Map.Triggers.bak"
 ```
 
 The bundled policy multiplies by 75 percent and rounds upward (`ceil(value * 0.75)`), so `8 -> 6`, `5 -> 4`, and `1 -> 1`. A marker prevents accidental repeated scaling. Do not remove that marker unless deliberately restoring the pre-scale backup.
@@ -68,8 +70,8 @@ The bundled policy multiplies by 75 percent and rounds upward (`ceil(value * 0.7
 Preview or apply one component map at a time. The converter builds and validates the result in a temporary directory, then atomically installs only the pure-GUI `Triggers` and localization result. It never writes its internal staged representation to the target map.
 
 ```powershell
-python scripts/convert_custom_ai_to_gui.py "X:\path\Map.SC2Map"
-python scripts/convert_custom_ai_to_gui.py "X:\path\Map.SC2Map" --apply --backup-dir "X:\safe-backups"
+python skills/sc2-attack-wave-scaling/scripts/convert_custom_ai_to_gui.py "X:\path\Map.SC2Map"
+python skills/sc2-attack-wave-scaling/scripts/convert_custom_ai_to_gui.py "X:\path\Map.SC2Map" --apply --backup-dir "X:\safe-backups"
 ```
 
 When a map already contains the legacy `Codex migrated AI personality` Custom Script stage, treat those migrated attack-wave triggers as the source of truth: preserve their existing `AttackWaveModifier` inputs exactly, convert only their scripted actions to GUI, remove only their map-initialization events, and run them from `Start AI`. Do not regenerate their wave bodies from `CustomAI` and do not rescale them. For a genuinely fresh migration into a map whose existing GUI waves were already scaled, use `--scale-migrated-counts` to apply `ceil(value * 0.75)` only while generating the new migrated counts.

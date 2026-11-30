@@ -186,6 +186,53 @@ def test_generate_real_dependency_check(tmp_path):
     assert 'TriggerAddEventMapInit(gt_Start);' in result['source']
     assert result['complete']
 
+def test_catalog_only_generation_keeps_map_trigger_without_regenerating_dependency_gui(tmp_path):
+    root,mods=gui_target(tmp_path)
+    dep=mods/'CatalogProvider.SC2Mod'; dep.mkdir()
+    (dep/'DocumentInfo').write_text('<DocInfo><Dependencies/></DocInfo>')
+    (dep/'Triggers').write_text('''<TriggerData><Library Id="1234ABCD"><Root>
+      <Item Type="Variable" Library="1234ABCD" Id="00000001"/>
+      <Item Type="FunctionDef" Library="1234ABCD" Id="00000002"/></Root>
+      <Element Type="Variable" Id="00000001"><Identifier>ForeignProgression</Identifier>
+      <VariableType><Type Value="int"/></VariableType></Element>
+      <Element Type="FunctionDef" Id="00000002"><Identifier>ForeignAction</Identifier>
+        <ReturnType><Type Value="void"/></ReturnType>
+      </Element></Library></TriggerData>''')
+    info=root/'DocumentInfo'
+    info.write_text(info.read_text().replace('</Dependencies>',
+        '<Value>file:Mods/CatalogProvider.SC2Mod</Value></Dependencies>'))
+    assert 'ForeignProgression' in Generator(target_for(root,str(mods))).generate()['source']
+    result=Generator(target_for(root,str(mods)),catalog_only=True).generate()
+    assert 'TriggerAddEventMapInit(gt_Start);' in result['source']
+    assert 'ForeignProgression' not in result['source']
+    source=root/'Triggers'
+    source.write_text(source.read_text().replace(
+        '<FunctionDef Type="FunctionDef" Library="Ntve" Id="00000123"/><ScriptCode>// test</ScriptCode>',
+        '<FunctionDef Type="FunctionDef" Library="1234ABCD" Id="00000002"/>'))
+    with pytest.raises(SC2Error, match='catalog-only probes cannot call dependency GUI functions'):
+        Generator(target_for(root,str(mods)),catalog_only=True).generate()
+
+
+def test_generate_reward_probe_from_gui_scalars(tmp_path):
+    from sc2_mcp.gameplay_probe import prepare_gameplay_probe
+    root, mods = gui_target(tmp_path)
+    triggers = root / 'Triggers'
+    xml = triggers.read_text(encoding='utf-8')
+    names = {'observed': 'Observed', 'units_before': 'Before', 'units_after': 'After'}
+    refs, definitions = [], []
+    for i, name in enumerate(names.values(), 1):
+        ident = f'AA0000{i:02X}'
+        refs.append(f'<Item Type="Variable" Id="{ident}"/>')
+        definitions.append(f'<Element Type="Variable" Id="{ident}"><Identifier>{name}</Identifier>'
+                           '<VariableType><Type Value="int"/></VariableType></Element>')
+    xml = xml.replace('</Root>', ''.join(refs) + '</Root>').replace('</TriggerData>', ''.join(definitions) + '</TriggerData>')
+    triggers.write_text(xml, encoding='utf-8')
+    spec = prepare_gameplay_probe({'kind': 'reward_grant', 'expected': {'units_granted': 2},
+                                   'globals': {key: 'gv_' + name for key, name in names.items()}})
+    generated = Generator(target_for(root, str(mods))).generate(
+        proof_token='reward', runtime_smoke=True, gameplay_probe=spec)['source']
+    assert 'BankValueSetFromInt(offlineBank, "Gameplay", "units_granted", gv_After - gv_Before);' in generated
+
 
 def test_unknown_executable_fails(tmp_path):
     root,mods=gui_target(tmp_path)

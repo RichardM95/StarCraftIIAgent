@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from sc2_paths import find_project_mods
-from sc2_components import component_path, parse_xml, verify_archives, component_session
+from sc2_components import map_without_local_gamedata, component_path, parse_xml, verify_archives, component_session
 
 from sc2_i18n import UIArgumentParser, tr, run_cli
 
@@ -87,6 +88,89 @@ def find_local_mods(explicit: str | None = None) -> list[Path]:
     return find_project_mods(REPO_ROOT, explicit)
 
 
+@component_session
+def read_effective_cards(component, args):
+    from sc2_command_cards import audit_component
+
+    target = audit_component(component, args.unit, args.mods_dir)
+    verify_archives()
+    return target
+
+
+def report_effective_cards(args, requests):
+    from sc2_command_cards import SC2Error, compare_cards
+
+    report = {"schema": 1, "mode": "effective", "targets": [], "baseline": None, "changes": [], "errors": []}
+    batch = len(requests) > 1
+    missing_single_target = False
+    for requested in requests:
+        components = []
+        try:
+            components = find_local_mods(requested)
+            if not components and not batch:
+                report["errors"].append("No SC2 component found to audit.")
+                missing_single_target = True
+                continue
+            if not components:
+                raise ValueError(f"SC2 component not found: {requested}")
+            report["targets"].extend(read_effective_cards(component, args) for component in components)
+        except (ValueError, OSError, ET.ParseError, SC2Error) as exc:
+            error = exc.as_dict() if isinstance(exc, SC2Error) else str(exc)
+            if batch:
+                report["targets"].append({"component": str(components[0]) if components else requested,
+                                          "error": error, "units": [], "dependency_problems": [],
+                                          "dependencies_complete": False})
+            else:
+                report["errors"].append(error)
+    if args.baseline and report["targets"] and not report["errors"]:
+        try:
+            baseline = find_local_mods(args.baseline)
+            if not baseline:
+                raise ValueError(f"Baseline component not found: {args.baseline}")
+            report["baseline"] = read_effective_cards(baseline[0], args)
+            report["changes"] = compare_cards(report["baseline"], report["targets"][0])
+        except (ValueError, OSError, ET.ParseError, SC2Error) as exc:
+            report["errors"].append(exc.as_dict() if isinstance(exc, SC2Error) else str(exc))
+
+    targets = report["targets"]
+    unit_errors = [unit for target in targets for unit in target["units"]
+                   if not unit["found"] or unit.get("error")]
+    collisions = [collision for target in targets for unit in target["units"] for collision in unit["collisions"]]
+    if args.json:
+        print(json.dumps(report, ensure_ascii=True))
+    else:
+        for target in targets:
+            print(tr('Target: {p0}', p0=target["component"]))
+            if target.get("error"):
+                print(json.dumps(target["error"], ensure_ascii=True))
+            if batch:
+                print(json.dumps({key: target[key] for key in
+                                 ("dependencies_complete", "declared_dependencies", "layers") if key in target},
+                                 ensure_ascii=True))
+            for problem in target["dependency_problems"]:
+                print(problem)
+            for unit in target["units"]:
+                print(unit["unit"])
+                if not unit["found"] or unit.get("error"):
+                    print(unit.get("error") or "Catalog unit not found")
+                for button in unit["buttons"]:
+                    print(json.dumps(button, ensure_ascii=True))
+                for collision in unit["collisions"]:
+                    if args.show_warnings or args.strict or collision["status"] == "confirmed_conflict":
+                        print(json.dumps(collision, ensure_ascii=True))
+        for item in [*report["changes"], *report["errors"]]:
+            print(json.dumps(item, ensure_ascii=True))
+    if missing_single_target:
+        return 2
+    if report["errors"] or any(target.get("error") for target in targets) or unit_errors or any(
+            c["status"] == "confirmed_conflict" for c in collisions):
+        return 1
+    if args.strict and (any(c["status"] == "needs_runtime" for c in collisions)
+                        or (batch and any(not t["dependencies_complete"] for t in targets))):
+        return 1
+    return 0
+
+
 def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str]]:
     game_data_dir = component_path(game_data_dir)
     errors: list[str] = []
@@ -153,8 +237,9 @@ def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str
                 face = btn.attrib.get("Face", "")
                 btn_type = btn.attrib.get("Type", "")
 
-                # If index is 4 (standard Attack command slot), ensure it's not a passive
-                if btn_idx == "4" and btn_type == "Passive" and weapons:
+                # Button indices are local to each card and do not determine its on-screen slot.
+                position = (btn.get("Row", "0"), btn.get("Column"))
+                if layout_idx == "0" and btn_idx == "4" and position == ("0", "4") and btn_type == "Passive" and weapons:
                     errors.append(
                         f"Unit '{unit_id}' has standard Attack slot index='4' replaced by passive button '{face}'."
                     )
@@ -188,35 +273,27 @@ def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str
 
 
 @component_session
-def main() -> int:
-    parser = UIArgumentParser(
-        description="Audit command card layouts for high-confidence slot collisions."
-    )
-    parser.add_argument("--mod-dir", help="Explicit path to .SC2Mod component directory")
-    parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="Treat unresolved slot-collision candidates as failures.",
-    )
-    parser.add_argument(
-        "--show-warnings",
-        action="store_true",
-        help="Print every slot-collision candidate instead of only the count.",
-    )
-    args = parser.parse_args()
-
-    mods = find_local_mods(args.mod_dir)
+def report_quick_cards(args, mods):
     if not mods:
-        print(tr('ERROR: No .SC2Mod directory found to audit.'))
-        print(tr('Pass --mod-dir or correct agent-config.json (SC2_MODS_PATH is a fallback).'))
+        error = tr('ERROR: No .SC2Mod directory found to audit.')
+        if args.json:
+            print(json.dumps({"schema": 1, "mode": "quick", "targets": [], "audited_mods": 0,
+                              "errors": [error], "warnings": []}, ensure_ascii=True))
+        else:
+            print(error)
+            print(tr('Pass --mod-dir or correct agent-config.json (SC2_MODS_PATH is a fallback).'))
         return 2
 
     all_errors: list[str] = []
     all_warnings: list[str] = []
     audited_mods = 0
+    skipped_maps = []
     for mod in mods:
         game_data = mod / "Base.SC2Data" / "GameData"
         if not game_data.is_dir():
+            if map_without_local_gamedata(mod):
+                skipped_maps.append(mod)
+                continue
             all_errors.append(f"[{mod.name}] Missing Base.SC2Data/GameData directory.")
             continue
         audited_mods += 1
@@ -225,11 +302,20 @@ def main() -> int:
         all_warnings.extend(warnings)
 
     verify_archives()
+    status = int(bool(all_errors or (args.strict and all_warnings)))
+    if args.json:
+        print(json.dumps({"schema": 1, "mode": "quick", "targets": [str(mod) for mod in mods],
+                          "audited_mods": audited_mods, "skipped_no_local_gamedata": [str(p) for p in skipped_maps],
+                          "errors": all_errors, "warnings": all_warnings},
+                         ensure_ascii=True))
+        return status
     print("=" * 60)
     print(tr('COMMAND CARD INTEGRITY AUDIT'))
     print("=" * 60)
     print(tr('Target: {p0}', p0=mods[0]))
     print(tr('Audited mod directories: {p0}', p0=audited_mods))
+    for mod in skipped_maps:
+        print(tr('[{p0}] Local Catalog audit not applicable: map has no local GameData.', p0=mod.name))
     for issue in all_errors:
         print(tr('  [INTEGRITY ERROR] {p0}', p0=issue))
     if args.show_warnings or args.strict:
@@ -242,13 +328,46 @@ def main() -> int:
 
     if all_errors:
         print(tr('\nAudit failed with {p0} high-confidence error(s).', p0=len(all_errors)))
-        return 1
-    if args.strict and all_warnings:
+    elif status:
         print(tr('\nStrict audit failed with {p0} collision candidate(s).', p0=len(all_warnings)))
-        return 1
+    elif audited_mods:
+        print(tr('No high-confidence command-card errors found.'))
+    return status
 
-    print(tr('No high-confidence command-card errors found.'))
-    return 0
+
+def main() -> int:
+    parser = UIArgumentParser(
+        description="Audit command card layouts for high-confidence slot collisions."
+    )
+    parser.add_argument("--mod-dir", action="append",
+                        help="Explicit SC2 component path. Repeat in effective mode.")
+    parser.add_argument("--mode", choices=("quick", "effective"),
+                        help="Choose local XML checks or effective Catalog analysis.")
+    parser.add_argument("--unit", action="append", help="Inspect an effective Catalog unit ID; repeat for more units.")
+    parser.add_argument("--baseline", help="Compare with an earlier SC2 component path.")
+    parser.add_argument("--mods-dir", help="Resolve effective card dependencies from this Mods directory.")
+    parser.add_argument("--json", action="store_true", help="Emit the selected command card audit as JSON.")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat unresolved slot-collision candidates as failures.",
+    )
+    parser.add_argument(
+        "--show-warnings",
+        action="store_true",
+        help="Print every slot-collision candidate instead of only the count.",
+    )
+    args = parser.parse_args()
+    effective_options = args.unit or args.baseline or args.mods_dir
+    if args.mode == "quick" and effective_options:
+        parser.error("--unit, --baseline and --mods-dir require effective mode.")
+    mode = args.mode or ("effective" if effective_options else "quick")
+    requests = args.mod_dir or [None]
+    if len(requests) > 1 and (mode != "effective" or args.baseline):
+        parser.error("Repeating --mod-dir requires effective mode. --baseline accepts one target.")
+    if mode == "effective":
+        return report_effective_cards(args, requests)
+    return report_quick_cards(args, find_local_mods(requests[0]))
 
 
 if __name__ == "__main__":

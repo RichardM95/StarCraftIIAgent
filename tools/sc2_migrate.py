@@ -12,11 +12,18 @@ from sc2_components import component_path, provenance, parse_xml
 from sc2_dependencies import build_dependency_graph, dependency_state
 from sc2_official import catalog_paths, cache_manifest
 from sc2_migrate_catalog import (Catalog, encode_node, render_node, digest, family,
-                                elements, flatten, semantic_node, merge_node, tokens_from, default_types)
-from sc2_migrate_links import links, TEXT_REF, text_data_links, ASSET
+                                elements, flatten, semantic_index, semantic_node, merge_node,
+                                tokens_from, default_types)
+from sc2_migrate_links import actor_reference_tokens, links, TEXT_REF, text_data_links, ASSET
 
 VERSION = 1
 TEXT_FILES = ('GameStrings.txt', 'ObjectStrings.txt', 'GameHotkeys.txt')
+TEXT_PARTS = ('Name', 'Tooltip', 'EditorPrefix', 'EditorSuffix', 'Hotkey')
+PRESERVE_IDS = 'preserve-unless-conflict'
+ACTOR_EVENT_SOURCES = {'Unit','Abil','Effect','Behavior','Weapon'}
+GLOBAL_FAMILIES = {'Race','Campaign','Commander','GameUI','Config','ScoreValue','ScoreResult'}
+GALAXY_STRINGS = re.compile(r'//[^\r\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"',re.S)
+GUI_CATALOG_LITERAL_TYPES = {'abilcmd','catalogentry','gamelink'}
 
 
 def component_listing(root):
@@ -61,11 +68,33 @@ def evidence_file(path, raw):
     return {'path': str(path), 'sha256': digest(raw), 'archive': provenance(path, member_sha256=digest(raw))}
 
 
+def external_reference_groups(path, text):
+    if path.suffix.casefold()=='.galaxy':
+        literals = ' '.join(match[0][1:-1] for match in GALAXY_STRINGS.finditer(text) if match[0].startswith('"'))
+        return {None:literals}
+    if path.name!='Triggers':
+        return {None:text}
+    root = ET.fromstring(text)
+    groups = defaultdict(list)
+    for node in root.iter():
+        value_type = node.find('ValueType')
+        if value_type is not None and value_type.get('Type','').casefold() in GUI_CATALOG_LITERAL_TYPES:
+            game_type = node.find('ValueGameType')
+            catalog_family = game_type.get('Type') if game_type is not None else None
+            if value_type.get('Type')=='abilcmd':
+                catalog_family='Abil'
+            groups[catalog_family].append(node.findtext('Value') or '')
+        if node.tag in {'Script','ScriptCode'}:
+            groups[None].append(''.join(node.itertext()))
+    return {kind:' '.join(literals) for kind,literals in groups.items()}
+
+
 class ComponentLoader:
     """One invocation owns parsed sources; no persistent database or trust cache."""
-    def __init__(self):
+    def __init__(self, *, allow_conflicting_text=False):
         self.components = {}
         self.parsed_catalogs = {}
+        self.allow_conflicting_text = allow_conflicting_text
 
     def read(self, root):
         key = str(Path(root).resolve())
@@ -126,8 +155,9 @@ class ComponentLoader:
         for path in pending:
             read_xml(path)
         root_path = component_path(root)
-        locales = [p for p in root_path.iterdir() if p.is_dir() and re.fullmatch(r'[a-zA-Z]{4}\.SC2Data', p.name)]
+        locales = [p for p in root_path.iterdir() if p.is_dir() and re.fullmatch(r'[a-z]{4}\.sc2data',p.name,re.I)]
         for locale in locales:
+            locale_id = locale.name[:2].lower()+locale.name[2:4].upper()
             for name in TEXT_FILES:
                 path = locate(locale, 'LocalizedData/' + name)
                 if not path.is_file():
@@ -139,9 +169,16 @@ class ComponentLoader:
                     if not line.strip() or line.lstrip().startswith(('//', '#')) or '=' not in line:
                         continue
                     k, value = line.split('=', 1)
-                    identity = (locale.name[:4], name, k.strip())
-                    if identity in texts and texts[identity]['value'] != value:
-                        raise ValueError('Conflicting text key: ' + str(identity))
+                    identity = (locale_id, name, k.strip())
+                    previous = texts.get(identity)
+                    if previous:
+                        if previous['value'] != value:
+                            if not self.allow_conflicting_text:
+                                raise ValueError('Conflicting text key: ' + str(identity))
+                            conflicts = previous.setdefault('conflicting_values',[previous['value']])
+                            if value not in conflicts:
+                                conflicts.append(value)
+                        continue
                     texts[identity] = {'value': value, 'source_id': source_id, 'file': str(path),
                                        'encoding': encoding, 'bom': bom}
         for name in ('ComponentList.SC2Components', 'DocumentInfo', 'Base.SC2Data/DocumentInfo'):
@@ -163,7 +200,7 @@ class Context:
             self.path, mods, campaigns_dir=Path(campaigns_dir) if campaigns_dir else None,
             official_cache=official_cache)
         self.state = dependency_state(self.graph)
-        self.loader = loader or ComponentLoader()
+        self.loader = loader or ComponentLoader(allow_conflicting_text=True)
         self.sources, records, self.texts, self.inputs = [], [], {}, []
         self.official_ids, self.local_ids = set(), set()
         self.official_sources = set()
@@ -215,14 +252,22 @@ class Context:
         self._links = {}
         self._evidence = {}
         self._compatible = {}
+        self._projected_nodes = {}
+        self._shared_default_profiles = {}
+        self.train_slots = {}
+        self.target_training_products = frozenset()
+        self.omit_campaign_attachments = {}
+        self.reviewed_official_english_voices = {}
+        self.reviewed_shared_ui_templates = {}
         self.external_inputs = []
         self.external_hits = defaultdict(list)
         self.external_unknown = []
+        self.reviewed_campaign_uses = {}
         self._scan_external()
         # Defaults/const conflicts within a component cannot be ordered by filename.
         grouped = defaultdict(list)
-        for d in self.catalog.definitions:
-            if d['default']:
+        for definitions in self.catalog.defaults.values():
+            for d in definitions:
                 grouped[d['source_id'], d['tag']].append(d)
         for (sid, tag), ds in grouped.items():
             if len({d['file'] for d in ds}) > 1:
@@ -257,21 +302,44 @@ class Context:
             self.external_inputs.append(evidence_file(path, raw))
             try:
                 text = decode(raw)[0]
+                reference_groups = external_reference_groups(path,text)
             except UnicodeError:
                 self.external_unknown.append({'code': 'external_encoding_unknown', 'file': str(path)})
                 continue
-            for token in set(re.findall(r'[A-Za-z0-9_]+', text)) & local_tokens:
-                self.external_hits[token].append({'file': str(path), 'kind': 'ui' if path.suffix.casefold() == '.sc2layout' else 'script'})
+            except ET.ParseError:
+                self.external_unknown.append({'code':'external_trigger_xml_unverified','file':str(path)})
+                continue
+            for catalog_family, references in reference_groups.items():
+                for token in sorted(set(re.findall(r'[A-Za-z0-9_]+',references)) & local_tokens):
+                    hit = {'file':str(path),'kind':'ui' if path.suffix.casefold()=='.sc2layout' else 'script'}
+                    if catalog_family:
+                        hit['catalog'] = catalog_family
+                    self.external_hits[token].append(hit)
             # Generated Galaxy is evidence only. No editing or compilation here.
             if (path.suffix.casefold() == '.galaxy' and path.name not in {'MapScript.galaxy'}
                     and not re.fullmatch(r'Lib\w+(?:_h)?\.galaxy', path.name)):
                 seen.add(str(path))
         self.external_unknown.extend({'code': 'script_semantics_unverified', 'file': p} for p in sorted(seen))
 
+    def review_campaign_callers(self, reviews):
+        fingerprints = {row['path']:row['sha256'] for row in self.external_inputs}
+        for review in reviews:
+            if not isinstance(review,dict) or any(not isinstance(review.get(key),str) or not review[key].strip()
+                                                  for key in ('object','file','sha256','reason')):
+                raise ValueError('Campaign caller review requires an object, source file, hash and reason')
+            identity = tuple(review['object'].split(':',1))
+            full = str(locate(self.path,review['file']))
+            if fingerprints.get(full)!=review['sha256']:
+                raise ValueError('Changed campaign caller evidence: '+review['file'])
+            if len(identity)!=2 or not any(hit['file']==full and hit.get('catalog',identity[0])==identity[0]
+                                           for hit in self.external_hits.get(identity[-1],())):
+                raise ValueError('Campaign caller review does not match a catalog reference: '+review['object'])
+            self.reviewed_campaign_uses[review['object'],full] = review
+
     def object_links(self, identity):
         if identity in self._links:
             return self._links[identity]
-        node = self.catalog._effective_node(*identity)
+        node = self.effective_node(identity)
         if node is None:
             return [], []
         rows, issues = links(node, *identity)
@@ -282,7 +350,7 @@ class Context:
             for child in [node,*self._descendants(node)]:
                 for attr in ('Terms','Send','Target','Subject'):
                     value=child.get('attributes',{}).get(attr,'')
-                    unknown=(set(re.findall(r'[A-Za-z0-9_]+',value)) & self.known_ids)-known_targets
+                    unknown=(actor_reference_tokens(attr,value) & self.known_ids)-known_targets
                     if unknown:
                         issues.append({'code':'unclassified_actor_reference','source':':'.join(identity),
                                        'attribute':attr,'value':value,'possible_ids':sorted(unknown)})
@@ -295,15 +363,18 @@ class Context:
                 definition = defs.get((origin['source_id'], origin['file'], origin['ordinal']))
                 if definition:
                     row['inherited'] = definition['id'] != identity[1]
-                    row['default'] = definition['default']
+                    row['default'] = definition['default'] and not definition['id']
         self._links[identity] = rows, issues
         return rows, issues
 
     def object_evidence(self,identity):
         if identity not in self._evidence:
-            node=self.catalog._effective_node(*identity)
+            node=self.effective_node(identity)
+            fields=self.catalog.explain_fields(*identity)
+            if identity in self._projected_nodes:
+                fields={key:fields[key] for key in flatten(node) if key in fields}
             self._evidence[identity]={
-                'fields':self.catalog.explain_fields(*identity),
+                'fields':fields,
                 'definitions':[{k:d[k] for k in ('source_id','file','ordinal','parent','tag')}
                                for d in self.catalog.objects[identity]],
                 'original_xml':[render_node(d['node']) for d in self.catalog.objects[identity]],
@@ -313,8 +384,161 @@ class Context:
     def equivalent(self,target,identity):
         key=(id(target),identity)
         if key not in self._compatible:
-            self._compatible[key]=semantic_node(self.catalog._effective_node(*identity))==semantic_node(target.catalog._effective_node(*identity))
+            self._compatible[key]=semantic_node(self.effective_node(identity))==semantic_node(target.effective_node(identity))
         return self._compatible[key]
+
+    def shared_default_profile(self, target, catalog_family):
+        """Compare inherited declarations that the native engine supplies on both sides."""
+        key = (id(target),catalog_family)
+        if key in self._shared_default_profiles:
+            return self._shared_default_profiles[key]
+        profiles = []
+        for context in (self,target):
+            tags = {tag for tag in context.catalog.defaults if tag=='CBase' or family(tag)==catalog_family}
+            if not context.complete or any(issue['code']=='ambiguous_default_order' and issue['tag'] in tags
+                                           for issue in context.component_issues):
+                self._shared_default_profiles[key] = None
+                return None
+            declarations, constants = {}, {}
+            for tag in sorted(tags):
+                nodes = [d['node'] for d in context.catalog.defaults[tag]]
+                declarations[tag] = [(semantic_node(node),tokens_from(node)) for node in nodes]
+                for node in nodes:
+                    values = set(flatten(node).values()) | set(tokens_from(node).values())
+                    while values:
+                        ref = values.pop()
+                        if ref in context.catalog.constants and ref not in constants:
+                            constants[ref] = context.catalog.constants[ref]
+                            values.add(constants[ref])
+            scoped = {'.'.join(path):values for path,values in context.catalog.scoped_constants.items()
+                      if path[0]=='CBase' or family(path[0])==catalog_family}
+            profiles.append(digest({'defaults':declarations,'constants':constants,'scoped_constants':scoped}))
+        result = profiles[0] if profiles[0]==profiles[1] else None
+        self._shared_default_profiles[key] = result
+        return result
+
+    def shared_native_optional_reference(self, target, edge):
+        """Keep empty presentation defaults supplied by an identical, active official template."""
+        scope = edge.get('provenance',{})
+        origin = scope.get('source_id')
+        if (not edge.get('inherited') or origin not in self.official_sources
+                or origin not in target.official_sources):
+            return False
+        binding = (origin,scope.get('file'),scope.get('ordinal'))
+        source_def = self.definition_index.get(binding)
+        target_def = target.definition_index.get(binding)
+        if not source_def or not target_def or source_def['node']!=target_def['node']:
+            return False
+        destination = tuple(edge['target'].split(':',1))
+        if destination in self.catalog.objects or destination in target.catalog.objects:
+            return False
+        slot = edge['lookup'].split('|',1)[0]
+        if destination[0]=='DataCollection' and slot=='DataCollection' and edge.get('default'):
+            return True
+        raw = flatten(source_def['node']).get(edge['lookup'].strip('|'),'')
+        if destination[0]=='text' and edge.get('default') and '##id##' in raw:
+            key = destination[1]
+            return (raw.replace('##id##',edge['source'].split(':',1)[1])==key
+                    and key not in self.text_index and key not in target.text_index)
+        if (destination[0]=='Tactical' and source_def['tag']=='CUnit'
+                and slot=='TacticalAI' and edge.get('default') and raw=='##id##'):
+            return True
+        if (destination[0]=='Validator' and source_def['tag'].startswith('CEffect')
+                and slot=='ValidatorArray' and edge.get('default') and raw=='##id##TargetFilters'):
+            return True
+        if (destination==('Button','RallyExtra') and source_def['tag']=='CAbilRally'
+                and edge.get('default') and raw=='RallyExtra'
+                and edge['lookup'] in {'CmdButtonArray|Rally2|@DefaultButtonFace',
+                                       'CmdButtonArray|Rally3|@DefaultButtonFace'}):
+            return True
+        if not edge['source'].startswith('Actor:'):
+            return False
+        if source_def['tag']=='CActorUnit' and source_def['id']=='GenericUnitBase' and destination[0]=='Model':
+            if (slot,raw) in {('EventDataFootprint','##unitName##Footprint'), ('DeathArray','##unitName##')}:
+                return True
+        if source_def['tag']=='CActorAction':
+            if destination[0] in {'Model','Sound'}:
+                # Shared attack maps supply optional presentation overrides for
+                # each impact/damage surface. Missing overrides use the engine's default.
+                if slot in {'LaunchAssets','ImpactMap','DamageMap'} and re.fullmatch(
+                        r'##id##[A-Za-z0-9_]+',raw):
+                    return True
+                if slot=='ContainerAssets' and raw in {'BogusBunkerAttackLaunch','##effectAttack##BunkerAttackLaunch'}:
+                    return True
+            if destination==('Effect','Bogus') and slot=='On':
+                terms = [raw] if raw else [child.get('attributes',{}).get('Terms','')
+                         for child in elements(source_def['node']) if child['@tag']=='On']
+                if any(re.search(r'\bEffect\.(?:Bogus|##effect(?:Attack|Impact|Launch)##)\.',value)
+                       for value in terms):
+                    return True
+        native_actor = tuple(edge['source'].split(':',1))
+        if (edge.get('default') and raw=='##id##' and native_actor in self.official_ids
+                and native_actor in target.official_ids
+                and (source_def['tag'],slot,destination[0]) in {
+                    ('CActorModel','Model','Model'), ('CActorSound','Sound','Sound')}):
+            return True
+        return ((destination[0]=='Sound' and slot in {'SoundArray','GroupSoundArray','DeathArray'})
+                or (destination[0]=='Actor' and slot in {'Beam','Missile'} and source_def['tag']=='CActorAction'))
+
+    def effective_node(self, identity):
+        if identity in self._projected_nodes:
+            return self._projected_nodes[identity]
+        original = self.catalog._effective_node(*identity)
+        if original is None or not self.omit_campaign_attachments or identity[0]!='Unit':
+            return original
+        omitted = self.omit_campaign_attachments
+        node = copy.deepcopy(original)
+        children = []
+        for child in node['children']:
+            tag = child.get('@tag')
+            attrs = child.get('attributes',{})
+            link = attrs.get('Link',attrs.get('value'))
+            if tag=='AbilArray' and link in omitted['abilities']:
+                continue
+            if tag=='BehaviorArray' and link in omitted['behaviors']:
+                continue
+            if tag=='CardLayouts':
+                child['children'] = [button for button in child.get('children',())
+                                     if not self._omitted_layout_button(button)]
+            children.append(child)
+        node['children'] = children
+        if node!=original:
+            self._projected_nodes[identity] = node
+        return self._projected_nodes.get(identity,original)
+
+    def _omitted_layout_button(self, button):
+        if button.get('@tag')!='LayoutButtons':
+            return False
+        attrs = button.get('attributes',{})
+        ability = attrs.get('AbilCmd','').partition(',')[0]
+        return (ability in self.omit_campaign_attachments['abilities']
+                or attrs.get('Face') in self.omit_campaign_attachments['buttons'])
+
+    def focus_campaign_attachments(self, selection):
+        kinds = {'abilities':'Abil','behaviors':'Behavior','buttons':'Button'}
+        if not isinstance(selection,dict) or selection.keys()-kinds.keys():
+            raise ValueError('Campaign attachment scope accepts abilities, behaviors and buttons')
+        for key, catalog in kinds.items():
+            ids = selection.get(key,[])
+            if not isinstance(ids,list) or not all(isinstance(oid,str) and (catalog,oid) in self.catalog.objects for oid in ids):
+                raise ValueError('Unknown '+catalog+' ID in campaign attachment scope')
+        self.omit_campaign_attachments = {key:frozenset(selection.get(key,[])) for key in kinds}
+
+    def focus_training_slots(self, selection):
+        for ability, slots in selection.items():
+            identity = ('Abil',ability)
+            original = self.catalog._effective_node(*identity)
+            if original is None or original['@tag']!='CAbilTrain':
+                raise ValueError('Training slot selection requires a CAbilTrain object: '+ability)
+            available = {semantic_index(child) for child in elements(original) if child['@tag']=='InfoArray'}
+            if not isinstance(slots,list) or not slots or not all(isinstance(slot,str) and slot in available for slot in slots):
+                raise ValueError('Unknown or empty slot selection for '+ability)
+            selected = frozenset(slots)
+            node = copy.deepcopy(original)
+            node['children'] = [child for child in node['children']
+                                if child.get('@tag')!='InfoArray' or semantic_index(child) in selected]
+            self._projected_nodes[identity] = node
+            self.train_slots[ability] = selected
 
     @staticmethod
     def _descendants(node):
@@ -466,12 +690,60 @@ class Resources:
         return self.models[checksum]
 
 
-def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
+def official_english_voice_reference(path, english_path, source_reader, target_reader):
+    """Retain a reviewed official enUS path when the local client lacks its bytes."""
+    source = source_reader.read(path,'zhCN')
+    target = target_reader.read(path,'zhCN')
+    if not source or not target or source['sha256']!=target['sha256']:
+        return None
+    official_zh = english_path.replace('/enUS.SC2Assets/', '/zhCN.SC2Assets/').casefold()
+    for row in (source,target):
+        actual = row['evidence'].get('casc_path','').replace('\\','/').casefold()
+        if actual!=official_zh:
+            return None
+    return {'path':path,'locale':'enUS','action':'reuse','target_present':False,
+            'evidence':{'kind':'retained_official_locale_reference','casc_path':english_path,
+                        'validated_companion_sha256':source['sha256']}}
+
+
+def shared_ui_templates(reviews, context, target, casc):
+    if not isinstance(reviews,list):
+        raise ValueError('Reviewed UI templates must be a list')
+    active = context.official_sources & target.official_sources
+    shared = {s['name'].casefold() for s in context.sources if s['id'] in active}
+    verified = {}
+    for review in reviews:
+        if (not isinstance(review,dict) or set(review)!={'frame','index','layout','index_sha256','layout_sha256'}
+                or not all(isinstance(value,str) for value in review.values())):
+            raise ValueError('Invalid reviewed UI template evidence')
+        index = review['index']
+        layout = review['layout']
+        root, _, relative = layout.partition('/Base.SC2Data/')
+        frame_set, _, frame = review['frame'].partition('/')
+        safe_relative(layout)
+        if (root.rsplit('/',1)[-1].casefold() not in shared or
+                not root.startswith(('mods/','campaigns/')) or
+                not relative.startswith('UI/Layout/') or Path(relative).stem!=frame_set or not frame or
+                index!=root+'/Base.SC2Data/UI/Layout/DescIndex.SC2Layout'):
+            continue
+        if casc is None:
+            continue
+        index_data,layout_data = casc.read(index),casc.read(layout)
+        if (index_data is None or layout_data is None or digest(index_data)!=review['index_sha256']
+                or digest(layout_data)!=review['layout_sha256']):
+            continue
+        registered = any(node.get('path','').replace('\\','/').casefold()==relative.casefold()
+                         for node in ET.fromstring(index_data).iter('Include'))
+        if registered and any(node.get('name')==frame for node in ET.fromstring(layout_data).iter('Frame')):
+            verified[review['frame']] = review
+    return verified
+
+
+def closure(context, root, target, prefix, *, casc=None, max_objects=2000, preserve_ids=False):
     pending, objects, edges, issues, optional = deque([root]), {}, [], [], []
     assets, textkeys = set(), set()
-    identity_references,upgrade_mutations=[],[]
+    identity_references,upgrade_mutations,actor_conditions=[],[],[]
     text_unit_refs=set()
-    incoming = context.reverse_links()
     def include_text(key):
         if key in textkeys:
             return
@@ -493,26 +765,41 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
         if len(objects)>=max_objects:
             issues.append({'code':'object_budget_exceeded','limit':max_objects,'remaining':len(pending)+1})
             break
-        node = context.catalog._effective_node(*identity)
+        node = context.effective_node(identity)
         if node is None:
             issues.append({'code': 'missing_object', 'object': key})
             objects[key] = {'action': 'missing', 'id': identity[1]}
             continue
         rows, diagnostics = context.object_links(identity)
         issues.extend(diagnostics)
+        if context.train_slots and identity[0]=='Unit':
+            for child in context._descendants(node):
+                command = child['attributes'].get('AbilCmd','')
+                ability,_,slot = command.partition(',')
+                selected = context.train_slots.get(ability)
+                if selected is not None and slot not in selected:
+                    issues.append({'code':'selected_training_slot_missing','object':key,'command':command})
         target_node = target.catalog._effective_node(*identity)
         # Reuse is only permitted when all reached outgoing semantics also agree.
         same = target_node is not None and context.equivalent(target,identity)
-        implicit={identity[0]+'/'+part+'/'+identity[1] for part in ('Name','Tooltip','EditorPrefix','EditorSuffix','Hotkey')}
+        implicit={identity[0]+'/'+part+'/'+identity[1] for part in TEXT_PARTS}
         referenced={r['target'][5:] for r in rows if r['target'].startswith('text:')}|implicit
         if same:
-            same=all(target.texts.get((loc,name,key),{}).get('value')==value['value']
+            same=all(value['value']==target.texts.get((loc,name,key),{}).get('value')
+                     and not value.get('conflicting_values')
+                     and not target.texts.get((loc,name,key),{}).get('conflicting_values')
                      for key in referenced for loc,name,value in context.text_index.get(key,[]))
+        if preserve_ids and not same and identity[0]=='Race' and target_node is not None:
+            left,right = semantic_node(node),semantic_node(target_node)
+            for record in (left,right):
+                record['children'] = [child for child in record['children']
+                                      if child['tag']!='GlossaryTeamColorIndex']
+            same = left==right
         primary_owned = any(d['source_id'] == context.primary_id for d in context.catalog.objects[identity])
-        action = 'reuse_candidate' if same and not primary_owned else 'copy'
+        action = 'reuse_candidate' if same and (preserve_ids or not primary_owned) else 'copy'
         objects[key] = {'action': action, 'id': mapped_id(prefix, context, identity),
                         'tag': node['@tag'],**context.object_evidence(identity)}
-        if identity[0] in {'Race','Campaign','Commander','GameUI','Config','ScoreValue','ScoreResult'}:
+        if identity[0] in GLOBAL_FAMILIES:
             # These are global context bindings, not ownership of their starting
             # units, UI registries or entire faction tech trees. Crossing this seam
             # needs a separate project decision when the target context differs.
@@ -533,11 +820,57 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
                 upgrade_mutations.append(row);edges.append(row);optional.append(row)
                 continue
             if row['target'].startswith('Unit:') and row['target']!=':'.join(root):
+                product = row['target'].split(':',1)[1]
+                if (identity[0]=='Abil' and identity[1] in context.train_slots
+                        and row['lookup'].startswith('InfoArray|')
+                        and product in context.target_training_products):
+                    edge = dict(row,role='target_training_product',identity_reference=True)
+                    edges.append(edge)
+                    if ('Unit',product) not in target.catalog.objects:
+                        issues.append({'code':'target_training_product_missing','edge':edge})
+                    continue
                 gameplay=(any(word in row['field'] for word in ('SpawnUnit','AmmoUnit','MorphUnit','InfoArray'))
                           or (node['@tag']=='CEffectCreateUnit' and '/Unit' in row['field']))
                 if not gameplay:
                     identity_references.append(row);edges.append(dict(row,identity_reference=True))
                     continue
+            target_key = row['target']
+            if preserve_ids and row.get('subject_scope')=='Caster' and row['role']=='actor_scope_key':
+                actor = tuple(target_key.split(':',1))
+                source_actor = context.effective_node(actor)
+                target_actor = target.effective_node(actor)
+                if source_actor and target_actor and source_actor['@tag']==target_actor['@tag']=='CActorUnit':
+                    binding = source_actor['attributes'].get('unitName')
+                    if (binding and binding!=root[1] and binding==target_actor['attributes'].get('unitName')
+                            and ('Unit',binding) in target.catalog.objects):
+                        edges.append(dict(row,role='target_caster_actor_scope',identity_reference=True))
+                        continue
+            observes_behavior = (
+                node['@tag']=='CValidatorUnitCompareBehaviorCount' and row['lookup'] in {'Behavior','|@Behavior'}
+                or identity[0]=='Actor' and row['role']=='actor_event' and row['lookup'].endswith('|@Terms')
+            )
+            if (preserve_ids and observes_behavior and target_key.startswith('Behavior:')
+                    and tuple(target_key.split(':',1)) in target.catalog.objects):
+                # Event terms and predicates observe the status. A separate
+                # application of this status still traces its full definition.
+                edges.append(dict(row,role='target_predicate_identity',identity_reference=True))
+                continue
+            if (preserve_ids and row['role']=='actor_identity_condition'
+                    and tuple(target_key.split(':',1)) in target.catalog.objects):
+                edges.append(dict(row,role='target_predicate_identity',identity_reference=True))
+                continue
+            if (preserve_ids and row['role']=='actor_event' and row.get('optional_condition')
+                    and target_key.startswith('Abil:')):
+                cargo_id = tuple(target_key.split(':',1))
+                source_ability = context.catalog.objects.get(cargo_id)
+                target_ability = target.catalog.objects.get(cargo_id)
+                if (source_ability and target_ability
+                        and source_ability[-1]['tag']==target_ability[-1]['tag']=='CAbilTransport'):
+                    edges.append(dict(row,role='target_predicate_identity',identity_reference=True))
+                    continue
+            if preserve_ids and context.shared_native_optional_reference(target,row):
+                edges.append(dict(row,role='shared_native_optional_reference'))
+                continue
             if row.get('optional_condition') or row.get('role') == 'modifies_field':
                 optional.append(row)
                 if row.get('role') == 'modifies_field':
@@ -549,11 +882,10 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
                     # guards do not import unrelated units as additional roots.
                     if guarded[0]=='Validator' or guarded==root:
                         pending.append(tuple(row['target'].split(':', 1)))
-                    elif not context.equivalent(target,guarded):
-                        issues.append({'code': 'optional_condition_unresolved', 'edge': row})
+                    else:
+                        actor_conditions.append((row,guarded))
                 edges.append(row)
                 continue
-            target_key = row['target']
             edges.append(row)
             if target_key.startswith('asset:'):
                 assets.add(target_key[6:])
@@ -565,7 +897,8 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
                 issues.append({'code': 'runtime_reference_unresolved', 'edge': row})
             else:
                 pending.append(tuple(target_key.split(':', 1)))
-        for row in context.incoming_for(key,include_gameplay=identity==root):
+        incoming_rows = context.incoming_for(key,include_gameplay=identity==root) if identity[0] in ACTOR_EVENT_SOURCES else ()
+        for row in incoming_rows:
             origin = tuple(row['source'].split(':',1))
             if (origin[0] == 'Actor' and not row.get('inherited') and not row.get('default')
                     and row.get('role') in {'binding','actor_event'} and not row.get('optional_condition')):
@@ -577,17 +910,37 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
             elif identity == root and origin[0] in {'Abil','Unit','Upgrade'}:
                 optional.append(dict(row, reverse=True))
         # Standard implicit names are real localization anchors too.
-        for part in ('Name','Tooltip','EditorPrefix','EditorSuffix','Hotkey'):
-            textkey=identity[0]+'/'+part+'/'+identity[1]
+        for textkey in sorted(implicit):
             if textkey in context.text_index:
                 include_text(textkey)
+                if preserve_ids:
+                    edges.append({'source':key,'target':'text:'+textkey,'role':'implicit_text'})
         for hit in context.external_hits.get(identity[1], []):
-            issues.append({'code': 'external_mechanism_reference', 'object': key, **hit})
-        if any(p.startswith(('CustomUnitStatusFrame', 'StatusBarOn|Custom')) for p in flatten(node)):
-            issues.append({'code': 'custom_ui_dependency', 'object': key})
+            if hit.get('catalog',identity[0])!=identity[0]:
+                continue
+            review = context.reviewed_campaign_uses.get((key,hit['file']))
+            if review:
+                optional.append({'source':key,'role':'reviewed_campaign_caller',**hit,'review':review})
+            else:
+                issues.append({'code': 'external_mechanism_reference', 'object': key, **hit})
+        fields = flatten(node)
+        if any(p.startswith(('CustomUnitStatusFrame', 'StatusBarOn|Custom')) for p in fields):
+            frame = fields.get('CustomUnitStatusFrame',fields.get('|@CustomUnitStatusFrame'))
+            review = context.reviewed_shared_ui_templates.get(frame)
+            if review:
+                optional.append({'source':key,'role':'reviewed_shared_ui_template','review':review})
+            else:
+                issues.append({'code': 'custom_ui_dependency', 'object': key})
     # Text references can reach additional catalog records; handle through a second closure
     # at the caller, never treat their embedded IDs as free-form replacements.
     texts, text_pending = {}, deque(textkeys)
+    for row,guarded in actor_conditions:
+        # An event may observe an ability, weapon or effect already reached
+        # through gameplay. Its final package ID is available after closure.
+        if (objects.get(row['target'],{}).get('action') in {'copy','reuse_candidate','reuse'}
+                or context.equivalent(target,guarded)):
+            continue
+        issues.append({'code':'optional_condition_unresolved','edge':row})
     for row in identity_references:
         if row['target'] not in objects and target.catalog._effective_node(*row['target'].split(':',1)) is None:
             issues.append({'code':'referenced_unit_requires_selection','edge':row})
@@ -606,6 +959,9 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
         found = False
         for locale,name,value in context.text_index.get(key,[]):
             found = True
+            if value.get('conflicting_values'):
+                issues.append({'code':'ambiguous_text_value','key':key,'locale':locale,
+                               'file':value['file'],'values':value['conflicting_values']})
             texts[locale + ':' + name + ':' + key] = {**value,'origin_file':value['file'],
                                                      'locale':locale,'file':name,'key':key}
             text_pending.extend(TEXT_REF.findall(value['value']))
@@ -622,7 +978,8 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
     reader,target_reader=context.resource_reader,target.resource_reader
     while asset_pending:
         path = asset_pending.popleft()
-        locales = sorted({k[0] for k in context.texts}) if path.lower().startswith('localizeddata/') else [None]
+        localized = path.replace('\\','/').casefold().startswith('localizeddata/')
+        locales = sorted({k[0] for k in context.texts}) if localized else [None]
         for locale in locales:
             resource_key = (locale or '') + ':' + path.casefold()
             if resource_key in resources:
@@ -630,6 +987,12 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
             row = reader.read(path,locale)
             existing = target_reader.read(path,locale)
             if row is None:
+                reference = context.reviewed_official_english_voices.get(path.replace('\\','/').casefold())
+                retained = (official_english_voice_reference(path, reference, reader, target_reader)
+                            if locale=='enUS' and reference and existing is None else None)
+                if retained:
+                    resources[resource_key] = retained
+                    continue
                 resources[resource_key] = {'path':path,'locale':locale,'action':'unverified',
                                             'target_present':existing is not None}
                 issues.append({'code':'asset_unverified','path':path,'locale':locale,
@@ -656,9 +1019,33 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
             parent=(identity[0],definition['parent'])
             if parent[1] and parent not in related:
                 related.add(parent);ancestors.append(parent)
+    native_defaults = {}
     for issue in context.catalog.diagnostics:
         if not issue.get('family') or (issue['family'],issue.get('id')) in related:
+            if preserve_ids and issue['code']=='unverified_type_defaults':
+                profile = context.shared_default_profile(target,issue['family'])
+                if profile is not None:
+                    key = issue['family']+':'+issue['id']
+                    native_defaults[key] = {'object':key,'type':issue['type'],'shared_profile':profile}
+                    continue
             issues.append(issue)
+    # Follow resources and tooltip dependencies when checking equivalence.
+    if preserve_ids:
+        reuse_edges = [*edges]
+        for record in texts.values():
+            origin = 'text:'+record['key']
+            value = record['value']
+            identity = (record['locale'],record['file'],record['key'])
+            if target.texts.get(identity,{}).get('value') != value:
+                reuse_edges.append({'source':origin,'target':'different_text:'+record['key']})
+            for ref in text_data_links(value):
+                reuse_edges.append({'source':origin,'target':ref})
+            for ref in TEXT_REF.findall(value):
+                reuse_edges.append({'source':origin,'target':'text:'+ref})
+        different = {edge['target'] for edge in reuse_edges if edge['target'].startswith('different_text:')}
+        different.update('asset:'+record['path'] for record in resources.values()
+                         if record['action']!='reuse')
+        promote_copies(objects,reuse_edges,different,reuse_action='reuse_candidate')
     # Equal local fields do not establish equal descendant semantics. Promote ancestors
     # to private copies until the reuse subgraph is closed (cycles use a fixed point).
     changed = True
@@ -683,18 +1070,94 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000):
     issues = list({json.dumps(v,sort_keys=True):v for v in issues}.values())
     return {'root':':'.join(root),'source':str(context.path),'objects':objects,'edges':edges,
             'optional_connections':optional,'resources':resources,'texts':texts,
+            'native_defaults':list(native_defaults.values()),
             'issues':issues,'executable':not issues,'next_step':'resolve_reported_issues' if issues else 'export_and_preview'}
+
+
+def promote_copies(objects, edges, different=(), *, reuse_action='reuse'):
+    """Propagate incompatible dependencies, including actors that listen to a copied object."""
+    def reference_key(key):
+        return key.replace('\\','/').casefold() if key.startswith('asset:') else key
+
+    incoming = defaultdict(set)
+    for edge in edges:
+        if edge.get('materialized_parent'):
+            continue
+        source, target = reference_key(edge['source']), reference_key(edge['target'])
+        incoming[target].add(source)
+        if edge.get('reverse') and edge.get('role') in {'binding','actor_event'}:
+            incoming[source].add(target)
+    pending = deque(reference_key(key) for key in different)
+    pending.extend(key for key,obj in objects.items() if obj['action'] in {'copy','missing'})
+    seen = set(pending)
+    while pending:
+        for parent in incoming[pending.popleft()]:
+            if parent in seen:
+                continue
+            obj = objects.get(parent)
+            if obj is not None:
+                if obj['action'] != reuse_action:
+                    continue
+                if parent.split(':',1)[0] in GLOBAL_FAMILIES:
+                    continue
+                obj['action'] = 'copy'
+            seen.add(parent)
+            pending.append(parent)
+
+
+def allocate_preserved_ids(candidates, target):
+    objects_by_source, edges_by_source = defaultdict(dict), defaultdict(list)
+    for candidate in candidates:
+        sid, chain = candidate['source'], candidate['chain']
+        for key,obj in chain['objects'].items():
+            if key not in objects_by_source[sid] or obj['action']=='copy':
+                objects_by_source[sid][key]=obj.copy()
+        edges_by_source[sid].extend(chain['edges'])
+    occupied = {family+':'+oid for family,oid in target.catalog.objects}
+    used = set(occupied)
+    deferred = []
+    for sid, objects in sorted(objects_by_source.items()):
+        promote_copies(objects,edges_by_source[sid])
+        for key, obj in sorted(objects.items()):
+            family, oid = key.split(':',1)
+            obj['id'] = oid
+            if obj['action']!='copy':
+                continue
+            if key in used:
+                reason = 'target_catalog_id' if key in occupied else 'selected_source_id'
+                deferred.append((sid,key,obj,reason))
+            else:
+                used.add(key)
+    conflicts = []
+    for sid,key,obj,reason in deferred:
+        family, oid = key.split(':',1)
+        base = 'Dread_'+oid
+        new_id = base
+        suffix = 2
+        while family+':'+new_id in used:
+            new_id = f'{base}_{suffix}'
+            suffix += 1
+        used.add(family+':'+new_id)
+        obj['id'] = new_id
+        conflicts.append({'source':sid,'object':key,'id':new_id,'reason':reason})
+    for row in candidates:
+        chain=row['chain']
+        for key in chain['objects']:
+            chain['objects'][key].update(objects_by_source[row['source']][key])
+    return conflicts
 
 
 def analyze(sources, target, *, prefix='AmithImported_', selection=None, mods_dir=None,
             campaigns_dir=None, official_cache=None, source_caches=None, casc=None, progress=None, contexts=None,
-            max_objects=2000):
+            max_objects=2000, id_policy='namespaced'):
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',prefix):
         raise ValueError('Prefix must be an ASCII catalog identifier')
     if max_objects<1:
         raise ValueError('Object budget must be positive')
+    if id_policy not in {'namespaced',PRESERVE_IDS}:
+        raise ValueError('Unknown migration ID policy')
     implementation=[evidence_file(path,path.read_bytes()) for path in Path(__file__).parent.glob('sc2*migrat*.py')]
-    loader = ComponentLoader()
+    loader = ComponentLoader(allow_conflicting_text=True)
     options = {'mods_dir':mods_dir,'campaigns_dir':campaigns_dir,'official_cache':official_cache,'loader':loader}
     target_context = contexts[-1] if contexts else Context(target,**options)
     source_contexts = contexts[:-1] if contexts else (Context(path,**{**options,
@@ -702,16 +1165,55 @@ def analyze(sources, target, *, prefix='AmithImported_', selection=None, mods_di
     if len({source_key(p) for p in sources}) != len(sources):
         raise ValueError('Source namespaces collide; use distinct component names')
     selection = selection or {}
+    if not isinstance(selection.get('only',False),bool):
+        raise ValueError('Selection only must be a boolean')
+    train_slots = selection.get('train_slots',{})
+    if not isinstance(train_slots,dict):
+        raise ValueError('Training slot selection must map ability IDs to slot lists')
+    products = selection.get('target_training_products',[])
+    if not isinstance(products,list) or not all(isinstance(product,str) and product for product in products):
+        raise ValueError('Target training products must be unit IDs')
+    campaign_reviews = selection.get('reviewed_campaign_uses',[])
+    if not isinstance(campaign_reviews,list):
+        raise ValueError('Campaign caller reviews must be a list')
+    omitted_attachments = selection.get('omit_campaign_attachments',{})
+    reviewed_voices = selection.get('reviewed_official_english_voices', [])
+    if not isinstance(reviewed_voices,list):
+        raise ValueError('Reviewed English voices must list official enUS asset paths')
+    voice_paths = {}
+    for value in reviewed_voices:
+        expected = (re.fullmatch(r'(?:mods/[^/]+\.sc2mod|campaigns/[^/]+\.sc2campaign)'
+                                 r'/enUS\.SC2Assets/(LocalizedData/Sounds/.+\.(?:ogg|wav))', value)
+                    if isinstance(value,str) else None)
+        if not expected:
+            raise ValueError('Invalid reviewed official enUS voice path: '+str(value))
+        safe_relative(value)
+        key = expected[1].casefold()
+        if key in voice_paths and voice_paths[key]!=value:
+            raise ValueError('Conflicting official enUS voice paths: '+value)
+        voice_paths[key] = value
     selected = selection.get('units',{})
     excluded = set(selection.get('exclude',[]))
     candidates, excluded_official, by_id = [], [], defaultdict(list)
     source_summaries=[];inputs=list(target_context.inputs+target_context.external_inputs)
     inventories=dict(target_context.inventories)
     for context in source_contexts:
+        context.reviewed_official_english_voices = voice_paths
+        context.reviewed_shared_ui_templates = shared_ui_templates(selection.get('reviewed_shared_ui_templates',[]),
+                                                                   context,target_context,casc)
+        if omitted_attachments:
+            context.focus_campaign_attachments(omitted_attachments)
+        if campaign_reviews:
+            context.review_campaign_callers(campaign_reviews)
+        if train_slots:
+            context.focus_training_slots(train_slots)
+            context.target_training_products = frozenset(products)
         if progress:
             progress('Classifying ' + context.path.name)
         for identity in sorted(context.local_ids):
             if identity[0]!='Unit':
+                continue
+            if selection.get('only') and identity[1] not in selected:
                 continue
             if identity in context.official_ids:
                 excluded_official.append({'source':str(context.path),'id':identity[1],'reason':'official_id_in_source_dependencies'})
@@ -728,7 +1230,8 @@ def analyze(sources, target, *, prefix='AmithImported_', selection=None, mods_di
             oid=candidate['id']
             if progress:
                 progress(f"Tracing {context.path.name}: {n+1}/{len(owned)} {oid}")
-            candidate['chain']=closure(context,('Unit',oid),target_context,prefix,casc=casc,max_objects=max_objects)
+            candidate['chain']=closure(context,('Unit',oid),target_context,prefix,casc=casc,
+                                       max_objects=max_objects,preserve_ids=id_policy==PRESERVE_IDS)
             if candidate['official_status']!='custom':
                 candidate['chain']['issues'].append({'code':'official_baseline_incomplete','id':oid})
             if progress:
@@ -746,13 +1249,23 @@ def analyze(sources, target, *, prefix='AmithImported_', selection=None, mods_di
             raise ValueError('Invalid selected source for unit: '+oid)
         if candidate['selection_required']:
             candidate['chain']['issues'].append({'code':'unit_source_choice_required','id':oid})
-        candidate['chain']['executable']=candidate['selected'] and not candidate['chain']['issues']
+    selected_units = defaultdict(set)
     for candidate in candidates:
+        if candidate['selected']:
+            selected_units[candidate['source']].update(
+                key for key,obj in candidate['chain']['objects'].items()
+                if key.startswith('Unit:') and obj['action'] in {'copy','reuse_candidate','reuse'})
+    for candidate in candidates:
+        chain = candidate['chain']
+        available = selected_units[candidate['source']]
+        chain['issues'] = [issue for issue in chain['issues']
+                           if issue['code']!='referenced_unit_requires_selection'
+                           or issue['edge']['target'] not in available]
         for oid,choice in selected.items():
-            if choice is not None and 'Unit:'+oid in candidate['chain']['objects'] and choice not in {
+            if choice is not None and 'Unit:'+oid in chain['objects'] and choice not in {
                     candidate['source_key'],candidate['source'],Path(candidate['source']).name}:
-                candidate['chain']['issues'].append({'code':'chain_requires_other_selected_unit_version','id':oid,'selected_source':choice})
-                candidate['chain']['executable']=False
+                chain['issues'].append({'code':'chain_requires_other_selected_unit_version','id':oid,'selected_source':choice})
+        chain['executable'] = candidate['selected'] and not chain['issues']
     collisions = [{'id':oid,'choices':[{'source_key':r['source_key'],'source':r['source'],
                                      'fields':r['chain']['objects'].get('Unit:'+oid,{}).get('fields',{})} for r in rows],
                    'selected_source':selected.get(oid)} for oid,rows in sorted(by_id.items()) if len(rows)>1]
@@ -764,6 +1277,25 @@ def analyze(sources, target, *, prefix='AmithImported_', selection=None, mods_di
               'summary':{'candidates':len(candidates),'selected':sum(c['selected'] for c in candidates),
                          'executable':sum(c['chain']['executable'] for c in candidates),
                          'excluded_official':len(excluded_official),'collisions':len(collisions)}}
+    if id_policy==PRESERVE_IDS:
+        chosen = [row for row in candidates if row['selected']]
+        result['id_policy'] = id_policy
+        result['id_conflicts'] = allocate_preserved_ids(chosen,target_context)
+        from sc2_migrate_package import preserved_text_mappings
+        result['text_mapping'] = preserved_text_mappings(chosen,target_context.texts)
+    if products:
+        chosen = [row for row in candidates if row['selected']]
+        copied_by_source = defaultdict(set)
+        for row in chosen:
+            copied_by_source[row['source']].update(key for key,obj in row['chain']['objects'].items()
+                                                   if obj['action']=='copy')
+        for row in chosen:
+            chain = row['chain']
+            for edge in chain['edges']:
+                if edge.get('role')=='target_training_product' and edge['target'] in copied_by_source[row['source']]:
+                    chain['issues'].append({'code':'target_training_product_also_migrated','edge':edge})
+                    chain['executable'] = False
+    result['summary']['executable'] = sum(row['chain']['executable'] for row in candidates if row['selected'])
     # Store large field/source evidence once per source/object, with lightweight
     # per-root actions. This keeps whole-mod reports inspectable and bounded.
     evidence={}
@@ -804,6 +1336,10 @@ def report_markdown(plan):
     lines += ['', '## 同名来源选择','']
     for row in plan['collisions']:
         lines.append('- `'+row['id']+'`: '+', '.join(Path(c['source']).stem for c in row['choices']))
+    if plan.get('id_conflicts'):
+        lines += ['', '## 导入 ID 冲突','']
+        for row in plan['id_conflicts']:
+            lines.append(f"- `{row['object']}` → `{row['id']}` ({row['reason']})")
     counts=Counter(i['code'] for c in plan['candidates'] for i in c['chain']['issues'])
     lines += ['', '## 问题统计',''] + ['- '+k+': '+str(v) for k,v in counts.most_common()]
     lines += ['', '完整对象、字段来源、原始定义、资源、文本与 ID 映射见同目录 JSON。',

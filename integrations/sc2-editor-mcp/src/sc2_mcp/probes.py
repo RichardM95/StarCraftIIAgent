@@ -151,11 +151,15 @@ class Probes:
             path=area/'manifest.json'
             current=json.loads(path.read_text('utf-8')) if path.is_file() else None
             terminal={'finished','recovered_finished','cancelled','timed_out','interrupted','failed','blocked'}
-            if current and current['state'] in terminal:
+            restarting_blocked = (current and current['state'] == 'blocked' and self.can_launch(current)
+                                  and manifest['state'] == 'launching')
+            if current and current['state'] in terminal and not restarting_blocked:
                 # A collector may have parsed the Bank while the worker was
                 # cancelling. Preserve the latest terminal lifecycle atomically.
                 for key in ('state','execution','verdict','finished_at','error','timeout_phase','stopped_owned_pids'):
                     if key in current:manifest[key]=current[key]
+                if current.get('logs_collected'):
+                    manifest.update(logs_collected=True, log_deltas=current.get('log_deltas', []))
             if result is not None:
                 previous_path=area/'result.json'
                 previous=json.loads(previous_path.read_text('utf-8')) if previous_path.is_file() else None
@@ -168,23 +172,22 @@ class Probes:
                     and previous.get('verdict')=='failed' and result.get('verdict')!='failed'
                     and quality(previous)>=quality(result))
                 if previous and (quality(previous)>quality(result) or preserve_failure):
-                    source_status={key:result[key] for key in ('source_stale','evidence_status','source_context_error') if key in result}
+                    evidence_keys = ('source_stale','evidence_status','source_context_error')
+                    if manifest.get('template') == 'offline_map_smoke':
+                        evidence_keys += ('logs', 'log_deltas', 'freshness_validation', 'build_error')
+                    current_evidence = {key: result[key] for key in evidence_keys if key in result}
                     result.clear();result.update(previous)
-                    for key in ('source_stale','evidence_status','source_context_error'):result.pop(key,None)
-                    result.update(source_status)
+                    for key in evidence_keys:result.pop(key,None)
+                    result.update(current_evidence)
                     bank_raw=None
                 result['run_state']=manifest['state']
                 if manifest['state'] in {'cancelled','timed_out','interrupted','failed'}:
                     if result.get('verdict')!='failed':result['verdict']='partial'
                     result['termination_reason']=manifest['state']
-                manifest['verdict']=result['verdict']
                 if manifest.get('template') == 'offline_map_smoke':
-                    result['packaged_runtime_passed'] = bool(
-                        result.get('packaged_runtime_passed') and result['verdict']=='complete'
-                        and manifest['state'] in {'finished','recovered_finished'}
-                        and not result.get('source_stale')
-                        and result.get('evidence_status')=='bound_runtime'
-                        and manifest.get('logs_collected'))
+                    from .offline_test import finalize_runtime_result
+                    finalize_runtime_result(manifest, result)
+                manifest['verdict']=result['verdict']
                 if bank_raw is not None:atomic_write(area/'result.SC2Bank',bank_raw)
                 write_json(area/'result.json',result)
             write_json(path,manifest)
@@ -284,6 +287,7 @@ class Probes:
     def collect(self, probe_id):
         from .probe_bank import parse_probe_bank
         manifest=self.read(probe_id)
+        offline = manifest.get('template') == 'offline_map_smoke'
         result={'probe_id':probe_id,'execution':manifest['execution'],'verdict':manifest['verdict'],
             'source_stale':snapshot(Path(manifest['source']))!=manifest['source_snapshot'],
             'archive':manifest['archive'],'archive_sha256':manifest['archive_sha256'],'visual':'not_reviewed'}
@@ -316,6 +320,7 @@ class Probes:
         if len(matches)>1:raise SC2Error('ambiguous_probe_bank','多个位置存在同名探针 Bank，拒绝自动选择')
         archived=self.folder(probe_id)/'result.SC2Bank'
         if not matches and archived.is_file():matches=[archived]
+        raw = None
         if matches:
             bank=matches[0]
             if bank!=archived and bank.stat().st_mtime < manifest.get('launched_at',manifest['created_at'])-1:
@@ -342,24 +347,48 @@ class Probes:
             if result['source_stale']:result['evidence_status']='stale_source'
             elif owner_alive is None:result['evidence_status']='worker_identity_unknown'
             else:result['evidence_status']='bound_runtime'
-            self.save(manifest,result,raw)
+            if not offline:
+                self.save(manifest,result,raw)
         elif owner_alive is False and manifest['state']=='launching':
             manifest.update(state='interrupted',execution='partial',verdict='partial')
             result.update(run_state='interrupted',execution='partial',verdict='partial',evidence_status='no_bank',recovery='worker_exited_without_bank')
-            self.save(manifest,result)
+            if not offline:
+                self.save(manifest,result)
         from .offline_test import enrich_result
         enriched = enrich_result(manifest, result, context_verified=context_verified)
-        if manifest.get('template') == 'offline_map_smoke':
-            self.save(manifest, enriched)
+        if offline:
+            self.save(manifest, enriched, raw)
         return enriched
 
-    def run(self, probe_id, installation, product='s2_cn', startup_timeout=120, probe_timeout=120, cancel=None):
+    def preflight(self, probe_id=None):
+        with self._launch_gate('探针启动预检', probe_id):
+            pass
+
+    @staticmethod
+    def can_launch(manifest):
+        return (manifest['state'] == 'prepared' or
+                (manifest['state'] == 'blocked' and manifest.get('execution') == 'not_started'
+                 and manifest.get('blocked', {}).get('code') == 'application_running'))
+
+    @contextlib.contextmanager
+    def _launch_gate(self, task, probe_id):
         from .agent_bridge import sc2_activity
+        details = {}
+        if probe_id is not None:
+            manifest = self.read(probe_id)
+            details = dict(probe_id=probe_id, archive_sha256=manifest['archive_sha256'],
+                           archive=manifest['archive'], resume_available=self.can_launch(manifest))
         try:
-            with sc2_activity.heavy_activity("SC2 运行探针"):
-                return self._run(probe_id,installation,product,startup_timeout,probe_timeout,cancel)
+            with sc2_activity.heavy_activity(task, include_editors=True):
+                yield
         except sc2_activity.ActivityBusy as exc:
-            raise SC2Error("heavy_activity_busy",str(exc)) from exc
+            raise SC2Error("heavy_activity_busy", str(exc), reason=exc.reason, **details) from exc
+        except sc2_activity.ActivityAccess as exc:
+            raise SC2Error("heavy_activity_access_denied", str(exc), path=exc.filename, **details) from exc
+
+    def run(self, probe_id, installation, product='s2_cn', startup_timeout=120, probe_timeout=120, cancel=None):
+        with self._launch_gate("SC2 运行探针", probe_id):
+            return self._run(probe_id,installation,product,startup_timeout,probe_timeout,cancel)
 
     def _run(self,probe_id,installation,product,startup_timeout,probe_timeout,cancel):
         startup_timeout=_number(startup_timeout,'startup_timeout',1,600)
@@ -370,22 +399,28 @@ class Probes:
         with file_lock(lock):
             # Recheck the persisted state inside the installation lock.
             manifest=self.read(probe_id)
-            if manifest['state']!='prepared':raise SC2Error('probe_already_started','探针只能启动一次；重启后使用 result 回收')
+            if not self.can_launch(manifest):
+                raise SC2Error('probe_already_started','探针只能启动一次；重启后使用 result 回收')
             if cancel and cancel.is_set():
                 manifest.update(state='cancelled',execution='not_started',verdict='partial');self.save(manifest)
                 return self.collect(probe_id)
             existing=editor.processes(installation)
             if existing:
-                manifest.update(state='blocked',execution='not_started',verdict='not_observed',blocked={'code':'application_running','processes':existing})
-                self.save(manifest);return manifest
+                raise SC2Error('heavy_activity_busy', 'SC2 application still running', reason='application_running',
+                               processes=existing, probe_id=probe_id, archive=manifest['archive'],
+                               archive_sha256=manifest['archive_sha256'], resume_available=True)
             if snapshot(Path(manifest['source']))!=manifest['source_snapshot']:
                 raise SC2Error('baseline_conflict','探针源快照变化，请重新准备')
             if snapshot(Path(manifest['component_copy']))!=manifest['copy_snapshot'] or digest(Path(manifest['archive']).read_bytes())!=manifest['archive_sha256']:
                 raise SC2Error('probe_archive_changed','探针组件或归档变化')
+            if manifest.get('build_manifest') and (
+                    digest(Path(manifest['build_manifest']).read_bytes()) != manifest['build_manifest_sha256']):
+                raise SC2Error('galaxy_build_stale', 'Build manifest changed before launch.')
             if manifest.get('source_context'):
                 from .source_context import assert_source_context_current
                 assert_source_context_current(manifest['source_context'])
             logs={item['path']:item['bytes'] for item in editor.log_files(100)}
+            manifest.pop('blocked', None)
             manifest.update(installation=str(installation),state='launching',launched_at=time.time(),log_baselines=logs,
                 worker={'pid':os.getpid(),'created':psutil.Process().create_time()})
             self.save(manifest)
@@ -420,25 +455,38 @@ class Probes:
                     if cancel and hasattr(cancel,'report_progress'):cancel.report_progress(20 if started is None else 60,'等待探针启动' if started is None else '收集阶段观测')
                     time.sleep(.25)
             except BaseException as exc:
+                if isinstance(exc, SC2Error) and exc.code == 'APPLICATION_ALREADY_RUNNING' and 'launch' not in manifest:
+                    # Editor's final process check is before Popen. The run is
+                    # still safe to resume with the same Bank and archive.
+                    manifest.update(state='prepared', execution='not_started', verdict='not_observed')
+                    for key in ('launched_at', 'log_baselines', 'worker'):
+                        manifest.pop(key, None)
+                    raise SC2Error('heavy_activity_busy', str(exc), reason='application_running',
+                                   processes=exc.details.get('processes', []), probe_id=probe_id,
+                                   archive=manifest['archive'], archive_sha256=manifest['archive_sha256'],
+                                   resume_available=True) from exc
                 manifest.update(state='interrupted' if isinstance(exc,(KeyboardInterrupt,SystemExit)) else 'failed',
                     execution='partial',verdict='partial',error=exc.as_dict() if isinstance(exc,SC2Error) else
                     {'code':type(exc).__name__,'message':str(exc)})
                 raise
             finally:
-                manifest['stopped_owned_pids']=self.stop_owned(manifest)
-                manifest['finished_at']=time.time()
-                self.save(manifest)
-                deltas=[]
-                for item in editor.log_files(100):
-                    path=Path(item['path']); offset=logs.get(item['path'],0)
-                    # Only read log increments; never replace the user's logs.
-                    with path.open('rb') as stream:
-                        stream.seek(offset if item['bytes']>=offset else 0);raw=stream.read(4*1024*1024)
-                    if raw:
-                        target=self.folder(probe_id)/'logs'/(digest(str(path).encode())[:12]+'_'+path.name)
-                        target.parent.mkdir(exist_ok=True);target.write_bytes(raw)
-                        deltas.append({'source':str(path),'offset':offset,'file':str(target),'sha256':digest(raw)})
-                manifest['log_deltas']=deltas;manifest['logs_collected']=True;self.save(manifest)
+                if manifest['state'] == 'prepared':
+                    self.save(manifest)
+                else:
+                    manifest['stopped_owned_pids']=self.stop_owned(manifest)
+                    manifest['finished_at']=time.time()
+                    self.save(manifest)
+                    deltas=[]
+                    for item in editor.log_files(100):
+                        path=Path(item['path']); offset=logs.get(item['path'],0)
+                        # Only read log increments; never replace the user's logs.
+                        with path.open('rb') as stream:
+                            stream.seek(offset if item['bytes']>=offset else 0);raw=stream.read(4*1024*1024)
+                        if raw:
+                            target=self.folder(probe_id)/'logs'/(digest(str(path).encode())[:12]+'_'+path.name)
+                            target.parent.mkdir(exist_ok=True);target.write_bytes(raw)
+                            deltas.append({'source':str(path),'offset':offset,'file':str(target),'sha256':digest(raw)})
+                    manifest['log_deltas']=deltas;manifest['logs_collected']=True;self.save(manifest)
             result=self.collect(probe_id)
             result['run_state']=manifest['state'];result['manifest']=str(self.folder(probe_id)/'manifest.json')
             return result

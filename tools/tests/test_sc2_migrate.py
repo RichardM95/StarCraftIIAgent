@@ -11,14 +11,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from sc2_migrate import Context, analyze, model_asset_paths, closure, mapped_id
+from sc2_migrate import Context, analyze, model_asset_paths, closure, mapped_id, official_english_voice_reference
+from sc2_migrate import shared_ui_templates
 from sc2_migrate_catalog import Catalog, encode_node, flatten, digest
+from sc2_migrate_links import links
 from sc2_migrate_package import (export_package, preview_import, apply_import,
-                                read_package, rewrite_node, rewrite_text)
+                                read_package, rewrite_node, rewrite_text, runtime_catalog_shape,
+                                validate_target_semantics)
 from sc2_archive import scan
 
 
@@ -76,10 +79,625 @@ class MigrationTests(unittest.TestCase):
         texture.write_bytes(b'DDS fixture')
         self.target=component(self.root,'Target')
 
-    def plan(self,selection=None,partial=False,source=None):
+    def plan(self,selection=None,partial=False,source=None,**options):
         source=source or self.source
         contexts=[context(source,self.official,partial),context(self.target,self.official)]
-        return analyze([source],self.target,prefix='Target_',selection=selection,contexts=contexts)
+        return analyze([source],self.target,prefix='Target_',selection=selection,contexts=contexts,**options)
+
+    def test_preserve_ids_renames_only_collisions_and_rewrites_shared_references(self):
+        source_xml=self.source/'Base.SC2Data/GameData/UnitData.xml'
+        source_xml.write_text(source_xml.read_text(encoding='utf-8').replace(
+            '</Catalog>','<CUnit id="Second"><AbilArray Link="Cast"/></CUnit></Catalog>'),encoding='utf-8')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text('''<Catalog>
+          <CEffectDamage id="Hit"><Amount value="20"/></CEffectDamage>
+          <CEffectDamage id="Dread_Hit"><Amount value="30"/></CEffectDamage>
+          <CWeaponLegacy id="Gun"><Effect value="Hit"/></CWeaponLegacy>
+        </Catalog>''',encoding='utf-8')
+        for locale in ('enUS','zhCN'):
+            relative=Path(locale+'.SC2Data/LocalizedData/GameStrings.txt')
+            source_text=self.source/relative
+            source_text.write_text(source_text.read_text(encoding='utf-8-sig').replace(
+                'Button/Hint/Cast=Hint','Button/Hint/Cast=<d ref="Effect,Hit,Amount"/>'),encoding='utf-8')
+            target_text=self.target/relative
+            target_text.parent.mkdir(parents=True)
+            target_text.write_text('Button/Hint/Cast=Target hint\n',encoding='utf-8')
+        selection={'only':True,'units':{'Demo':self.source.name,'Second':self.source.name}}
+        plan=self.plan(selection,id_policy='preserve-unless-conflict')
+        self.assertEqual({r['id'] for r in plan['candidates']},{'Demo','Second'})
+        self.assertTrue(all(r['chain']['executable'] for r in plan['candidates']))
+        package=self.root/'preserved-package'
+        manifest=export_package(plan,package)
+        mapping=manifest['id_mapping'][str(self.source.resolve())]
+        for key in ('Unit:Demo','Unit:Second','Abil:Cast','Button:Cast','Actor:AttackActor'):
+            self.assertEqual(mapping[key],key.split(':',1)[1])
+        self.assertEqual(mapping['Effect:Hit'],'Dread_Hit_2')
+        self.assertEqual(mapping['Weapon:Gun'],'Dread_Gun')
+        actor=ET.parse(package/'Base.SC2Data/GameData/ActorData.xml')
+        self.assertEqual(actor.find(".//*[@id='AttackActor']").get('effectAttack'),'Dread_Hit_2')
+        preview=preview_import(package)
+        self.assertEqual(preview['conflicts'],[])
+        apply_import(preview,apply=True)
+        result=ET.parse(self.target/'Base.SC2Data/GameData/EffectData.xml')
+        self.assertEqual(result.find(".//*[@id='Dread_Hit_2']/Amount").get('value'),'10')
+        for locale in ('enUS','zhCN'):
+            result=(self.target/(locale+'.SC2Data/LocalizedData/GameStrings.txt')).read_text(encoding='utf-8-sig')
+            self.assertIn('Button/Hint/Cast=Target hint',result)
+            self.assertIn('Unit/Name/Demo=Demo '+locale,result)
+            self.assertIn('<d ref="Effect,Dread_Hit_2,Amount"/>',result)
+
+    def test_preserve_ids_reuses_equivalent_primary_object(self):
+        source=component(self.root,'ReuseSource','''
+          <CUnit id="Root"><AbilArray Link="Cast"/></CUnit>
+          <CAbilEffectTarget id="Cast"><Effect value="Hit"/></CAbilEffectTarget>
+          <CEffectDamage id="Hit"><Amount value="10"/></CEffectDamage>''')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text(
+            '<Catalog><CEffectDamage id="Hit"><Amount value="10"/></CEffectDamage></Catalog>',encoding='utf-8')
+        plan=self.plan({'units':{'Root':source.name}},source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertEqual(chain['objects']['Effect:Hit'],{'action':'reuse','id':'Hit','tag':'CEffectDamage'})
+
+    def test_preserve_ids_uses_explicit_anchor_for_text_only_collision(self):
+        strings=self.target/'enUS.SC2Data/LocalizedData'
+        strings.mkdir(parents=True)
+        (strings/'GameStrings.txt').write_text('Button/Tooltip/Cast=Target text\n',encoding='utf-8')
+        plan=self.plan(id_policy='preserve-unless-conflict')
+        manifest=export_package(plan,self.root/'text-package')
+        sid=str(self.source.resolve())
+        self.assertEqual(manifest['id_mapping'][sid]['Button:Cast'],'Cast')
+        key=manifest['text_mapping'][sid]['Button/Tooltip/Cast']
+        self.assertNotEqual(key,'Button/Tooltip/Cast')
+        parsed=ET.parse(self.root/'text-package/Base.SC2Data/GameData/ButtonData.xml')
+        self.assertEqual(parsed.find(".//*[@id='Cast']/Tooltip").get('value'),key)
+
+    def test_preserve_ids_checks_catalog_family_and_reverse_actor_binding(self):
+        source=component(self.root,'ActorSource','''
+          <CUnit id="Root"/>
+          <CActorUnit id="RootActor" unitName="Root"/>
+          <CUnit id="Other"/>''')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text(
+            '<Catalog><CUnit id="Root"/><CModel id="Other"/></Catalog>',encoding='utf-8')
+        selection={'only':True,'units':{'Root':source.name,'Other':source.name}}
+        plan=self.plan(selection,source=source,id_policy='preserve-unless-conflict')
+        manifest=export_package(plan,self.root/'actors-package')
+        mapping=manifest['id_mapping'][str(source.resolve())]
+        self.assertEqual(mapping['Unit:Other'],'Other')
+        self.assertEqual(mapping['Unit:Root'],'Dread_Root')
+        self.assertEqual(mapping['Actor:RootActor'],'RootActor')
+        actors=ET.parse(self.root/'actors-package/Base.SC2Data/GameData/ActorData.xml')
+        self.assertEqual(actors.find(".//*[@id='RootActor']").get('unitName'),'Dread_Root')
+
+    def test_preserve_ids_requires_verified_assets_for_reuse(self):
+        model_xml='<CModel id="Body"><Model value="Assets\\Models\\Demo.m3"/></CModel>'
+        source_xml=self.source/'Base.SC2Data/GameData/UnitData.xml'
+        source_xml.write_text(source_xml.read_text(encoding='utf-8').replace(
+            '<CModel id="Body"><Model value="Assets/Models/Demo.m3"/></CModel>',model_xml),encoding='utf-8')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text(
+            '<Catalog>'+model_xml+'</Catalog>',encoding='utf-8')
+        texture=Path('Base.SC2Assets/Assets/Textures/Demo.dds')
+        (self.target/texture).parent.mkdir(parents=True)
+        (self.target/texture).write_bytes((self.source/texture).read_bytes())
+        plan=self.plan(id_policy='preserve-unless-conflict')
+        demo=next(r for r in plan['candidates'] if r['id']=='Demo')['chain']
+        self.assertEqual(demo['objects']['Model:Body']['id'],'Dread_Body')
+        self.assertEqual(demo['objects']['Model:Body']['action'],'copy')
+
+    def test_official_lowercase_locale_is_read_and_normalized(self):
+        strings=self.official/'zhcn.sc2data/localizeddata'
+        strings.mkdir(parents=True)
+        (strings/'gamestrings.txt').write_text('Unit/Category/TerranUnits=人类\n',encoding='utf-8')
+        texts=context(self.source,self.official).texts
+        self.assertEqual(texts[('zhCN','GameStrings.txt','Unit/Category/TerranUnits')]['value'],'人类')
+
+    def test_windows_localized_sound_paths_keep_separate_asset_locales(self):
+        source=component(self.root,'LocalizedVoice',r'''
+          <CUnit id="Root"/><CActorUnit id="View" unitName="Root"><SoundArray index="Birth" value="Voice"/></CActorUnit>
+          <CSound id="Voice"><AssetArray File="LocalizedData\Sounds\Voice.wav"/></CSound>''')
+        for locale in ('enUS','zhCN'):
+            text=source/f'{locale}.SC2Data/LocalizedData/GameStrings.txt'
+            text.parent.mkdir(parents=True)
+            text.write_text('Unit/Name/Root=Root\n',encoding='utf-8')
+            voice=source/f'{locale}.SC2Assets/LocalizedData/Sounds/Voice.wav'
+            voice.parent.mkdir(parents=True)
+            voice.write_bytes(locale.encode('ascii'))
+        select={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        voices=[r for r in chain['resources'].values() if r['path'].endswith('Voice.wav')]
+        self.assertEqual({r['locale'] for r in voices},{'enUS','zhCN'})
+        self.assertEqual({r['action'] for r in voices},{'copy'})
+        self.assertEqual(len({r['sha256'] for r in voices}),2)
+
+    def test_retaining_official_english_voice_requires_identical_official_companion(self):
+        voice='LocalizedData/Sounds/Voice.wav'
+        english='mods/liberty.sc2mod/enUS.SC2Assets/'+voice
+        chinese=english.replace('/enUS.','/zhCN.')
+        source=Mock()
+        target=Mock()
+        source.read.return_value={'sha256':'same','evidence':{'casc_path':chinese}}
+        target.read.return_value=copy.deepcopy(source.read.return_value)
+        row=official_english_voice_reference(voice,english,source,target)
+        self.assertEqual(row['action'],'reuse')
+        self.assertEqual(row['evidence']['casc_path'],english)
+        self.assertNotIn('sha256',row)
+        target.read.assert_called_once_with(voice,'zhCN')
+        target.read.return_value={'sha256':'same','evidence':{'path':'local-voice.wav'}}
+        self.assertIsNone(official_english_voice_reference(voice,english,source,target))
+        target.read.return_value={'sha256':'different','evidence':{'casc_path':chinese}}
+        self.assertIsNone(official_english_voice_reference(voice,english,source,target))
+
+    def test_sound_template_path_with_concrete_slots_is_not_a_filename(self):
+        row=ET.fromstring(r'''<CSound id="Voice">
+          <AssetArrayTemplate><File value="LocalizedData\Sounds\^TemplateParam2^.ogg"/></AssetArrayTemplate>
+          <AssetArray File="LocalizedData\Sounds\Resolved.ogg"/>
+        </CSound>''')
+        edges,_=links(encode_node(row),'Sound','Voice')
+        self.assertEqual({e['target'] for e in edges},{r'asset:LocalizedData\Sounds\Resolved.ogg'})
+        row.remove(row.find('AssetArray'))
+        edges,_=links(encode_node(row),'Sound','Voice')
+        self.assertTrue(any('^TemplateParam2^' in e['target'] for e in edges))
+
+    def test_model_variation_count_tracks_numbered_files(self):
+        model=ET.fromstring(r'''<CModel id="Death"><VariationCount value="3" />
+          <Model value="Assets\Death.m3"/>
+        </CModel>''')
+        edges,_=links(encode_node(model),'Model','Death')
+        self.assertEqual({r['target'] for r in edges},{
+            r'asset:Assets\Death_00.m3', r'asset:Assets\Death_01.m3', r'asset:Assets\Death_02.m3',
+        })
+
+    def test_actor_typed_observations_and_site_operations_keep_exact_arguments(self):
+        actor=encode_node(ET.fromstring('''<CActorUnit id="View">
+          <On Terms="UnitDeathCustomize; KilledByEffect {Hit OtherHit}" Send="Create DeathModel"/>
+          <On Terms="ActorCreation" Send="HostSiteOpsSet ::Host {SOpFollow SOpRotate} 0 1"/>
+        </CActorUnit>'''))
+        edges,_=links(actor,'Actor','View')
+        self.assertEqual({r['target'] for r in edges if r['role']=='actor_identity_condition'},
+                         {'Effect:Hit','Effect:OtherHit'})
+        self.assertTrue(all(r['optional_condition'] for r in edges if r['role']=='actor_identity_condition'))
+        renamed=rewrite_node(actor,('Actor','View'),{
+            'Actor:View':'View','Actor:SOpRotate':'Dread_SOpRotate','Effect:Hit':'Dread_Hit',
+        },{})
+        self.assertEqual(renamed['children'][0]['attributes']['Terms'],
+                         'UnitDeathCustomize; KilledByEffect {Dread_Hit OtherHit}')
+        self.assertEqual(renamed['children'][1]['attributes']['Send'],
+                         'HostSiteOpsSet ::Host {SOpFollow Dread_SOpRotate} 0 1')
+
+    def test_core_actor_scope_reference_tracks_the_imported_actor_id(self):
+        actor=encode_node(ET.fromstring('''<CActorModel id="Death">
+          <On Terms="ActorCreation" Target="ModelPretargetGround" Send="Destroy"/>
+          <On Terms="ActorCreation; !ScopeContains FlyerHelperSplat" Send="Create FlyerHelperSplat"/>
+        </CActorModel>'''))
+        rows,_=links(actor,'Actor','Death')
+        self.assertTrue(any(r['target']=='Actor:ModelPretargetGround' for r in rows))
+        renamed=rewrite_node(actor,('Actor','Death'),{
+            'Actor:Death':'Death','Actor:ModelPretargetGround':'Dread_ModelPretargetGround',
+            'Actor:FlyerHelperSplat':'Dread_FlyerHelperSplat',
+        },{})
+        self.assertEqual(renamed['children'][0]['attributes']['Target'],'Dread_ModelPretargetGround')
+        self.assertEqual(renamed['children'][1]['attributes']['Terms'],
+                         'ActorCreation; !ScopeContains Dread_FlyerHelperSplat')
+
+    def test_catalog_renames_preserve_same_spelling_in_other_namespaces(self):
+        unit=encode_node(ET.fromstring('''<CUnit id="Root">
+          <DeathRevealType value="Snapshot"/>
+        </CUnit>'''))
+        rewritten=rewrite_node(unit,('Unit','Root'),{'Unit:Root':'Root','Actor:Snapshot':'Dread_Snapshot'}, {})
+        self.assertEqual(flatten(rewritten)['DeathRevealType'],'Snapshot')
+        actor=encode_node(ET.fromstring('<CActorSound id="Cue"><Sound value="Cue"/></CActorSound>'))
+        rewritten=rewrite_node(actor,('Actor','Cue'),{'Actor:Cue':'Dread_Cue'}, {})
+        self.assertEqual(flatten(rewritten)['Sound'],'Cue')
+        self.assertEqual(rewritten['attributes']['id'],'Dread_Cue')
+        unknown=encode_node(ET.fromstring('<CUnit id="Root"><Unknown value="Cue"/></CUnit>'))
+        with self.assertRaisesRegex(ValueError,'Unclassified reference'):
+            rewrite_node(unknown,('Unit','Root'),{'Unit:Root':'Root','Actor:Cue':'Dread_Cue'}, {})
+
+    def test_native_actor_term_macro_expands_inside_a_clause_list(self):
+        c=catalog('''<const id="$AllowShadow" type="CActorTerms"
+                      value="CompareField ::Main UnitFlags[ShowBlobShadow] Eq 1"/>
+          <CActorModel id="Shadow"><On Terms="ActorCreation; $AllowShadow" Send="Create"/></CActorModel>''')
+        actor=c.effective('Actor','Shadow')
+        self.assertEqual(actor['children'][0]['attributes']['Terms'],
+                         'ActorCreation; CompareField ::Main UnitFlags[ShowBlobShadow] Eq 1')
+
+    def test_catalog_post_export_shape_ignores_field_order_but_keeps_event_order(self):
+        def shape(content):
+            return runtime_catalog_shape(encode_node(ET.fromstring('<CActorUnit>'+content+'</CActorUnit>')))
+        birth='<On Terms="ActorCreation" Send="Create"/>'
+        death='<On Terms="ActorDestruction" Send="Destroy"/>'
+        model='<Model value="UnitLook"/>'
+        self.assertEqual(shape(birth+model+death),shape(model+birth+death))
+        self.assertNotEqual(shape(birth+model+death),shape(model+death+birth))
+        implicit='<Macros value="DeathMacro"/><Macros index="1" value="AnimMacro"/>'
+        explicit=implicit.replace('<Macros value','<Macros index="0" value')
+        self.assertEqual(shape(implicit),shape(explicit))
+        self.assertNotEqual(shape(implicit),shape(explicit.replace('index="0"','index="3"')))
+
+    def test_shared_empty_core_button_defaults_preserve_explicit_localization_errors(self):
+        (self.official/'Base.SC2Data/GameData/UnitData.xml').write_text('''<Catalog>
+          <CButton default="1"><Tooltip value="Button/Tooltip/##id##"/></CButton>
+        </Catalog>''',encoding='utf-8')
+        source=component(self.root,'TextCases','''<CUnit id="Root" Name="Unit/Name/Root">
+          <CardLayouts><LayoutButtons Face="Implicit"/><LayoutButtons Face="Explicit"/></CardLayouts>
+        </CUnit><CButton id="Implicit"/><CButton id="Explicit"><Tooltip value="Button/Tooltip/Unwritten"/></CButton>''')
+        strings=source/'zhCN.SC2Data/LocalizedData/GameStrings.txt'
+        strings.parent.mkdir(parents=True)
+        strings.write_text('Unit/Name/Root=<s val="@@@SimpleCommandRow">Root</s>\n',encoding='utf-8')
+        cfg={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(cfg,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertEqual({i['key'] for i in chain['issues'] if i['code']=='missing_text'},
+                         {'Button/Tooltip/Unwritten'})
+
+    def test_actor_condition_can_bind_to_the_ability_imported_in_its_own_chain(self):
+        source=component(self.root,'ActorOwnCondition','''
+          <CUnit id="Root"><AbilArray Link="RootCast"/></CUnit>
+          <CAbilEffectInstant id="RootCast"/>
+          <CActorUnit id="View" unitName="Root">
+            <On Terms="Abil.RootCast.SourceCastStart" Send="AnimPlay Spell Spell"/>
+          </CActorUnit>''')
+        chain=self.plan({'only':True,'units':{'Root':source.name}},source=source,
+                        id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('Abil:RootCast',chain['objects'])
+        self.assertFalse(any(i['code']=='optional_condition_unresolved' for i in chain['issues']))
+
+    def test_transport_event_observes_target_transport_identity(self):
+        source=component(self.root,'TransportObserver','''
+          <CUnit id="Root"/><CAbilTransport id="CarrierCargo"><CargoSize value="4"/></CAbilTransport>
+          <CActorUnit id="View" unitName="Root">
+            <On Terms="AbilTransport.CarrierCargo.CargoUnload" Send="AnimPlay Stand Stand"/>
+          </CActorUnit>''')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text('''<Catalog>
+          <CAbilTransport id="CarrierCargo"><CargoSize value="8"/></CAbilTransport>
+        </Catalog>''',encoding='utf-8')
+        chain=self.plan({'only':True,'units':{'Root':source.name}},source=source,
+                        id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertNotIn('Abil:CarrierCargo',chain['objects'])
+        self.assertTrue(any(r['target']=='Abil:CarrierCargo' and r['role']=='target_predicate_identity'
+                            for r in chain['edges']))
+
+    def test_unit_identity_can_bind_to_a_selected_sibling_from_the_same_source(self):
+        source=component(self.root,'ActorSibling','''
+          <CUnit id="Root"/><CUnit id="Sibling"/>
+          <CActorUnit id="View" unitName="Root">
+            <On Terms="UnitBirth.Sibling" Send="AnimPlay Stand Stand"/>
+          </CActorUnit>''')
+        selection={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(selection,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertTrue(any(i['code']=='referenced_unit_requires_selection' for i in chain['issues']))
+        selection['units']['Sibling']=source.name
+        plan=self.plan(selection,source=source,id_policy='preserve-unless-conflict')
+        chain=next(c['chain'] for c in plan['candidates'] if c['id']=='Root')
+        self.assertFalse(any(i['code']=='referenced_unit_requires_selection' for i in chain['issues']))
+
+    def test_reviewed_ui_frame_requires_registered_layout_in_a_shared_official_component(self):
+        index=b'<Desc><Include path="UI/Layout/Custom/UnitStatus.SC2Layout"/></Desc>'
+        layout=b'<Desc><Frame name="EnergyTemplate" type="UnitStatusFrame"/></Desc>'
+        stem='campaigns/void.sc2campaign/Base.SC2Data/UI/Layout/'
+        review={'frame':'UnitStatus/EnergyTemplate','index':stem+'DescIndex.SC2Layout',
+                'layout':stem+'Custom/UnitStatus.SC2Layout','index_sha256':digest(index),
+                'layout_sha256':digest(layout)}
+        src=Mock(official_sources={'void'},sources=[{'id':'void','name':'void.sc2campaign'}])
+        tgt=Mock(official_sources={'void'})
+        casc=Mock()
+        casc.read.side_effect={review['index']:index,review['layout']:layout}.get
+        self.assertEqual(shared_ui_templates([review],src,tgt,casc),{review['frame']:review})
+        incorrect={**review,'frame':'UnitStatus/Unknown'}
+        self.assertEqual(shared_ui_templates([incorrect],src,tgt,casc),{})
+        self.assertEqual(shared_ui_templates([review],src,Mock(official_sources=set()),casc),{})
+
+    def test_declared_empty_low_quality_model_token_resolves_as_empty(self):
+        parser=ET.XMLParser(target=ET.TreeBuilder(insert_pis=True))
+        root=ET.fromstring('''<Catalog><CModel id="LowTemplate" default="1">
+            <?token id="low" type="CModelLink" ?>
+            <LowQualityModel value="##low##"/>
+          </CModel><CModel id="Empty" parent="LowTemplate"/>
+          <CModel id="Named" parent="LowTemplate" low="ActualLow"/>
+        </Catalog>''',parser=parser)
+        c=Catalog([{'id':'fixture','name':'Fixture','fingerprint':'fixture'}],
+                  [{'source_id':'fixture','path':'ModelData.xml','nodes':[encode_node(root)]}])
+        self.assertEqual(flatten(c.effective('Model','Empty'))['LowQualityModel'],'')
+        self.assertEqual(flatten(c.effective('Model','Named'))['LowQualityModel'],'ActualLow')
+        self.assertFalse(any(i['code']=='unresolved_token' for i in c.diagnostics))
+
+    def test_localization_conflicts_only_block_chains_using_the_key(self):
+        strings=self.official/'zhcn.sc2data/localizeddata'
+        strings.mkdir(parents=True)
+        file=strings/'objectstrings.txt'
+        file.write_text('Actor/Name/Unrelated=One\nActor/Name/Unrelated=Two\n',encoding='utf-8')
+        demo=lambda:next(r for r in self.plan()['candidates'] if r['id']=='Demo')['chain']
+        self.assertTrue(demo()['executable'])
+        file.write_text('Button/Tooltip/Cast=One\nButton/Tooltip/Cast=Two\n',encoding='utf-8')
+        chain=demo()
+        self.assertFalse(chain['executable'])
+        self.assertIn('ambiguous_text_value',{issue['code'] for issue in chain['issues']})
+
+    def test_shared_asset_users_are_not_reverse_actor_dependencies(self):
+        source=component(self.root,'SharedModelSource','''
+          <CUnit id="Root"/>
+          <CActorUnit id="RootActor" unitName="Root"><Model value="SharedModel"/></CActorUnit>
+          <CActorAction id="OtherActor"><ImpactMap Model="SharedModel"/></CActorAction>
+          <CModel id="SharedModel"/>''')
+        plan=self.plan({'only':True,'units':{'Root':source.name}},source=source)
+        chain=plan['candidates'][0]['chain']
+        self.assertIn('Actor:RootActor',chain['objects'])
+        self.assertIn('Model:SharedModel',chain['objects'])
+        self.assertNotIn('Actor:OtherActor',chain['objects'])
+
+    def test_named_default_templates_do_not_make_type_default_order_ambiguous(self):
+        data=self.source/'Base.SC2Data/GameData'
+        (data/'TemplateA.xml').write_text(
+            '<Catalog><CUnit id="CasterTemplate" default="1"><LifeMax value="21"/></CUnit></Catalog>',encoding='utf-8')
+        (data/'TemplateB.xml').write_text(
+            '<Catalog><CUnit id="CritterTemplate" default="1"><LifeMax value="3"/></CUnit>'
+            '<CUnit id="CasterChild" parent="CasterTemplate"/></Catalog>',encoding='utf-8')
+        ctx=context(self.source,self.official)
+        self.assertFalse(any(i['code']=='ambiguous_default_order' for i in ctx.component_issues))
+        self.assertEqual(ctx.catalog.explain_field('Unit','CasterChild','LifeMax')['value'],'21')
+
+    def test_unmapped_native_type_retains_identical_target_defaults(self):
+        source=component(self.root,'NativeDefaults','''
+          <CAbil default="1"><EditorCategories value="Race:Terran"/></CAbil>
+          <CUnit id="Root"><AbilArray Link="RootStop"/></CUnit><CAbilStop id="RootStop"/>''')
+        data=self.target/'Base.SC2Data/GameData/UnitData.xml'
+        data.write_text('<Catalog><CAbil default="1"><EditorCategories value="Race:Terran"/></CAbil></Catalog>',encoding='utf-8')
+        select={'only':True,'units':{'Root':source.name}}
+        plan=self.plan(select,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertTrue(chain['executable'],chain['issues'])
+        self.assertIn('Abil:RootStop',{row['object'] for row in chain['native_defaults']})
+        data.write_text('<Catalog><CAbil default="1"><EditorCategories value="Race:Zerg"/></CAbil></Catalog>',encoding='utf-8')
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('unverified_type_defaults',{issue['code'] for issue in chain['issues']})
+
+    def test_existing_race_binding_uses_target_glossary_color(self):
+        source=component(self.root,'RaceSource','''
+          <CRace id="Terr"><GlossaryTeamColorIndex value="2"/></CRace>
+          <CUnit id="Root"><Race value="Terr"/></CUnit>''')
+        data=self.target/'Base.SC2Data/GameData/UnitData.xml'
+        data.write_text('<Catalog><CRace id="Terr"><GlossaryTeamColorIndex value="1"/></CRace></Catalog>',encoding='utf-8')
+        select={'only':True,'units':{'Root':source.name}}
+        plan=self.plan(select,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertEqual(chain['objects']['Race:Terr']['action'],'reuse')
+        self.assertTrue(chain['executable'],chain['issues'])
+
+    def test_actor_event_arguments_are_not_catalog_ids(self):
+        source=component(self.root,'ActorGrammar','''
+          <CUnit id="Root"/><CEffectDamage id="Death"/><CButton id="2"/><CButton id="Stop"/><CButton id="Off"/>
+          <CBehaviorBuff id="PhoenixAntiGrav"/><CActorSimple id="BuildingCrushQueryResponse"/>
+          <CActorUnit id="Main" unitName="Root">
+             <On Terms="PreTargetingUpdate.*.Stop; IsStatus PreTargetingModel 2"
+                 Send="AnimPlay ConstructionDeath Stand,Birth,Death FullMatch"/>
+             <On Terms="ActorCreation" Send="StatusSet PreTargetingModel 2"/>
+             <On Terms="Behavior.PhoenixAntiGrav.Off" Send="DeathCustomsEnablePhysics 0"/>
+             <On Terms="AnimDone; AnimName Death; Scope Unit" Send="SetOpacity 2.000000"/>
+             <On Terms="ActorCreation" Send="QueryRadius 2.000000 BuildingCrushQueryResponse"/>
+             <On Terms="ActorCreation" Send="UnverifiedMessage Death"/>
+          </CActorUnit>''')
+        ctx=context(source,self.official)
+        edges,issues=ctx.object_links(('Actor','Main'))
+        self.assertIn('Actor:BuildingCrushQueryResponse',{edge['target'] for edge in edges})
+        self.assertEqual([i['value'] for i in issues if i['code']=='unclassified_actor_reference'],
+                         ['UnverifiedMessage Death'])
+
+    def test_actor_action_create_keys_bind_actors_and_asset_slots_keep_their_family(self):
+        source=component(self.root,'ActorKeys','''
+          <CActorAction id="Action"><LaunchModel value="GenericAttackLaunchModel"/>
+            <LaunchSound value="GenericAttackLaunchSound"/>
+            <LaunchAssets Model="ActualModel" Sound="ActualSound"/>
+          </CActorAction>''')
+        ctx=context(source,self.official)
+        edges,_=ctx.object_links(('Actor','Action'))
+        self.assertEqual({edge['target'] for edge in edges},{
+            'Actor:GenericAttackLaunchModel','Actor:GenericAttackLaunchSound','Model:ActualModel','Sound:ActualSound',
+        })
+
+    def test_shared_native_optional_actor_sound_stays_empty_without_copying_a_missing_asset(self):
+        data=self.official/'Base.SC2Data/GameData/UnitData.xml'
+        data.write_text('''<Catalog><CActorUnit id="NativeTemplate" default="1">
+          <SoundArray index="Birth" value="##id##_Birth"/></CActorUnit></Catalog>''',encoding='utf-8')
+        source=component(self.root,'NativeActorSound','''
+          <CUnit id="Root"/><CActorUnit id="Look" unitName="Root" parent="NativeTemplate"/>''')
+        select={'only':True,'units':{'Root':source.name}}
+        plan=self.plan(select,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertTrue(chain['executable'],chain['issues'])
+        self.assertTrue(any(row.get('role')=='shared_native_optional_reference' and row['target']=='Sound:Look_Birth'
+                            for row in chain['edges']))
+        source_data=source/'Base.SC2Data/GameData/UnitData.xml'
+        source_data.write_text(source_data.read_text(encoding='utf-8').replace(
+            'parent="NativeTemplate"/>','parent="NativeTemplate"><SoundArray index="Birth" value="Missing"/></CActorUnit>'),
+            encoding='utf-8')
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('runtime_reference_unresolved',{row['code'] for row in chain['issues']})
+
+    def test_shared_native_attack_launch_slot_can_use_its_generic_fallback(self):
+        data=self.official/'Base.SC2Data/GameData/UnitData.xml'
+        data.write_text('''<Catalog><CActorAction id="NativeAction" default="1">
+          <LaunchAssets Model="##id##Launch"/></CActorAction></Catalog>''',encoding='utf-8')
+        source=component(self.root,'NativeAttackLaunch','''
+          <CUnit id="Root"/><CActorUnit id="View" unitName="Root">
+            <On Terms="UnitBirth.Root" Send="Create RootAttack"/></CActorUnit>
+          <CActorAction id="RootAttack" parent="NativeAction"/>''')
+        select={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertTrue(any(e['role']=='shared_native_optional_reference'
+                            and e['target']=='Model:RootAttackLaunch' for e in chain['edges']))
+        self.assertNotIn('Model:RootAttackLaunch',chain['objects'])
+        source_data=source/'Base.SC2Data/GameData/UnitData.xml'
+        source_data.write_text(source_data.read_text(encoding='utf-8').replace(
+            'parent="NativeAction"/>','parent="NativeAction"><LaunchAssets Model="Missing"/></CActorAction>'),
+            encoding='utf-8')
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('missing_object',{row['code'] for row in chain['issues']})
+
+    def test_explicit_actor_slot_zero_clears_the_implicit_parent_entry(self):
+        c=catalog('''<CActorUnit id="Standard">
+              <EventDataFootprint Actor="UnitFootprint" Model="##id##Footprint"/>
+            </CActorUnit>
+            <CActorUnit id="Fenrir" parent="Standard">
+              <EventDataFootprint index="0" Actor="" Model=""/>
+            </CActorUnit>''')
+        node=c.effective('Actor','Fenrir')
+        self.assertEqual(len([n for n in node['children'] if n.get('@tag')=='EventDataFootprint']),1)
+        fields=flatten(node)
+        self.assertEqual({k:v for k,v in fields.items() if k.startswith('EventDataFootprint')},{
+            'EventDataFootprint|0|@Actor':'','EventDataFootprint|0|@Model':'',
+        })
+
+    def test_actor_rename_preserves_same_spelling_in_local_status(self):
+        node=encode_node(ET.fromstring('''<CActorUnit id="Main">
+          <On Terms="Effect.Death.Start; IsStatus Death 2" Send="StatusSet Death 0"/>
+          <On Terms="Effect.Death.Stop" Send="AnimPlay End Death"/>
+        </CActorUnit>'''))
+        renamed=rewrite_node(node,('Actor','Main'),{'Actor:Main':'Main','Effect:Death':'Dread_Death'}, {})
+        rows=[x['attributes'] for x in renamed['children']]
+        self.assertEqual(rows[0]['Terms'],'Effect.Dread_Death.Start; IsStatus Death 2')
+        self.assertEqual(rows[0]['Send'],'StatusSet Death 0')
+        self.assertEqual(rows[1]['Terms'],'Effect.Dread_Death.Stop')
+
+    def test_selected_training_slots_keep_the_command_and_its_product_only(self):
+        source=component(self.root,'FocusedTrain','''
+          <CUnit id="Root"><AbilArray Link="Train"/>
+            <CardLayouts index="0"><LayoutButtons index="0" Face="TrainButton"
+              Type="AbilCmd" AbilCmd="Train,Train6" Row="0" Column="0"/></CardLayouts>
+          </CUnit>
+          <CAbilTrain id="Train">
+            <InfoArray index="Train1" Time="30"><Unit value="OtherUnit"/></InfoArray>
+            <InfoArray index="Train6" Time="15"><Unit value="Product"/></InfoArray>
+          </CAbilTrain>
+          <CButton id="TrainButton"/><CUnit id="Product"/><CUnit id="OtherUnit"/>''')
+        selection={'only':True,'units':{'Root':source.name},'train_slots':{'Train':['Train6']}}
+        plan=self.plan(selection,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertIn('Unit:Product',chain['objects'])
+        self.assertNotIn('Unit:OtherUnit',chain['objects'])
+        package=self.root/'focused-train'
+        export_package(plan,package)
+        ability=ET.parse(package/'Base.SC2Data/GameData/AbilData.xml').find("./CAbilTrain")
+        self.assertEqual([(v.get('index'),v.find('Unit').get('value')) for v in ability.findall('./InfoArray')],
+                         [('Train6','Product')])
+
+    def test_scoped_units_omit_shared_talents_from_links_and_cards(self):
+        source=component(self.root,'OwnAbilities','''
+          <CUnit id="Root">
+            <AbilArray Link="NativeSkill"/><AbilArray Link="SharedSkill"/>
+            <BehaviorArray Link="SharedPassive"/>
+            <CardLayouts index="0">
+              <LayoutButtons index="0" Face="NativeButton" Type="AbilCmd" AbilCmd="NativeSkill,Execute"/>
+              <LayoutButtons index="1" Face="SharedButton" Type="AbilCmd" AbilCmd="SharedSkill,Execute"/>
+              <LayoutButtons index="2" Face="SharedPassiveButton" Type="Passive"/>
+            </CardLayouts>
+          </CUnit>
+          <CAbilEffectInstant id="NativeSkill"/><CAbilEffectInstant id="SharedSkill"/>
+          <CBehaviorBuff id="SharedPassive"/>
+          <CButton id="NativeButton"/><CButton id="SharedButton"/><CButton id="SharedPassiveButton"/>''')
+        (source/'Triggers').write_text('<TriggerData><Script>Register(SharedSkill)</Script></TriggerData>',encoding='utf-8')
+        selection={'only':True,'units':{'Root':source.name},'omit_campaign_attachments':{
+            'abilities':['SharedSkill'],'behaviors':['SharedPassive'],'buttons':['SharedPassiveButton']
+        }}
+        plan=self.plan(selection,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertTrue(chain['executable'],chain['issues'])
+        self.assertEqual(set(chain['objects']),{'Unit:Root','Abil:NativeSkill','Button:NativeButton'})
+        package=self.root/'scoped-unit'
+        export_package(plan,package)
+        unit=ET.parse(package/'Base.SC2Data/GameData/UnitData.xml').find('./CUnit')
+        self.assertEqual([x.get('Face') for x in unit.iter('LayoutButtons')],['NativeButton'])
+
+    def test_behavior_predicate_binds_target_status_without_importing_its_tech_tree(self):
+        source=component(self.root,'PredicateSource','''
+          <CUnit id="Root"/><CActorUnit id="View" unitName="Root">
+            <On Terms="ActorCreation; ValidateUnit HasStockStatus" Send="Create"/>
+            <On Terms="Behavior.StockStatus.On" Send="Create LocalSound"/>
+          </CActorUnit>
+          <CActorSimple id="LocalSound"/>
+          <CValidatorUnitCompareBehaviorCount id="HasStockStatus"><Behavior value="StockStatus"/></CValidatorUnitCompareBehaviorCount>
+          <CBehaviorBuff id="StockStatus"><PeriodicEffect value="ForeignSpell"/></CBehaviorBuff>
+          <CEffectDamage id="ForeignSpell"/>
+        ''')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text(
+            '<Catalog><CBehaviorBuff id="StockStatus"/></Catalog>',encoding='utf-8')
+        select={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(select,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('Validator:HasStockStatus',chain['objects'])
+        self.assertNotIn('Behavior:StockStatus',chain['objects'])
+        self.assertNotIn('Effect:ForeignSpell',chain['objects'])
+        self.assertEqual({r['source'] for r in chain['edges'] if r['role']=='target_predicate_identity'},
+                         {'Actor:View','Validator:HasStockStatus'})
+
+    def test_caster_host_subject_binds_existing_unit_actor(self):
+        source=component(self.root,'CasterScopeSource','''
+          <CUnit id="Root"/><CUnit id="SpineCrawler"/>
+          <CActorModel id="RootView"><On Terms="UnitBirth.Root" Send="Create"/>
+            <Host Subject="SpineCrawler" Scope="Caster"/>
+          </CActorModel>
+          <CActorUnit id="SpineCrawler" unitName="SpineCrawler"><Macros value="SourceMacro"/></CActorUnit>
+          <CActorEventMacro id="SourceMacro"/>
+        ''')
+        (self.target/'Base.SC2Data/GameData/UnitData.xml').write_text('''<Catalog>
+          <CUnit id="SpineCrawler"/><CActorUnit id="SpineCrawler" unitName="SpineCrawler"/>
+        </Catalog>''',encoding='utf-8')
+        selection={'only':True,'units':{'Root':source.name}}
+        chain=self.plan(selection,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertTrue(chain['executable'],chain['issues'])
+        self.assertNotIn('Actor:SpineCrawler',chain['objects'])
+        self.assertNotIn('Actor:SourceMacro',chain['objects'])
+        self.assertEqual({e['target'] for e in chain['edges'] if e['role']=='target_caster_actor_scope'},
+                         {'Actor:SpineCrawler'})
+
+    def test_runtime_catalog_shape_ignores_only_blank_native_training_slots(self):
+        def shape(slots):
+            return runtime_catalog_shape(encode_node(ET.fromstring('<CAbilTrain>'+slots+'</CAbilTrain>')))
+        first = '<InfoArray index="Train1" Time="25"><Unit value="Marine"/></InfoArray>'
+        placeholder = '<InfoArray index="Train2"><Button><Flags index="AllowMinimap" value="0"/></Button></InfoArray>'
+        self.assertEqual(shape(first),shape(first+placeholder))
+        self.assertNotEqual(shape(first),shape(first+placeholder.replace('value="0"','value="1"')))
+        staffed = placeholder.replace('</InfoArray>','<Unit value="Marine"/></InfoArray>')
+        self.assertNotEqual(shape(first),shape(first+staffed))
+
+    def test_preview_keeps_dependency_slots_and_replaces_local_replay(self):
+        dependency = component(self.root, 'Guns', '''
+            <CEffectLaunchMissile id="Cannon">
+              <ValidatorArray index="0" value="OriginalTarget"/>
+              <ValidatorArray index="1" value="OriginalSource"/>
+            </CEffectLaunchMissile>''')
+        target = component(self.root, 'TestMap', '''
+            <CEffectLaunchMissile id="Cannon">
+              <ValidatorArray index="2" value="OldLocalSlot"/>
+            </CEffectLaunchMissile>''')
+        manifest = {'target': {'path': str(target)}}
+
+        def package(slots):
+            return {'Base.SC2Data/GameData/EffectData.xml': (
+                '<Catalog><CEffectLaunchMissile id="Cannon">'
+                '<LaunchLocation Value="TargetPoint"/>' + slots +
+                '</CEffectLaunchMissile></Catalog>').encode()}
+
+        clear_first = '<ValidatorArray index="0" removed="1"/>'
+        clear_second = '<ValidatorArray index="1" removed="1"/>'
+        with patch('sc2_migrate_package.Context', return_value=context(target, dependency)):
+            with self.assertRaisesRegex(ValueError, r'Effect:Cannon.*ValidatorArray\[0\].*OriginalTarget'):
+                validate_target_semantics(manifest, package(''))
+            with self.assertRaisesRegex(ValueError, r'Effect:Cannon.*ValidatorArray\[1\].*OriginalSource'):
+                validate_target_semantics(manifest, package(clear_first))
+            validate_target_semantics(manifest, package(clear_first + clear_second))
+
+    def test_scoped_training_can_bind_the_existing_target_product(self):
+        source=component(self.root,'TargetTrainSource','''
+          <CUnit id="Root"><AbilArray Link="Train"/></CUnit>
+          <CAbilTrain id="Train"><InfoArray index="Train6"><Unit value="Payload"/></InfoArray></CAbilTrain>
+          <CUnit id="Payload"><LifeMax value="100"/><AbilArray Link="OtherProjectAbility"/></CUnit>''')
+        target_xml=self.target/'Base.SC2Data/GameData/UnitData.xml'
+        target_xml.write_text('<Catalog><CUnit id="Payload"><LifeMax value="100"/></CUnit></Catalog>',encoding='utf-8')
+        selection={'only':True,'units':{'Root':source.name},'train_slots':{'Train':['Train6']},
+                   'target_training_products':['Payload']}
+        plan=self.plan(selection,source=source,id_policy='preserve-unless-conflict')
+        chain=plan['candidates'][0]['chain']
+        self.assertNotIn('Unit:Payload',chain['objects'])
+        self.assertTrue(any(e['role']=='target_training_product' and e['target']=='Unit:Payload' for e in chain['edges']))
+        self.assertTrue(chain['executable'])
+        target_xml.write_text('<Catalog/>',encoding='utf-8')
+        chain=self.plan(selection,source=source,id_policy='preserve-unless-conflict')['candidates'][0]['chain']
+        self.assertIn('target_training_product_missing',{i['code'] for i in chain['issues']})
 
     def test_candidates_baseline_auxiliary_and_reverse_actors(self):
         plan=self.plan()
@@ -93,7 +711,7 @@ class MigrationTests(unittest.TestCase):
         self.assertIn('Actor:DemoActor',chain['objects'])
         self.assertIn('Actor:AttackActor',chain['objects'])
         self.assertNotIn('Unit:Marine',chain['objects'])
-        self.assertEqual(plan['object_evidence'][str(self.source)]['Unit:Demo']['fields']['LifeMax']['value'],'100')
+        self.assertEqual(plan['object_evidence'][str(self.source.resolve())]['Unit:Demo']['fields']['LifeMax']['value'],'100')
         self.assertTrue(any(r['path'].endswith('.dds') for r in chain['resources'].values()))
 
     def test_incomplete_baseline_does_not_certify_novel_id(self):
@@ -120,7 +738,7 @@ class MigrationTests(unittest.TestCase):
     def test_export_import_and_repeat_preserve_official_unit(self):
         plan=self.plan();pkg=self.root/'package'
         manifest=export_package(plan,pkg)
-        mapping=manifest['id_mapping'][str(self.source)]
+        mapping=manifest['id_mapping'][str(self.source.resolve())]
         self.assertTrue(all(v.startswith('Target_') for v in mapping.values()))
         xml=(pkg/'Base.SC2Data/GameData/UnitData.xml').read_text()
         self.assertNotIn('parent="Marine"',xml)
@@ -147,7 +765,7 @@ class MigrationTests(unittest.TestCase):
         plan=self.plan();demo=next(r for r in plan['candidates'] if r['id']=='Demo')
         self.assertIn('Effect:Extra',demo['chain']['objects'])
         pkg=self.root/'package';manifest=export_package(plan,pkg)
-        new=manifest['id_mapping'][str(self.source)]['Effect:Extra']
+        new=manifest['id_mapping'][str(self.source.resolve())]['Effect:Extra']
         self.assertIn('Effect,'+new+',Amount',(pkg/'zhCN.SC2Data/LocalizedData/GameStrings.txt').read_text(encoding='utf-8-sig'))
 
     def test_tamper_staleness_and_target_conflicts(self):
@@ -194,6 +812,97 @@ class MigrationTests(unittest.TestCase):
         (self.source/'Triggers').write_text('<TriggerData><Script>UnitCreate(Demo)</Script></TriggerData>')
         demo=next(r for r in self.plan()['candidates'] if r['id']=='Demo')
         self.assertTrue(any(i['code']=='external_mechanism_reference' for i in demo['chain']['issues']))
+
+    def test_external_mechanism_scan_checks_script_literals_and_typed_gui_values(self):
+        triggers=self.source/'Triggers'
+        generated=self.source/'Base.SC2Data/LibDEADBEEF.galaxy'
+        triggers.write_text('<TriggerData><Element Type="Trigger"><Identifier>Demo</Identifier>'
+                            '<Comment>Cast</Comment></Element></TriggerData>',encoding='utf-8')
+        generated.write_text('// UnitCreate("Demo")\n/* "Cast" */\nint Demo;\n',encoding='utf-8')
+        ctx=context(self.source,self.official)
+        self.assertNotIn('Demo',ctx.external_hits)
+        self.assertNotIn('Cast',ctx.external_hits)
+        triggers.write_text('<TriggerData><Element Type="Param"><Value>Demo</Value>'
+                            '<ValueType Type="gamelink"/></Element></TriggerData>',encoding='utf-8')
+        generated.write_text('string key = "Cast";',encoding='utf-8')
+        ctx=context(self.source,self.official)
+        self.assertEqual([Path(hit['file']).name for hit in ctx.external_hits['Demo']],['Triggers'])
+        self.assertEqual([Path(hit['file']).name for hit in ctx.external_hits['Cast']],['LibDEADBEEF.galaxy'])
+
+    def test_reviewed_campaign_caller_is_bound_to_exact_typed_object_and_source_hash(self):
+        triggers=self.source/'Triggers'
+        triggers.write_text('<TriggerData><Element Type="Param"><Value>Demo</Value>'
+                            '<ValueType Type="gamelink"/><ValueGameType Type="Unit"/>'
+                            '</Element></TriggerData>',encoding='utf-8')
+        selection={'only':True,'units':{'Demo':self.source.name},'reviewed_campaign_uses':[
+            {'object':'Unit:Demo','file':'Triggers','sha256':digest(triggers.read_bytes()),
+             'reason':'The source mission spawns the unit as an encounter.'}
+        ]}
+        chain=self.plan(selection)['candidates'][0]['chain']
+        self.assertTrue(chain['executable'],chain['issues'])
+        self.assertTrue(any(row.get('role')=='reviewed_campaign_caller' for row in chain['optional_connections']))
+        triggers.write_text(triggers.read_text(encoding='utf-8')+'\n',encoding='utf-8')
+        with self.assertRaisesRegex(ValueError,'Changed campaign caller evidence'):
+            self.plan(selection)
+
+    def test_typed_actor_message_macro_keeps_explicit_arguments(self):
+        c=catalog('''<const id="$Birth" type="CActorMsgPayloadPtr" value="AnimPlay Birth Birth"/>
+                     <CActorUnit id="Look"><On Terms="ActorCreation" Send="$Birth 0 0.000000"/></CActorUnit>''')
+        node=c.effective('Actor','Look')
+        self.assertEqual(node['children'][0]['attributes']['Send'],'AnimPlay Birth Birth 0 0.000000')
+        result=rewrite_node(node,('Actor','Look'),{'Actor:Look':'Look'}, {})
+        self.assertEqual(result['children'][0]['attributes']['Send'],'AnimPlay Birth Birth 0 0.000000')
+
+    def test_missile_death_create_remaps_actor_and_typed_payload_together(self):
+        c=catalog('''<CActorModel id="Missile"><On Terms="ActorCreation"
+                     Send="Create SS_MissileDeathModel SharedDeath; Create SS_MissileDeathSound SharedDeath"/>
+                     </CActorModel>''')
+        node=c.effective('Actor','Missile')
+        mapping={'Actor:Missile':'Missile', 'Actor:SS_MissileDeathModel':'Dread_DeathModel',
+                 'Actor:SS_MissileDeathSound':'Dread_DeathSound', 'Model:SharedDeath':'Dread_Impact',
+                 'Sound:SharedDeath':'SharedDeath'}
+        result=rewrite_node(node,('Actor','Missile'),mapping,{})
+        self.assertEqual(result['children'][0]['attributes']['Send'],
+                         'Create Dread_DeathModel Dread_Impact; Create Dread_DeathSound SharedDeath')
+
+    def test_actor_terms_keep_scoped_effect_ids_and_local_physics_keys(self):
+        c=catalog('''<CActorModel id="Look">
+                     <On Terms="Effect.Kit@NukeFastPersistent.Stop; !ValidateEffect Filter" Send="Destroy"/>
+                     <On Terms="BehaviorLevel.Watch.Stop" Send="Destroy"/>
+                     <On Terms="PhysicsImpactTerrainValidate.*.PhysicsImpactFleshLight" Send="PhysicsImpactTerrainReject"/>
+                     <On Terms="Signal.*.CreateGuide" Send="Create PenetratingShotVisualQuad"/>
+                     <On Terms="Signal.*.DestroyGuide" Target="PenetratingShotVisualQuad" Send="Destroy"/>
+                     <Host Subject="GhostNukeTargetBillboard" Actor="Create"/>
+                     </CActorModel>''')
+        node=c.effective('Actor','Look')
+        mapping={'Actor:Look':'Look', 'Effect:Kit@NukeFastPersistent':'Dread_Nuke',
+                 'Validator:Filter':'Dread_Filter', 'Behavior:Watch':'Dread_Watch',
+                 'Model:PhysicsImpactFleshLight':'Dread_Flesh',
+                 'Actor:PenetratingShotVisualQuad':'Dread_Quad',
+                 'Actor:GhostNukeTargetBillboard':'Dread_Billboard'}
+        result=rewrite_node(node,('Actor','Look'),mapping,{})
+        attrs={child['attributes'].get('Terms',child['@tag']):child['attributes']
+               for child in result['children']}
+        self.assertIn('Effect.Dread_Nuke.Stop; !ValidateEffect Dread_Filter',attrs)
+        self.assertIn('BehaviorLevel.Dread_Watch.Stop',attrs)
+        self.assertIn('PhysicsImpactTerrainValidate.*.PhysicsImpactFleshLight',attrs)
+        self.assertEqual(attrs['Signal.*.CreateGuide']['Send'],'Create Dread_Quad')
+        self.assertEqual(attrs['Signal.*.DestroyGuide']['Target'],'Dread_Quad')
+        self.assertEqual(attrs['Host']['Subject'],'Dread_Billboard')
+
+    def test_path_scoped_collision_alias_does_not_rename_an_actual_mover(self):
+        c=catalog('''<const id="Ground" path="CUnit.Collide.index" value="Land2"/>
+                   <const id="Colossus" path="CUnit.Collide.index" value="Land5"/>
+                   <CMoverAvoid id="Ground"/><CMoverAvoid id="Colossus"/>
+                   <CUnit default="1"><Mover value="Ground"/><Collide index="Ground" value="1"/></CUnit>
+                   <CUnit id="Normal"/><CUnit id="Tall"><Mover value="Colossus"/>
+                     <Collide index="Land2" value="0"/><Collide index="Colossus" value="1"/>
+                   </CUnit>''')
+        self.assertEqual(c.explain_field('Unit','Normal','Mover')['value'],'Ground')
+        self.assertEqual(c.explain_field('Unit','Tall','Mover')['value'],'Colossus')
+        self.assertEqual(c.explain_field('Unit','Tall','Collide|Land2')['value'],'0')
+        self.assertEqual(c.explain_field('Unit','Tall','Collide|Land5')['value'],'1')
+        self.assertIsNone(c.explain_field('Unit','Tall','Collide|Ground')['value'])
 
     def test_arrays_defaults_tokens_and_cycle(self):
         c=catalog('''<CUnit default="1"><LifeMax value="30"/></CUnit>

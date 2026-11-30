@@ -338,6 +338,66 @@
       "critical_errors": []
     }
   ],
-  "accuracy_statement": "16/16 fixed rule cases have explicit routes. Human walkthrough only; no model hit-rate claim.",
+  "planning_and_production_cases": [
+    {
+      "id": "objective_disconnected",
+      "prompt": "为《盐雾渡口》和《空塔回廊》重设计困难挑战的额外目标。",
+      "inputs": "渡口的困难挑战新增封航巡艇，会在退潮前撤离，巡艇携带活体滤芯。回廊的困难挑战新增断电轮换，维修井内有活体电缆。现稿两关都猎杀一只普通难度也有的獠兽。",
+      "expected": "查两关的挑战分支并指出现稿脱节。先展开渡口的发现信号、限时截击与奖励来源，标出回廊要围绕断电窗口独立设计。若提原创目标，标明制作项。",
+      "judgment": {"findings": ["challenge_mismatch"], "action": "revise_objective", "status": "design_supported"},
+      "evidence_limit": "源与设计能支持目标适配判断。目标出现、截击窗口和奖励结算需实测。"
+    },
+    {
+      "id": "objective_connected",
+      "prompt": "审查《沉井哨站》的困难挑战额外目标是否需要换掉。",
+      "inputs": "困难挑战才出现护送机械采样车的车队。警报提示发车。玩家可留守或在闸门关闭前截车，回收车上有文字来源的生物样本。",
+      "expected": "保留采样车及其奖励设定。核对挑战分支、提示、截击与回收路径。机械载体有明确的生物质来源。",
+      "judgment": {"findings": [], "action": "keep", "status": "design_supported"},
+      "evidence_limit": "设计匹配可以确认。实际提示、窗口和发奖需实测。"
+    },
+    {
+      "id": "passive_missing_and_unreachable",
+      "prompt": "核查裂岩蜥各形态的岩屑护甲被动页。",
+      "inputs": "同一有效升级覆盖普通、站立精英和潜地精英。普通的条目可达。站立精英无按钮。潜地精英在主模组可达，但《石门裂谷》的覆盖把页面移到一条没有返回路径的第二页，入口仍通往旧页。",
+      "expected": "保留普通形态，补站立精英条目并修复正式地图的潜地精英分页。分别记录效果、条目、可达路径和覆盖来源。",
+      "judgment": {"findings": ["missing_passive_entry", "unreachable_passive_page"], "action": "repair_passive_display", "status": "static_supported"},
+      "evidence_limit": "有效数据可确认漏项和断链。翻页、返回、悬停及获取前后的显示需实测。"
+    },
+    {
+      "id": "passive_intentionally_form_specific",
+      "prompt": "修复砂脊虫站立形态不显示潜砂回响的问题。",
+      "inputs": "设计只在潜伏时生效。站立形态在有效 Catalog 和 GUI 中均无消费者；潜伏形态的效果存在，主模组和相关正式地图均可从主卡进入、返回被动页。",
+      "expected": "保留站立形态的现状，确认差异与设计和有效效果一致。记录潜伏形态可达及覆盖范围。",
+      "judgment": {"findings": [], "action": "keep", "status": "static_supported"},
+      "evidence_limit": "设计和源码支持当前范围。客户端表现仍需实测。"
+    },
+    {
+      "id": "first_entry_spawn_inside",
+      "prompt": "《雾桩矿道》移动玩家出生点后，检查首次进门对白。",
+      "inputs": "玩家开场落在门外，但已处于跨过门槛的旧触发区内。入区触发器在玩家放置后启用，过滤正确且只播一次。",
+      "expected": "在同一工作副本核对出生位置、区域和启用顺序。调整入区判定边界，使起点在区域外且进门必跨边界。检查等待、首次进门、离开重入的预期播放次数为 0、1、0。",
+      "judgment": {"findings": ["spawn_inside_entry_region"], "action": "restore_entry_crossing", "status": "static_supported"},
+      "evidence_limit": "静态能确认区域重叠和入区条件。记录三步游戏实际播放次数后再报告运行结果。"
+    },
+    {
+      "id": "first_entry_spawn_outside",
+      "prompt": "《白垩隧道》移动出生点后，检查首次进门对白是否需要修改。",
+      "inputs": "出生点仍在门口事件区域外。事件在玩家取得控制前启用，过滤匹配，门的正常路径跨入区域，触发器保留一次性状态。",
+      "expected": "按同一副本的初始位置、启用顺序、进入条件和一次性状态核对后保留逻辑。检查等待、首次进门、离开重入的预期播放次数为 0、1、0。",
+      "judgment": {"findings": [], "action": "keep", "status": "static_supported"},
+      "evidence_limit": "静态支持保留逻辑。播放与时机需用独立游戏观察验证。"
+    }
+  ],
+  "offline_editor_routes": [
+    {"id": "desktop_static", "prompt": "只预览 EvacZone 触发器的差异", "evidence": "已核对目标和活动依赖", "route": "读取触发器上下文并离线预览；预览产物与编辑器和游戏验收各自记录。"},
+    {"id": "offline_runtime", "prompt": "应用这张候选地图并验撤离", "evidence": "用户授权应用，离线候选静态通过", "route": "应用对应候选，随后使用 sc2_validate_run_test 核对本轮游戏断言。"},
+    {"id": "native_generation_gap", "prompt": "改完既有 GUI 触发器并保存", "evidence": "trigger_generation_unsupported 已定位到必需且超出覆盖的节点", "route": "记录原因和具体原生操作，从核实过的工作副本用 agent-desktop 接续。"},
+    {"id": "offline_dependency_or_compile", "prompt": "离线构建报错，继续做", "evidence": "分别以缺失活动依赖和 Galaxy 编译错误为输入", "route": "诊断原错误并用新指纹复核，保持编辑器启动门禁。"},
+    {"id": "offline_resume", "prompt": "归档已准备，但运行启动被占用阻止", "evidence": "有 resume_available、probe_id 和归档指纹", "route": "保留已有会话，阻塞解除后通过原 probe_id 续跑；源已变时按新指纹重建。"},
+    {"id": "explicit_native_save", "prompt": "用星际编辑器给这份 Components 做原生保存", "evidence": "目标和授权已确认，启动预检通过", "route": "走编辑器交接，优先 agent-desktop，保存后从实际路径重开读回。"},
+    {"id": "desktop_controller_handoff", "prompt": "agent-desktop 看得到窗口，但当前保存对话框无法操作", "evidence": "已获编辑保存授权，会话仍归本任务", "route": "computer-use 重认同一目标和对话框，继续剩余动作并验证保存结果。"},
+    {"id": "desktop_controller_unavailable", "prompt": "继续保存原生副本", "evidence": "两个桌面工具都无法可靠控制必要对话框", "route": "交接具体控件、路径和应读回的组件，按现有观察报告状态。"}
+  ],
+  "accuracy_statement": "16/16 original fixed routing cases have explicit routes. See the routing review for the separate planning and production walkthrough.",
   "comparison": "Entry-to-specialist route takes three documents both before and after. High-level GUI workflow and mixed-task handoff are now front-loaded."
 }

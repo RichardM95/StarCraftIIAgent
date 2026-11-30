@@ -16,10 +16,12 @@ from .catalog import (_Library, _Patch, _Span, _catalog_name, _type_catalog, _sp
                       _insert_child, _replace_attribute, _ATTRIBUTE_NAMES, _ARRAY_NAMES, _CONTROL_ATTRIBUTES)
 from .catalog_rules import INDEXED_ARRAYS
 from .errors import SC2Error
-from .storage import guard_absolute_path
+from .localization import render_localization_table
+from .storage import guard_absolute_path, safe_path
 
 _ID = re.compile(r"[A-Za-z_][A-Za-z_0-9-]*\Z")
 _ATTR = re.compile(r"[A-Za-z_][A-Za-z_0-9-]*\Z")
+_PLAYER_STRING_FIELDS = {"Name", "Tooltip", "Description"}
 
 
 def _value(value):
@@ -169,12 +171,16 @@ class _Planner:
                 library._array_hints(patch.node, patch.node.tag, ())
         return library
 
+    def baseline(self, path):
+        if path not in self.baselines:
+            self.baselines[path] = path.read_bytes() if path.is_file() else None
+        return self.baselines[path]
+
     def read(self, path):
         if path in self.changes:
             return self.changes[path]
-        raw = path.read_bytes() if path.is_file() else b'<?xml version="1.0" encoding="utf-8"?>\n<Catalog>\n</Catalog>\n'
-        self.baselines.setdefault(path, path.read_bytes() if path.is_file() else None)
-        return raw
+        raw = self.baseline(path)
+        return raw if raw is not None else b'<?xml version="1.0" encoding="utf-8"?>\n<Catalog>\n</Catalog>\n'
 
     def save(self, path, raw):
         _spans(raw)
@@ -379,6 +385,51 @@ class _Planner:
                     raise SC2Error("catalog_patch_shadowed", "候选数组载荷被后续语言层覆盖", field_path=field, attribute=attr)
 
 
+def _plan_game_strings(planner, operations):
+    localized = [operation for operation in operations if "game_strings" in operation]
+    if not localized:
+        return {}
+
+    library = planner.library()
+    updates = defaultdict(dict)
+    for operation in localized:
+        action = operation["operation"]
+        by_field = operation["game_strings"]
+        if action not in {"create", "set"} or not isinstance(by_field, dict) or not by_field:
+            raise SC2Error("invalid_catalog_game_strings", "game_strings 需要 create 或 set 操作及字段到语言的映射")
+        written = (operation.get("fields", {}) if action == "create"
+                   else {operation["field_path"]: operation["value"]})
+        kind = _catalog_name(operation["catalog"])
+        effective = library.inspect(kind, operation["object_id"])["fields"]
+        for field, by_locale in by_field.items():
+            if field not in _PLAYER_STRING_FIELDS or field not in written or not isinstance(by_locale, dict) or not by_locale:
+                raise SC2Error("invalid_catalog_game_strings", "game_strings 需要本操作中写入的 Name、Tooltip 或 Description 字段及语言值", field=field)
+            key = written[field]
+            if effective.get(field, {}).get("value") != key:
+                raise SC2Error("catalog_game_string_shadowed", "最终 Catalog 字段未引用此次提供的字符串键", field=field, key=key)
+            for locale, value in by_locale.items():
+                if not isinstance(locale, str) or not re.fullmatch(r"[a-z]{2}[A-Z]{2}", locale):
+                    raise SC2Error("LOCALIZATION_INVALID_LOCALE", "game_strings 需要 SC2 语言代码", locale=locale)
+                if updates[locale].setdefault(key, value) != value:
+                    raise SC2Error("catalog_game_string_conflict", "同一语言的字符串键收到了不同的值", locale=locale, key=key)
+
+    manifest = safe_path(planner.root, "ComponentList.SC2Components")
+    try:
+        components = ET.fromstring(planner.baseline(manifest) or b"")
+    except ET.ParseError as exc:
+        raise SC2Error("catalog_game_text_manifest", "需要有效的 ComponentList.SC2Components 来确认 GameText 语言") from exc
+    registered = {node.get("Locale") for node in components.findall("./DataComponent[@Type='text']")
+                  if (node.text or "").strip() == "GameText"}
+
+    changes = {}
+    for locale, values in updates.items():
+        if locale not in registered:
+            raise SC2Error("catalog_game_text_unregistered", "目标组件未注册此语言的 GameText", locale=locale)
+        path = safe_path(planner.root, f"{locale}.SC2Data/LocalizedData/GameStrings.txt")
+        changes[path] = render_localization_table(path, planner.root, planner.baseline(path) or b"", values)
+    return changes
+
+
 def _build_catalog_patch(root: Path, roots: list[Path], operations: list[dict]):
     """Return a single atomic candidate; invalid later operations write nothing.
 
@@ -386,20 +437,22 @@ def _build_catalog_patch(root: Path, roots: list[Path], operations: list[dict]):
     ``remove`` and ``restore`` require field_path ``WeaponArray[2]`` style;
     append/restore additionally require explicit ``attributes``. ``create``
     requires class and a field mapping, while ``clone`` requires source_id and
-    a nonempty field-path list. All unknown array schemas/macros are rejected.
+    a nonempty field-path list. ``set`` and ``create`` can supply
+    ``game_strings`` as field -> locale -> text for fields written by that operation.
     """
     if not isinstance(operations, list) or not operations or len(operations) > 10000:
         raise SC2Error("invalid_catalog_operations", "需要 1 至 10000 项 Catalog 操作")
     planner = _Planner(root, roots)
     for operation in operations:
         planner.apply(operation)
+    text_changes = _plan_game_strings(planner, operations)
     for path, before in planner.baselines.items():
         if (path.read_bytes() if path.is_file() else None) != before:
             raise SC2Error("catalog_source_changed", "规划期间本地来源变化", path=str(path))
     for path, expected in planner.original.file_sha256.items():
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise SC2Error("catalog_source_changed", "规划期间依赖或 Catalog 内容变化", path=str(path))
-    changes = {path.relative_to(planner.root).as_posix(): raw for path, raw in planner.changes.items()
+    changes = {path.relative_to(planner.root).as_posix(): raw for path, raw in {**planner.changes, **text_changes}.items()
                if planner.baselines.get(path) != raw}
     return planner, changes
 

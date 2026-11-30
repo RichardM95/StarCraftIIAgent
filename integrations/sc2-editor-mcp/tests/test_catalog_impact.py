@@ -1,6 +1,8 @@
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from sc2_mcp.catalog_patch import plan_catalog_patch, plan_catalog_patch_report
 from sc2_mcp.service import Service
 from sc2_mcp.storage import snapshot
@@ -103,5 +105,35 @@ def test_candidate_service_persists_bound_report_and_retains_original_transactio
         assert b'50' in (root / 'Base.SC2Data/GameData/UnitData.xml').read_bytes()
         service.transactions.rollback(applied['change_id'], root)
         assert before == snapshot(root)
+    finally:
+        service.jobs.shutdown()
+
+
+@pytest.mark.parametrize('filename', ['test.SC2Map', 'test.SC2Mod'])
+def test_catalog_candidate_applies_and_rolls_back_catalog_and_game_strings(tmp_path, monkeypatch, filename):
+    root = tmp_path / filename
+    xml = put(root, '<CUnit id="A"><Name value="Unit/Name/Old"/></CUnit>')
+    (root / 'DocumentInfo').write_bytes(b'<DocInfo/>')
+    (root / 'MapScript.galaxy').write_bytes(b'void InitMap () {}\n')
+    (root / 'ComponentList.SC2Components').write_bytes(
+        b'<Components><DataComponent Type="text" Locale="zhCN">GameText</DataComponent></Components>'
+    )
+    relative = 'zhCN.SC2Data/LocalizedData/GameStrings.txt'
+    monkeypatch.setenv('SC2_AGENT_RUNTIME_ROOT', str(tmp_path / 'runtime'))
+    service = Service(tmp_path / 'state')
+    monkeypatch.setattr(service, 'editor_conflict', lambda: None)
+    project = service.projects.open(str(root), True)
+    before = snapshot(root)
+    try:
+        candidate = service.prepare_catalog_patch(project['project_id'], [
+            op(field_path='Name', value='Unit/Name/A', game_strings={'Name': {'zhCN': '单位甲'}}),
+        ])
+        assert relative in candidate['impact_report']['candidate_files']
+        assert snapshot(root) == before
+        applied = service.apply_candidate(project['project_id'], candidate['change_id'])
+        assert b'<Name value="Unit/Name/A"/>' in xml.read_bytes()
+        assert (root / relative).read_text(encoding='utf-8-sig') == 'Unit/Name/A=单位甲\n'
+        service.transactions.rollback(applied['change_id'], root)
+        assert snapshot(root) == before
     finally:
         service.jobs.shutdown()

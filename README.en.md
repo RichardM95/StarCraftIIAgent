@@ -6,54 +6,39 @@ A local workspace for StarCraft II custom campaign development, with development
 
 Author: **扯蛋虾米**. See [AUTHORS](AUTHORS.en.md).
 
-[Installation](setup.en.md) · [Workspace rules](AGENTS.en.md) · [Wiki](wiki/index.en.md) · [Tools](tools/README.en.md) · [Full development examples](wiki/guides/development-conversations.en.md)
-
-<a id="common-request-examples"></a>
-
-## Start with your task
-
-| Send this request | What to expect first |
-|---|---|
-| “Find an official example of a one-time mission objective.” | Component and trigger names, plus the conditions the example uses. No project setup required. |
-| “Check the evacuation trigger in `<map.SC2Map>` and preview a change so only player 1 can complete it once.” | The actual Components path, region and current conditions, followed by the proposed change. |
-| “Initialize my main mod at `<mod.SC2Mod>`.” | The resolved project, editing source and active dependencies. |
-| “Show the current project's Marine health, weapons and production requirements. Do not change files.” | The unit ID, effective values and their sources; clarify duplicate names first. |
-| “Set the current project's Marine base health to 120, preserving upgrades. Do not deploy yet.” | Before/after base values, actual source location and relevant static checks. |
-| “Add a separate Shadow Blink to Stalker with a ten-second cooldown. Keep the original ability.” | Ability, button, command-card and string wiring, with offline checks and game verification as needed. |
-
-Open this directory in an AI assistant able to read local workspace files and run tools. Replace paths with real Components directories. Describe your goal normally; the agent retrieves existing facts, so you do not need to memorize skill names or tool arguments. See [all 36 development scenarios](wiki/guides/development-conversations.en.md), [saved-map collaboration](wiki/guides/development-conversations.en.md#saved-map-examples) and [in-game dialogue examples](wiki/reference/trigger-dialogue-examples.en.md).
-
-For a first request, state the target, desired outcome and scope, for example:
-
-```text
-The target is <map-or-mod-Components-path>.
-Complete the mission when player 1 first enters the evacuation zone, without triggering again on re-entry.
-Inspect the current logic read-only, then show a preview without applying it to the target source.
-```
-
-| What you can say | Expected behavior |
-|---|---|
-| “Read-only investigation this time.” | Query existing content and sources without changing target map or mod source. |
-| “Show a preview without applying it.” | Show proposed behavior, differences and impact; tools may create isolated copies, candidates or reports. |
-| “Apply this plan without deploying yet.” | Edit the identified development source, run relevant checks and report actual results; changes and deployment can be specified separately. |
-
-## Requirements by task
-
-Use Windows and Python 3.12 for the basic tools. For shared CLI/MCP operations install the isolated Python 3.12+ environment. Offline Galaxy compilation also requires Node 22+ and the installed frontend. Install SC2 for Editor and game checks. Formal XML schema validation requires lxml or xmllint. See [installation](setup.en.md) and [integration regression and Windows UAC](wiki/guides/shared-tools.en.md).
+[Installation](setup.en.md) · [Workspace rules](AGENTS.en.md) · [Wiki](wiki/index.en.md) · [Tools](tools/README.en.md) · [Full development examples](wiki/guides/development-conversations.en.md) · [Offline builds and checks](wiki/guides/offline-testing.en.md)
 
 ## Quick start
 
 1. **Load the rules.** Open this workspace in your assistant and send “Read AGENTS.md and skills/sc2-project-entry/SKILL.md before handling my task.” Explicit file access also works when automatic skill discovery is unavailable.
-2. **Check installation.** Run these checks from the workspace root, or ask the assistant to run them. Neither requires a selected project.
+2. **Run the basic check.** Extract the source ZIP or clone the repository, then run this command from the workspace root. Python 3.12 is sufficient. The read-only preview should find one target quantity parameter and one pending change.
 
    ```powershell
-   python tools/test-suite.py --ui-language en --scope docs
-   python tools/test-suite.py --ui-language en --scope tools
+   python tools/check-source-download.py --ui-language en
    ```
 
 3. **Provide a target.** Before modifying a mod, send “My primary Mod Components folder is `<actual-path>`. Please initialize the project,” then describe your task. Official research or inspection of an explicit map can proceed without changing the selected project.
 
 Initialization runs `tools/init-project.py`, checks recursive dependencies and generates local `agent-config.json`; no manual JSON editing is needed. Its absence in a fresh clone is normal. Components are folders saved by the Editor. If you only have a `.SC2Mod` / `.SC2Map` archive, use the [initialization guide](wiki/guides/project-initialization.en.md) and [archive guide](tools/README.en.md#packed-components-and-conversion) to determine how to read or convert it.
+
+<a id="common-request-examples"></a>
+
+## Start with your task
+
+| Prompt | What the first reply should contain |
+|---|---|
+| “Look up the effective health and weapon of <unit ID> without editing.” | Unit ID, effective values and their actual source. |
+| “Fix one typo in <tooltip key> and preserve the placeholders.” | The consumer, the changed text and the verified key. |
+| “Preview a once-only evacuation trigger for player 1 on <map.SC2Map>.” | Target map, region and conditions, with the proposed change. |
+| “Run the evacuation check on an independent copy of <map.SC2Map>.” | The actual candidate, the check performed and the evidence it produced. |
+
+[Full development examples and follow-up turns](wiki/guides/development-conversations.en.md)
+
+## Requirements by task
+
+Use Windows and Python 3.12 for the basic tools. For shared CLI/MCP operations install the isolated Python 3.12+ environment. Offline Galaxy compilation also requires Node 22+ and the installed frontend. Install SC2 for Editor and game checks. Formal XML schema validation requires lxml or xmllint. See [installation](setup.en.md) and [integration regression and Windows UAC](wiki/guides/shared-tools.en.md).
+
+For English replies and CLI messages, choose English or pass `--ui-language en`. Use `--locale` separately for SC2 data language. [Language options](wiki/guides/agent-language.en.md)
 
 ## Validation: offline first
 
@@ -199,4 +184,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: 0cb05ca7fe5cfe907f69a8634c5c894c82554df1a5cb4898389ddccc6f769626 -->
+<!-- translation-source: README.md; sha256: e746761bd590242ced1844f9901274c2a578a5b7b3ac828cc0c40fb3c47cde3e -->

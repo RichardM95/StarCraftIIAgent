@@ -106,9 +106,9 @@ def _split_lines(text: str, newline: str) -> list[str]:
     return text.split(newline)
 
 
-def _parse_file(path: Path, root: Path) -> dict:
+def _parse_file(path: Path, root: Path, *, raw: bytes | None = None) -> dict:
     rel = path.relative_to(root).as_posix()
-    text, had_bom, newline = _decode(path.read_bytes(), rel)
+    text, had_bom, newline = _decode(path.read_bytes() if raw is None else raw, rel)
     lines = _split_lines(text, newline)
     pairs: list[dict] = []
     malformed: list[dict] = []
@@ -247,6 +247,16 @@ def plan_localization_set(root, updates: dict[str, str], locale: str = "zhCN") -
     if primary is None:
         primary = files[0]
 
+    return _plan_updates(files, primary, updates)
+
+
+def render_localization_table(path: Path, root: Path, raw: bytes, updates: dict[str, str]) -> bytes:
+    """Update only the supplied table, using its captured bytes as the baseline."""
+    info = _parse_file(path, root, raw=raw)
+    return _plan_updates([info], info, updates).get(info["relpath"], raw)
+
+
+def _plan_updates(files, primary, updates):
     # edits[relpath] -> list of (start, end, replacement) or append payloads
     edits: dict[str, list[tuple[int, int, str]]] = {}
     appends: dict[str, list[str]] = {}
@@ -273,7 +283,6 @@ def plan_localization_set(root, updates: dict[str, str], locale: str = "zhCN") -
             value_start = eq + 1
             while value_start < len(raw_line) and raw_line[value_start] in " \t":
                 value_start += 1
-            lead = raw_line[eq + 1:value_start]
             abs_start = line_start + value_start
             abs_end = line_start + len(raw_line)
             edits.setdefault(info["relpath"], []).append((abs_start, abs_end, value))

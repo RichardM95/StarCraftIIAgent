@@ -6,7 +6,7 @@ Confirmed working Data Editor XML patterns. Always grep `DataEditorXML/` files b
 
 See [wiki/reference/data-editor-xml.md](../../reference/data-editor-xml.md) for the DataEditorXML file index.
 
-**Localization rule:** when adding or overriding XML catalog entries, add matching `ObjectStrings.txt` editor `Name` and `EditorPrefix` keys in the same change. See [localization.md](../localization.md) for the required key formats and validation expectation.
+When adding or overriding Catalog text, verify which field and display read each key. Follow the [localization rules](../localization.md#choose-the-file-by-use) for file placement.
 
 ---
 
@@ -18,7 +18,7 @@ For any extracted or copied unit set, treat these catalogs as part of the same r
 
 - Gameplay: `UnitData.xml`, `AbilData.xml`, `WeaponData.xml`, `EffectData.xml`, `BehaviorData.xml`, `RequirementData.xml`, `RequirementNodeData.xml`, `ValidatorData.xml`, `TurretData.xml`, and any mover/footprint/upgrades that are referenced.
 - Presentation: `ActorData.xml`, `ModelData.xml`, `SoundData.xml`, `ButtonData.xml`, icons/wireframes, and localized names/tooltips.
-- Editor readability: `ObjectStrings.txt` names/prefixes/suffixes for every new catalog object, including actors, models, sounds, turrets, validators, and helper weapons.
+- **Editor readability.** Preserve the Data Editor metadata and editor-only labels used by the copied objects in `ObjectStrings.txt`.
 
 Do an ID-level audit before handoff: every referenced custom or inactive-source ID must either exist in the active dependency chain or be copied into the project. Do not assume the SC2 Editor will tolerate missing model, sound, turret, validator, weapon, or button-face records just because the XML parser accepts the file.
 
@@ -42,7 +42,7 @@ Use this when adding or auditing independent custom units:
 - **Models/sounds/turrets/validators:** actor and weapon chains often depend on `CModel`, `CSound`, `CTurret`, helper `CWeapon`, and `CValidator` rows outside the obvious unit/effect files. Trace and copy only the records actually referenced by the final actor/effect/weapon set.
 - **Upgrades:** add the custom unit to relevant `AffectedUnitArray` entries and add explicit `EffectArray` entries for its armor/damage icons, levels, and stat changes. Repeat entries across all weapon/armor upgrade tiers.
 - **Multi-form/burrowed units:** be extra cautious with copied multi-form units. Create independent units/actors for each form and wire morph, burrowed, splat, alias, and selection events explicitly instead of assuming the parent chain will retarget cleanly.
-- **Localization/editor names:** add `GameStrings.txt` for player-facing unit/button/tooltips and `ObjectStrings.txt` for editor-facing names/prefixes for every new catalog ID. Add real XML `Name`, `Tooltip`, or `Description` anchors where needed so Editor saves do not prune important text.
+- **Localization.** Put displayed unit names and button text in `GameStrings.txt` and Data Editor metadata or editor-only names in `ObjectStrings.txt`. For new player strings, set an explicit reference in the field that reads them.
 - **Testing:** place or train the unit in-game, then test production UI, production completion, movement/pathing, command-card abilities, weapons against every intended target class, actors/VFX, upgrades at each tier, and campaign tech-tree unlocks.
 
 Known editor caution: duplicated/copied data can leave parent links, tokens, and actor events pointing at the original object. When debugging a "data works but UI/VFX does not" issue, inspect the whole chain rather than only the unit row.

@@ -60,7 +60,7 @@ class PublicationTests(unittest.TestCase):
                 return original_rename(path,destination)
             with patch.object(Path,"rename",fail_publication_and_recovery),redirect_stdout(io.StringIO()):
                 with self.assertRaises(PublicationRecoveryError) as error:D.deploy_mod(source,mods,clean=True)
-            self.assertIn(str(target),str(error.exception));self.assertIn("recovery was incomplete",str(error.exception))
+            self.assertIn(str(target.resolve()),str(error.exception));self.assertIn("recovery was incomplete",str(error.exception))
             self.assertTrue((mods/".Main.SC2Mod.sc2-previous").exists());self.assertEqual(len(list(mods.glob(".Main.SC2Mod.stage-*"))),1)
     def test_merge_clean_backup_rotation_and_manual_collision(self):
         with tempfile.TemporaryDirectory() as tmp:

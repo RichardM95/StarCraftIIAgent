@@ -141,15 +141,149 @@ Read `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json` (or `SC2_AGENT_INTEGRAT
 Load that workspace's AGENTS.md and skills/sc2-project-entry/SKILL.md. Its task table owns routing between GUI behavior, terrain placement and mixed tasks. GUI work starts with sc2_trigger_context; terrain work starts with capabilities and actual-map inspection. New terrain resources are handed to GUI authoring on the same working copy with fresh context. Other shared-tool tasks route through skills/sc2-shared-tools/SKILL.md.
 An explicitly supplied map is the terrain target; do not substitute the selected mod. Use only the explicitly selected project; this entry does not change any existing Hub's project ownership.
 The workspace maintains the tools and detailed skills. MCP and CLI share their implementation and state.
-Automatic model delegation is limited to bounded sub-tasks in authorized SC2 work. Select provider/model through the workspace model registry; other domains need an explicit request.
+The primary agent handles tasks by default. Delegate bounded sub-tasks only with explicit user permission to use subagents in the current task. Select the provider and model through the workspace model registry.
 '''
 
 
-def register(remove=False):
+DSH_NOTES = {
+    'sc2-editor': ('SC2 Editor MCP (transactional component-map tools: catalog, triggers, terrain, '
+                   'scripts, offline run tests)'),
+    'deepseek-supervisor': 'DeepSeek SC2 sub-task supervisor (bounded delegation via Harness CLI)',
+}
+
+
+def dsh_registry():
+    home = Path(os.environ['DSH_HOME']) if os.environ.get('DSH_HOME') else Path.home() / '.dsh'
+    return home / 'skill-mcp-manager/registry.json'
+
+
+def dsh_stamp():
+    now = datetime.now(timezone.utc)
+    return now.strftime('%Y-%m-%dT%H:%M:%S.') + str(now.microsecond // 1000).zfill(3) + 'Z'
+
+
+def dsh_connection(server):
+    return {'transport': 'stdio', 'command': server['command'], 'args': list(server['args']),
+            'env': dict(server['env']), 'cwd': str(WORKSPACE)}
+
+
+def dsh_connection_of(entry):
+    return {'transport': entry.get('transport'), 'command': entry.get('command'),
+            'args': entry.get('args', []), 'env': entry.get('env', {}), 'cwd': entry.get('cwd')}
+
+
+def dsh_entry(name, connection):
+    # Mirror the manager's own entry shape so its later saves keep the row intact.
+    stamp = dsh_stamp()
+    return {'id': name, 'name': name, 'tier': 'on-demand', 'transport': connection['transport'],
+            'command': connection['command'], 'args': connection['args'], 'env': connection['env'],
+            'cwd': connection['cwd'], 'url': None, 'headers': {}, 'notes': DSH_NOTES.get(name, ''),
+            'systemEntryId': 'mcp-' + name, 'managed': True, 'registeredAt': stamp,
+            'lastLoadAt': None, 'lastSyncAt': stamp, 'disabledTools': [], 'serverName': '',
+            'serverVersion': '', 'serverTitle': '', 'serverDescription': '', 'websiteUrl': '',
+            'instructions': '', 'capabilities': None, 'metaFetchedAt': None, 'tools': []}
+
+
+def dsh_running():
+    if os.name != 'nt':
+        return None
+    try:
+        proc = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq DeepSeek Harness.exe', '/NH'],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return 'DeepSeek Harness.exe' in proc.stdout
+
+
+def register_dsh(remove=False):
+    """Write the same connections into the Harness MCP registry.
+
+    The manager owns that file while it runs and rewrites it from memory, so a
+    live instance only picks the rows up after a restart.
+    """
+    registry = dsh_registry()
+    if not registry.parent.is_dir():
+        return {'state': 'skipped', 'reason': 'dsh_not_found', 'registry': str(registry)}
+    expected = expected_servers()
+    settings = user_config()
+    registration = settings.get('registration', {})
+    owned = registration.get('dsh_servers', {})
+    managed = dict(owned)
+    snapshot = json.dumps(settings, ensure_ascii=False, sort_keys=True)
+    with process_lock(registry.parent / 'sc2-agent-registration.lock', timeout=2):
+        before = registry.read_bytes() if registry.exists() else b''
+        data = json.loads(before.decode('utf-8-sig')) if before else {'version': 1, 'entries': []}
+        if not isinstance(data.get('entries'), list):
+            raise ValueError('DSH registry has an invalid structure: ' + str(registry))
+        entries = data['entries']
+        changed = False
+        for name, value in expected.items():
+            connection = dsh_connection(value)
+            position = next((index for index, entry in enumerate(entries) if entry.get('id') == name), None)
+            current = entries[position] if position is not None else None
+            if remove:
+                if current is None or name not in owned:
+                    continue
+                if dsh_connection_of(current) != owned[name]:
+                    raise ValueError('Registered DSH server changed; inspect before removing: ' + name)
+                del entries[position]
+                managed.pop(name, None)
+                changed = True
+            elif current is None:
+                entries.append(dsh_entry(name, connection))
+                managed[name] = connection
+                changed = True
+            elif dsh_connection_of(current) == connection:
+                managed[name] = connection
+            elif name in owned:
+                current.update(connection)
+                current['lastSyncAt'] = dsh_stamp()
+                managed[name] = connection
+                changed = True
+            else:
+                raise ValueError('DSH MCP name is already in use: ' + name)
+        if changed:
+            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+            with (registry.parent / ('registry.json.sc2-agent-' + stamp + '.bak')).open('xb') as stream:
+                stream.write(before)
+            for stale in sorted(registry.parent.glob('registry.json.sc2-agent-*.bak'))[:-5]:
+                stale.unlink()
+            if (registry.read_bytes() if registry.exists() else b'') != before:
+                raise ValueError('DSH registry changed concurrently')
+            atomic(registry, (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+            written = {entry.get('id'): entry for entry in json.loads(registry.read_text(encoding='utf-8'))['entries']}
+            for name, value in ({} if remove else expected).items():
+                if dsh_connection_of(written.get(name, {})) != dsh_connection(value):
+                    raise ValueError('DSH registry verification failed: ' + name)
+            for name in set(expected) & set(owned):
+                if remove and name in written:
+                    raise ValueError('DSH registry verification failed: ' + name)
+        if remove:
+            if managed:
+                settings.setdefault('registration', {})['dsh_servers'] = managed
+            elif 'registration' in settings:
+                settings['registration'].pop('dsh_servers', None)
+                if not settings['registration']:
+                    settings.pop('registration')
+        else:
+            settings.setdefault('registration', {})['dsh_servers'] = managed
+        if json.dumps(settings, ensure_ascii=False, sort_keys=True) != snapshot:
+            save_settings(settings)
+    running = dsh_running()
+    result = {'state': 'unregistered' if remove else 'registered', 'registry': str(registry),
+              'changed': changed, 'applies_on': 'next_dsh_start', 'dsh_running': running,
+              'restart_required': bool(changed and running)}
+    if result['restart_required']:
+        # The manager rewrites the file from memory on its next save, which drops
+        # rows it never loaded, so restart before that save happens.
+        result['warning'] = ('Restart the Harness before it saves again; its next save '
+                            'rewrites this registry from memory and reverts this change')
+    return result
+
+
+def register_codex(remove=False):
     import tomlkit
     settings = user_config()
-    if not settings or settings.get('workspace') != str(WORKSPACE):
-        raise ValueError('Configure this workspace before registering')
     home = Path(os.environ.get('CODEX_HOME', Path.home() / '.codex'))
     config = home / 'config.toml'
     home.mkdir(parents=True, exist_ok=True)
@@ -198,15 +332,37 @@ def register(remove=False):
         if remove:
             if skill_owned and registration.get('skill_sha256') == actual_skill_hash and skill.exists():
                 skill.unlink()
-            settings.pop('registration', None)
+            for key in ('servers', 'skill_sha256', 'skill_owned'):
+                settings.get('registration', {}).pop(key, None)
+            if not settings.get('registration'):
+                settings.pop('registration', None)
         else:
             skill_owned = skill_owned or not skill.exists()
             atomic(skill, text)
-            settings['registration'] = {'servers': managed, 'skill_sha256': hashlib.sha256(text).hexdigest(),
-                                        'skill_owned': skill_owned}
+            settings.setdefault('registration', {}).update(
+                {'servers': managed, 'skill_sha256': hashlib.sha256(text).hexdigest(),
+                 'skill_owned': skill_owned})
         save_settings(settings)
     return {'state': 'unregistered' if remove else 'registered', 'config': str(config),
             'changed': before != after, 'current_chat_connection': 'not_verified'}
+
+
+def register(remove=False, clients=('codex', 'dsh')):
+    """Register both client channels by default; each one keeps its own backup."""
+    settings = user_config()
+    if not settings or settings.get('workspace') != str(WORKSPACE):
+        raise ValueError('Configure this workspace before registering')
+    results = {}
+    if 'codex' in clients:
+        results['codex'] = register_codex(remove)
+    if 'dsh' in clients:
+        results['dsh'] = register_dsh(remove)
+    result = {'state': 'unregistered' if remove else 'registered', 'clients': results,
+              'changed': any(value.get('changed') for value in results.values())}
+    if 'codex' in results:
+        result['config'] = results['codex']['config']
+        result['current_chat_connection'] = 'not_verified'
+    return result
 
 
 def stage_registration():
@@ -251,8 +407,12 @@ def main():
     config.add_argument('--provider')
     config.add_argument('--model')
     config.add_argument('--provider-config')
-    for name in ('register', 'unregister', 'diagnose', 'stage-registration'):
+    for name in ('diagnose', 'stage-registration'):
         commands.add_parser(name)
+    for name in ('register', 'unregister'):
+        command = commands.add_parser(name)
+        command.add_argument('--clients', choices=('all', 'codex', 'dsh'), default='all',
+                             help='Register every detected client (default) or only the named one')
     smoke = commands.add_parser('smoke')
     smoke.add_argument('--with-deepseek', action='store_true')
     args = parser.parse_args()
@@ -264,8 +424,10 @@ def main():
         # Only the pure-Python TOML library is needed from the isolated runtime.
         sys.path.insert(0, str(package_python('sc2-editor-mcp').parents[1] / 'Lib/site-packages'))
     try:
+        clients = ('codex', 'dsh') if getattr(args, 'clients', 'all') == 'all' else (args.clients,)
         result = {'install': lambda: install(args), 'configure': lambda: configure(args),
-                  'register': register, 'unregister': lambda: register(True), 'diagnose': diagnose,
+                  'register': lambda: register(clients=clients),
+                  'unregister': lambda: register(True, clients), 'diagnose': diagnose,
                   'stage-registration': stage_registration}[args.command]()
         print(json.dumps({'ok': True, 'result': result}, ensure_ascii=False))
         return 1 if result.get('ok') is False else 0

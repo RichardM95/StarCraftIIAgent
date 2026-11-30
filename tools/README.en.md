@@ -29,7 +29,8 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 | Deployment preview | `python tools/deploy-mod.py --dry-run` | Copy only after authorization/direction verification |
 | String anchors | `python tools/audit-gamestrings-anchors.py` | Read-only audit |
 | Restore string anchors | `python tools/audit-gamestrings-anchors.py --fill` | Separate write after Editor save, using actual data locale |
-| Command card | `python tools/audit-actor-and-card-integrity.py` | High-confidence errors fail; --strict also fails candidates |
+| Local command card checks | `python tools/audit-actor-and-card-integrity.py --mode quick` | Default mode. High-confidence errors fail. `--strict` also fails unresolved candidates. |
+| Effective command card | `python tools/audit-actor-and-card-integrity.py --mode effective --unit "<UnitID>"` | Inspect pages, slots, mounts, Show/Use gates and field sources. Repeat `--unit` for forms. Use `--baseline` to find lost, moved or unmounted commands and `--mods-dir` to locate dependencies for an isolated copy. |
 | Project paths | `python tools/project-paths.py` | JSON only; creates nothing |
 | Playtest report | `python tools/extract-playtest-bugreport.py` | Authorized log extraction into project runtime/reports |
 | Documentation | `python tools/check-doc-links.py` | Local links/anchors/tool references, no network |
@@ -38,6 +39,8 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 Add --ui-language en or zh-CN to examples as desired. Tool --help/source owns exact interfaces; do not invent flags for historical scripts.
 
 ## Validation
+
+Add `--json` to either command card audit mode for structured output. Existing calls with `--unit`, `--baseline` or `--mods-dir` still select effective mode implicitly. Scripts that used only `--json` for full effective analysis should add `--mode effective`.
 
 Initialization is Components-only, with --dry-run preview and atomic config write after checks. Config validation confirms schema/required paths/readable source and recursive active dependencies; cross-drive paths/optional missing maps may warn. Missing/corrupt source stops.
 
@@ -116,4 +119,4 @@ See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `s
 
 `sc2-optimize --skill <ID>` or `sc2-optimize --batch <JSON-manifest>` validates professional Skills through real Codex calls; no selection options retain the localization flow. The [24-Skill registry](harness2-skills.json) defines group order and acceptance profiles. Candidates use restricted on-demand reference reads, with all selection and solving input tokens included in the benefit measure. After independent cases and primary-agent diff review, use `sc2-apply` to merge a group and `sc2-restore` with its experiment directory for guarded recovery.
 
-<!-- translation-source: tools/README.md; sha256: db2eccea7723c06ab2d726a0235d4704f89c65c8f991ca42f69732415a6df9a5 -->
+<!-- translation-source: tools/README.md; sha256: 7df2c4d161ee5c10218322ca05cca1f6cf0f1726536cb9ff4951c97c8e795f0c -->

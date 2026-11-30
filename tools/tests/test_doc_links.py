@@ -2,11 +2,16 @@
 import os
 os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location('doc_links', Path(__file__).resolve().parents[1] / 'check-doc-links.py')
+TOOLS_DIR = Path(__file__).resolve().parents[1]
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+spec = importlib.util.spec_from_file_location('doc_links', TOOLS_DIR / 'check-doc-links.py')
 DOCS = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(DOCS)
 
@@ -46,7 +51,10 @@ class DocLinkTests(unittest.TestCase):
         self.assertTrue(any('missing tool' in e for e in errors))
 
     def test_ignored_directories_and_external_schemes(self):
-        for name in ('backup', '_backups', 'tmp-123', 'reports', '.git', '.workspace-recovery', 'publish', '__pycache__', 'node_modules', '.venv', '.runtime'):
+        for name in (
+            'backup', '_backups', 'tmp-123', '.tmp', 'reports', '.git',
+            '.workspace-recovery', 'publish', '__pycache__', 'node_modules', '.venv', '.runtime',
+        ):
             self.write(f'{name}/bad.md', '[bad](missing.md)\npython tools/missing.py')
         self.write('README.md', '[web](https://example.invalid/a#b)\n[app](codex://review)\n[mail](mailto:a@b)\n[cdn](//example.invalid/a)')
         self.assertEqual(DOCS.check(self.root), [])

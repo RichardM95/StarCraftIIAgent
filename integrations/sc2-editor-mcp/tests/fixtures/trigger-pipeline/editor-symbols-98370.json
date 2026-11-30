@@ -1,0 +1,317 @@
+{
+  "scope": "Observed Editor B98370 declarations; global variables, function names and parameters. Not local variable ABI or arbitrary Unicode/collision acceptance.",
+  "source_files": {
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMain201.SC2Mod\\Triggers": "a728473cd6acf1c8d7c45224b31441602fabffa168a47682d70e9f11cada7d01",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMain201.SC2Mod\\Base.SC2Data\\LibA431EF10_h.galaxy": "861ae93aeb85aae0cbf0d2842ee66f4a87825f2ba74363f6bd717f0831e600a3",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMain201.SC2Mod\\Base.SC2Data\\LibA431EF10.galaxy": "699a7c5ae97a775b6617df7fea1478e352e4189248f151247ebe95421161b5c7",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMain201.SC2Mod\\zhCN.SC2Data\\LocalizedData\\TriggerStrings.txt": "70846d498439a2e03bc43300f9936117a22637c5652b78e560212c26a5068f10",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMain201.SC2Mod\\enUS.SC2Data\\LocalizedData\\TriggerStrings.txt": "4318d0f6f63bcb84ab1d322f46d1f0acfcefa31db11aaa939a36e0d0396bce19",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMoar201.SC2Mod\\Triggers": "83b4bf29c91be761e9c413947670147361c44c68fd9d23d56a63174a6746ee15",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMoar201.SC2Mod\\Base.SC2Data\\LibA4E10CBB_h.galaxy": "d86ecd7536dde950a37efe078f19b32deb4b5a7d872b7a003d25a2548ca6680b",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMoar201.SC2Mod\\Base.SC2Data\\LibA4E10CBB.galaxy": "87941db666e1bd82218eb43de71f30a3d779d4a955c5ffdfb492b6c6b55bd18b",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMoar201.SC2Mod\\zhCN.SC2Data\\LocalizedData\\TriggerStrings.txt": "fffb1a5f8e56868853eb624820bd928eff0cd4e66122ba925fce71635e583a12",
+    "E:\\Program Files (x86)\\StarCraftIIAgent\\editor-tests\\StukovLegs201\\Mods\\KRStukovMoar201.SC2Mod\\enUS.SC2Data\\LocalizedData\\TriggerStrings.txt": "242a45e95b410710ab4b0e756f7197d05b731bdfe17dcb0be4c8b001933c2f22"
+  },
+  "cases": [
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "6EB3BB0F"
+      ],
+      "Identifier": null,
+      "display_name": "当前精英单位补给量",
+      "candidate_native_symbol": "libA431EF10_gv_e5BD93E5898DE7B2BEE88BB1E58D95E4BD8DE8A1A5E7BB99E9878F",
+      "native_declarations": [
+        "fixed libA431EF10_gv_e5BD93E5898DE7B2BEE88BB1E58D95E4BD8DE8A1A5E7BB99E9878F;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "E42FF0A9"
+      ],
+      "Identifier": null,
+      "display_name": "生成的精英单位组",
+      "candidate_native_symbol": "libA431EF10_gv_e7949FE68890E79A84E7B2BEE88BB1E58D95E4BD8DE7BB84",
+      "native_declarations": [
+        "unitgroup libA431EF10_gv_e7949FE68890E79A84E7B2BEE88BB1E58D95E4BD8DE7BB84;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "86C17EA6"
+      ],
+      "Identifier": null,
+      "display_name": "杀戮小队运输单位组",
+      "candidate_native_symbol": "libA431EF10_gv_e69D80E688AEE5B08FE9989FE8BF90E8BE93E58D95E4BD8DE7BB84",
+      "native_declarations": [
+        "unitgroup libA431EF10_gv_e69D80E688AEE5B08FE9989FE8BF90E8BE93E58D95E4BD8DE7BB84;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "A57D6ABC"
+      ],
+      "Identifier": null,
+      "display_name": "杀戮小队攻击单位组",
+      "candidate_native_symbol": "libA431EF10_gv_e69D80E688AEE5B08FE9989FE694BBE587BBE58D95E4BD8DE7BB84",
+      "native_declarations": [
+        "unitgroup libA431EF10_gv_e69D80E688AEE5B08FE9989FE694BBE587BBE58D95E4BD8DE7BB84;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "1E6BCB6A"
+      ],
+      "Identifier": null,
+      "display_name": "创建点",
+      "candidate_native_symbol": "libA431EF10_gv_e5889BE5BBBAE782B9",
+      "native_declarations": [
+        "point libA431EF10_gv_e5889BE5BBBAE782B9;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "39FAA605"
+      ],
+      "Identifier": null,
+      "display_name": "卸载点",
+      "candidate_native_symbol": "libA431EF10_gv_e58DB8E8BDBDE782B9",
+      "native_declarations": [
+        "point libA431EF10_gv_e58DB8E8BDBDE782B9;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "732BE00B"
+      ],
+      "Identifier": null,
+      "display_name": "空中运输单位",
+      "candidate_native_symbol": "libA431EF10_gv_e7A9BAE4B8ADE8BF90E8BE93E58D95E4BD8D",
+      "native_declarations": [
+        "unit libA431EF10_gv_e7A9BAE4B8ADE8BF90E8BE93E58D95E4BD8D;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "036C9E58"
+      ],
+      "Identifier": null,
+      "display_name": "基础工人数量",
+      "candidate_native_symbol": "libA431EF10_gv_e59FBAE7A180E5B7A5E4BABAE695B0E9878F",
+      "native_declarations": [
+        "int libA431EF10_gv_e59FBAE7A180E5B7A5E4BABAE695B0E9878F;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "Variable",
+        "A9E3013B"
+      ],
+      "Identifier": null,
+      "display_name": "Rogue Difficulty",
+      "candidate_native_symbol": "libA431EF10_gv_rogueDifficulty",
+      "native_declarations": [
+        "int libA431EF10_gv_rogueDifficulty;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "FunctionDef",
+        "88FFE63F"
+      ],
+      "Identifier": null,
+      "display_name": "Load Bank",
+      "candidate_native_symbol": "libA431EF10_gf_LoadBank",
+      "native_declarations": [
+        "void libA431EF10_gf_LoadBank ();"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "FunctionDef",
+        "ADD7A64F"
+      ],
+      "Identifier": null,
+      "display_name": "Save Bank",
+      "candidate_native_symbol": "libA431EF10_gf_SaveBank",
+      "native_declarations": [
+        "void libA431EF10_gf_SaveBank ();"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "FunctionDef",
+        "C6A7A205"
+      ],
+      "Identifier": null,
+      "display_name": "已验证的点",
+      "candidate_native_symbol": "libA431EF10_gf_E5B7B2E9AA8CE8AF81E79A84E782B9",
+      "native_declarations": [
+        "point libA431EF10_gf_E5B7B2E9AA8CE8AF81E79A84E782B9 (point lp_point);"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "FunctionDef",
+        "EF567CEC"
+      ],
+      "Identifier": null,
+      "display_name": "创建空中单位",
+      "candidate_native_symbol": "libA431EF10_gf_E5889BE5BBBAE7A9BAE4B8ADE58D95E4BD8D",
+      "native_declarations": [
+        "void libA431EF10_gf_E5889BE5BBBAE7A9BAE4B8ADE58D95E4BD8D (int lp_e78EA9E5AEB6, int lp_e695B0E9878F, point lp_e5889BE5BBBAE782B9, string lp_e58D95E4BD8DE7B1BBE59E8B);"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A431EF10",
+        "ParamDef",
+        "CC551B9F"
+      ],
+      "Identifier": null,
+      "display_name": "Talent",
+      "candidate_native_symbol": "lp_talent",
+      "native_declarations": [
+        "void libA431EF10_gf_TalentApply (int lp_talent);"
+      ],
+      "parent_function": [
+        "A431EF10",
+        "FunctionDef",
+        "E3A7EB94"
+      ]
+    },
+    {
+      "node": [
+        "A431EF10",
+        "ParamDef",
+        "B076EB2F"
+      ],
+      "Identifier": null,
+      "display_name": "talent",
+      "candidate_native_symbol": "lp_talent",
+      "native_declarations": [
+        "void libA431EF10_gf_TalentAdd (int lp_talent);"
+      ],
+      "parent_function": [
+        "A431EF10",
+        "FunctionDef",
+        "2C67378F"
+      ]
+    },
+    {
+      "node": [
+        "A4E10CBB",
+        "Variable",
+        "EBC9949A"
+      ],
+      "Identifier": null,
+      "display_name": "CM_Stukov_InfestedStructure",
+      "candidate_native_symbol": "libA4E10CBB_gv_cM_Stukov_InfestedStructure",
+      "native_declarations": [
+        "unit[16] libA4E10CBB_gv_cM_Stukov_InfestedStructure;"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A4E10CBB",
+        "FunctionDef",
+        "01C894CC"
+      ],
+      "Identifier": null,
+      "display_name": "Damage Effect Upgrade",
+      "candidate_native_symbol": "libA4E10CBB_gf_DamageEffectUpgrade",
+      "native_declarations": [
+        "void libA4E10CBB_gf_DamageEffectUpgrade (int lp_player, string lp_effect, int lp_percent);"
+      ],
+      "parent_function": null
+    },
+    {
+      "node": [
+        "A4E10CBB",
+        "ParamDef",
+        "2CEEACC0"
+      ],
+      "Identifier": null,
+      "display_name": "Player",
+      "candidate_native_symbol": "lp_player",
+      "native_declarations": [
+        "void libA4E10CBB_gf_DamageEffectUpgrade (int lp_player, string lp_effect, int lp_percent);"
+      ],
+      "parent_function": [
+        "A4E10CBB",
+        "FunctionDef",
+        "01C894CC"
+      ]
+    },
+    {
+      "node": [
+        "A4E10CBB",
+        "ParamDef",
+        "44C8784A"
+      ],
+      "Identifier": null,
+      "display_name": "Effect",
+      "candidate_native_symbol": "lp_effect",
+      "native_declarations": [
+        "void libA4E10CBB_gf_DamageEffectUpgrade (int lp_player, string lp_effect, int lp_percent);"
+      ],
+      "parent_function": [
+        "A4E10CBB",
+        "FunctionDef",
+        "01C894CC"
+      ]
+    },
+    {
+      "node": [
+        "A4E10CBB",
+        "ParamDef",
+        "51723A42"
+      ],
+      "Identifier": null,
+      "display_name": "Percent",
+      "candidate_native_symbol": "lp_percent",
+      "native_declarations": [
+        "void libA4E10CBB_gf_DamageEffectUpgrade (int lp_player, string lp_effect, int lp_percent);"
+      ],
+      "parent_function": [
+        "A4E10CBB",
+        "FunctionDef",
+        "01C894CC"
+      ]
+    }
+  ]
+}

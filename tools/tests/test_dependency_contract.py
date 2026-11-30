@@ -81,8 +81,8 @@ class DependencyContractTests(unittest.TestCase):
                     patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()):
                 self.assertEqual(BUILDER.main(), 0)
             manifest = json.loads(manifest_path(out/'catalog.sqlite').read_text())
-            self.assertEqual(manifest['selection']['campaigns_dir'], str(root/'archive'))
-            self.assertEqual(manifest['dependencies']['campaigns_dir'], str(root/'archive'))
+            self.assertEqual(Path(manifest['selection']['campaigns_dir']), root/'archive')
+            self.assertEqual(Path(manifest['dependencies']['campaigns_dir']), root/'archive')
             self.assertEqual(manifest['dependencies']['status'], 'complete')
             with patch.object(QUERY, 'ROOT', root), redirect_stderr(io.StringIO()):
                 args = QUERY.build_parser().parse_args(['--db', str(out/'catalog.sqlite'), 'stats'])

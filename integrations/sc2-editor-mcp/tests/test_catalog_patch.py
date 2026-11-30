@@ -27,6 +27,55 @@ def apply(root, changes):
         path.write_bytes(raw)
 
 
+def test_create_with_player_strings_preserves_existing_table_and_creates_missing_table(tmp_path):
+    put(tmp_path, b'<Components><DataComponent Type="text" Locale="zhCN">GameText</DataComponent>'
+                  b'<DataComponent Type="text" Locale="enUS">GameText</DataComponent></Components>',
+        filename="ComponentList.SC2Components")
+    zh = "zhCN.SC2Data/LocalizedData/GameStrings.txt"
+    en = "enUS.SC2Data/LocalizedData/GameStrings.txt"
+    before = "\ufeff// keep\r\nUnit/Name/A=  Old name\r\nOther=Keep\r\n".encode()
+    table = put(tmp_path, before, filename=zh)
+    editor = put(tmp_path, "Unit/Name/A=Editor label\n",
+                 filename="zhCN.SC2Data/LocalizedData/ObjectStrings.txt")
+
+    result = plan_catalog_patch(tmp_path, [tmp_path], [ops(
+        "create", **{"class": "CUnit"}, catalog="unit",
+        fields={"Name": "Unit/Name/A", "Description": "Button/Tooltip/A"},
+        game_strings={
+            "Name": {"zhCN": "单位甲", "enUS": "Unit A"},
+            "Description": {"zhCN": "单位说明"},
+        },
+    )])
+
+    unit = ET.fromstring(result["Base.SC2Data/GameData/UnitData.xml"]).find("CUnit")
+    assert unit.find("Description").get("value") == "Button/Tooltip/A"
+    assert result[zh] == before.replace(b"Old name", "单位甲".encode()) + "Button/Tooltip/A=单位说明\r\n".encode()
+    assert result[en].decode("utf-8-sig") == "Unit/Name/A=Unit A\n"
+    assert table.read_bytes() == before
+    assert editor.read_bytes() == b"Unit/Name/A=Editor label\n"
+    assert editor.relative_to(tmp_path).as_posix() not in result
+    assert not (tmp_path / en).exists()
+
+
+def test_player_strings_reject_a_catalog_reference_replaced_later_in_the_batch(tmp_path):
+    put(tmp_path, '<Catalog><CUnit id="A"><Name value="Unit/Name/Old"/></CUnit></Catalog>')
+    with pytest.raises(SC2Error, match="最终"):
+        plan_catalog_patch(tmp_path, [tmp_path], [
+            ops("set", field_path="Name", value="Unit/Name/A", game_strings={"Name": {"zhCN": "单位甲"}}),
+            ops("set", field_path="Name", value="Unit/Name/B"),
+        ])
+
+
+def test_player_strings_require_a_registered_locale(tmp_path):
+    put(tmp_path, '<Catalog><CUnit id="A"/></Catalog>')
+    put(tmp_path, '<Components><DataComponent Type="text" Locale="enUS">GameText</DataComponent>'
+                  '</Components>', filename="ComponentList.SC2Components")
+    with pytest.raises(SC2Error, match="GameText"):
+        plan_catalog_patch(tmp_path, [tmp_path], [
+            ops("set", field_path="Name", value="Unit/Name/A", game_strings={"Name": {"zhCN": "单位甲"}}),
+        ])
+
+
 def test_dependency_scalar_builds_minimal_local_override_without_source_write(tmp_path):
     dep, root = tmp_path / "dep", tmp_path / "map"
     before = b'<Catalog><!--dependency--><CUnit id="A"><LifeMax value="45"/><Speed value="3"/></CUnit></Catalog>'

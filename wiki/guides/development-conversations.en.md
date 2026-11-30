@@ -68,6 +68,46 @@ Verification: Find `application.change_id` and `application.state` using the ori
 
 `sc2_changes_inspect(project_id,change_id)` <!-- example: saved-map-4 -->
 
+### Author and test a one-time evacuation offline
+
+> **User**: Add a one-time evacuation for Player 1 to `<working-copy-path>`. Show me the diff first.
+>
+> **Agent**: Bind the region and objective handle. Check GUI references, offline Galaxy generation and static compilation on the isolated candidate. Show one positive case and two negative cases.
+>
+> **User**: Apply the approved diff to this copy and test Player 2, Player 1 and Player 1 re-entering.
+>
+> **Agent**: Apply the verified candidate, then package and run this copy offline. Check that the completion counts are 0, 1 and 1 using this run's Bank or assertions. With runtime evidence, report scoped `packaged runtime passed` for the evacuation scenario.
+
+`sc2_trigger_author(project_id,spec,mode)` `sc2_validate_run_test(project_id,installation)`
+
+### Save natively after confirming a generation gap
+
+> **User**: Adjust this existing GUI trigger in `<working-copy-path>`, preserve the existing behavior and save it.
+>
+> **Agent**: Locate the reported file, node and active definition. Once the necessary structure is confirmed to exceed offline support, identify the trigger that needs native editing and confirm the copy's path and save authorization.
+>
+> **User**: You may edit and save this Components copy in the Editor.
+>
+> **Agent**: Use `agent-desktop` in the verified window. Save, reopen from the original path and inspect the changed components, event registration and official Galaxy. Report `Editor accepted` when those checks are supported.
+
+### Continue with the fallback desktop controller
+
+> **User**: `agent-desktop` can see the target map, but the save dialog is inoperable. Finish this save.
+>
+> **Agent**: Use `computer-use` to reacquire the same authorized Editor window. Verify the active document, dialog, destination and format before continuing. Read back the saved components and verify after reopening. If both controllers are blocked, hand off the specific control and save path.
+
+### Resume the same probe after a launch block
+
+> **User**: The offline archive was built, but launch says an Editor session is busy.
+>
+> **Agent**: Check the launch phase, busy reason and `resume_available`. Preserve the existing session and record the archive hash and probe ID.
+>
+> **User**: The blocking session has ended. Continue the test.
+>
+> **Agent**: Resume launch with the original `probe_id`. Read this run's result and report the observed scope. If the source fingerprint changed, build a new matching artifact.
+
+`sc2_probe_run(probe_id,installation)` `sc2_probe_result(probe_id)`
+
 ## A. Units, effective values and abilities
 
 ### 1. Read a unit chain
@@ -376,4 +416,100 @@ Agent checks and delivery: Reuse current paths/implementation and run tools/docs
 
 More setup requests: [installation](../../setup.en.md). Trigger-specific conversations: [44 scenarios and two dialogues](../reference/trigger-agent-dialogue-examples.en.md); underlying mechanisms: [in-game cases](../reference/trigger-dialogue-examples.en.md).
 
-<!-- translation-source: wiki/guides/development-conversations.md; sha256: 6a23843b35ac4855f54a6a9fcf6ccb0ad27248c80d5eeb7f16e45ef8d5cc9265 -->
+<!-- translation-source: wiki/guides/development-conversations.md; sha256: b8a1b68f510fb81d60723064bc8f56dab2052754b0c4ad92cbfaa11ff35ce983 -->
+
+## Download, edit and verify
+
+<a id="workflow-download"></a>
+
+### W01 First-run check
+
+- **User**　I just extracted the source ZIP. I have no map or project config. Check the basic tools.
+- **Agent**　Run the download check from the root. Verify documentation and one target with one pending change in the wave sample.
+- **Stop and report**　Report the documentation and read-only preview results and the directory checked.
+
+<a id="workflow-text"></a>
+
+### W02 Edit one text entry
+
+- **User**　Fix one typo in the tooltip; preserve its placeholders.
+- **Agent**　Confirm the component, language, key and button consumer. Edit, then read back the key and diff.
+- **Stop and report**　Report the verified text and placeholders.
+
+<a id="workflow-stat"></a>
+
+### W03 Edit one unit field
+
+- **User**　Set the base health of <unit ID> to 120 and hold deployment.
+- **Agent**　Verify the effective value and inheritance source. Edit the target override, parse XML and read it back.
+- **Stop and report**　Report old and new values and the actual source.
+
+<a id="workflow-shared"></a>
+
+### W04 Check a shared string key
+
+- **User**　Two buttons share a key. Change only one.
+- **Agent**　Identify both effective consumers. Assign the target a dedicated key using project naming conventions and read back both bindings.
+- **Stop and report**　Report the changed binding and the other button's original wording.
+
+<a id="workflow-map"></a>
+
+### W05 Inspect a trigger-only map
+
+- **User**　This Components map only has Triggers. Which unit does it use?
+- **Agent**　Trace DocumentInfo, active dependencies and the GUI reference. Resolve the unit from the dependency Catalog.
+- **Stop and report**　Report the actual unit ID and source, and mark local Catalog audit as not applicable.
+
+<a id="workflow-cards"></a>
+
+### W06 Trace command cards across forms
+
+- **User**　Standing and burrowed forms share a slot. One release map cannot return from the passive page.
+- **Agent**　Trace both IDs through the base mod, target map overrides, entry and return actions.
+- **Stop and report**　Report the effective break and the runtime display and transition checks.
+
+<a id="workflow-boss"></a>
+
+### W07 Design a boss encounter
+
+- **User**　Design a boss with a ground warning, a locked cone and phase changes.
+- **Agent**　Define warning windows, hit boundaries, cancellation and settlement for the selected map. Use bundled patterns.
+- **Stop and report**　Deliver the mechanic and GUI plan. Report gameplay results when observed.
+
+<a id="workflow-waves"></a>
+
+### W08 Preview attack-wave changes
+
+- **User**　Preview a quantity multiplier for hard waves in <map.SC2Map>.
+- **Agent**　Check the target Triggers and active library IDs, then use the read-only script to count matches and pending changes.
+- **Stop and report**　Return the preview and wait for apply authorization.
+
+<a id="workflow-xlsx"></a>
+
+### W09 Export talents with optional Excel support
+
+- **User**　Inspect talent sources, then export an Excel workbook.
+- **Agent**　Run inspect first to confirm the mapping. If export needs openpyxl, show the install command for this Python environment.
+- **Stop and report**　Read back the workbook, columns and row count before confirming the export.
+
+<a id="workflow-harness"></a>
+
+### W10 Use English Harness2 tickets
+
+- **User**　Show the English judgment packet locally without calling a model.
+- **Agent**　Run `python tools/harness2.py --ui-language en sc2-judgment` and check case IDs, requests and answer instructions.
+- **Stop and report**　Report the local packet results. A model run requires separate authorization.
+
+## Follow-up turns
+
+### A shared key is discovered
+
+“It turns out the second button reads the same key.” → “I will trace both consumers and change only the intended reference. I will read back both bindings.”
+
+### An active dependency changes while a probe is blocked
+
+“The launch is unblocked, but I updated the dependency.” → “I will prepare a new candidate from the changed source and dependency identity, then use the new runtime evidence.”
+
+### Reopening an Editor save fails
+
+“Save returned success, but the map will not reopen.” → “I will report the save path and reopen error, preserve the previous candidate, and read back the affected component before trying again.”

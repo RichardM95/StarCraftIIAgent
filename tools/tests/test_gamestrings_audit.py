@@ -4,11 +4,14 @@ import os
 os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 
 import importlib.util
+import io
 import sys
+import subprocess
 import unittest
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
@@ -25,6 +28,65 @@ SPEC.loader.exec_module(AUDIT)
 
 
 class StringReferenceTests(unittest.TestCase):
+    def test_optional_map_catalogs_at_cli_entry_points(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for suffix, registration, entry, skipped in (
+                (".SC2Map", "", False, True),
+                (".SC2Map", '<DataComponent Type="gada">GameData</DataComponent>', False, True),
+                (".SC2Map", '<DataComponent Type="gada">Missing.xml</DataComponent>', False, False),
+                (".SC2Map", "", True, False),
+                (".SC2Mod", "", False, False),
+            ):
+                with self.subTest(suffix=suffix, registration=registration, entry=entry):
+                    target = root / (str(len(list(root.iterdir()))) + suffix)
+                    target.mkdir()
+                    (target / "ComponentList.SC2Components").write_text(
+                        f"<Components>{registration}</Components>", encoding="utf-8")
+                    if entry:
+                        base = target / "Base.SC2Data"
+                        base.mkdir()
+                        (base / "GameData.xml").write_text('<Includes><Catalog path="Missing.xml"/></Includes>')
+                    for tool in ("audit-gamestrings-anchors.py", "audit-actor-and-card-integrity.py"):
+                        run = subprocess.run([sys.executable, str(TOOLS_DIR / tool), "--ui-language", "en",
+                                              "--mod-dir", str(target)], capture_output=True, text=True)
+                        self.assertEqual(run.returncode, 0 if skipped else 1, run.stdout + run.stderr)
+                        self.assertEqual("not applicable" in run.stdout, skipped)
+                        self.assertNotIn("anchors verified", run.stdout)
+                        self.assertFalse((target / "Base.SC2Data/GameData").exists())
+
+    def test_packed_dependency_catalog_is_parsed_from_member_stream(self):
+        from sc2_components import component_path
+        with tempfile.TemporaryDirectory(dir=TOOLS_DIR) as folder:
+            root = Path(folder).resolve()
+            self.assertTrue(root.is_relative_to(TOOLS_DIR.resolve()))
+            packed = root / 'Dep.SC2Mod'
+            packed.write_bytes(b'archive placeholder; member backend is controlled')
+            members = {
+                'Base.SC2Data/GameData/UnitData.xml': b'<Catalog><CUnit id="Parent"><Name value="Unit/Name/##id##"/></CUnit></Catalog>',
+                'zhCN.SC2Data/LocalizedData/GameStrings.txt': b'Unit/Name/Child=Child\n',
+            }
+            contents = {name.casefold(): raw for name, raw in members.items()}
+            source = SimpleNamespace(path=packed, members={name.casefold(): {'name': name, 'size': len(raw)} for name, raw in members.items()},
+                                     open=lambda name: io.BytesIO(contents[name.casefold()]))
+            dep = component_path(packed)
+            target = root / 'Target.SC2Map'
+            data = target / 'Base.SC2Data/GameData'
+            data.mkdir(parents=True)
+            (data / 'UnitData.xml').write_bytes(b'<Catalog><CUnit id="Child" parent="Parent"/></Catalog>')
+            strings = target / 'zhCN.SC2Data/LocalizedData/GameStrings.txt'
+            strings.parent.mkdir(parents=True)
+            strings.write_bytes(b'')
+            before = packed.read_bytes()
+            with patch('sc2_components.source_for', return_value=source), patch.object(
+                    AUDIT, 'localization_sources', return_value=[(dep, None), (target, None)]):
+                self.assertEqual(AUDIT.audit_mod_localization(target, fill=True, locale='zhCN'), [])
+                contents['base.sc2data/gamedata/unitdata.xml'] = b'<Catalog><broken'
+                issues = AUDIT.audit_mod_localization(target, fill=True, locale='zhCN')
+            self.assertIn('Localization audit unconfirmed:', str(issues))
+            self.assertEqual(strings.read_bytes(), b'')
+            self.assertEqual(packed.read_bytes(), before)
+
     def test_expands_defaults_and_parent_templates_for_each_object(self):
         text = '''<Catalog>
           <CArmyCategory default="1"><Description value="Button/Tooltip/##id##"/></CArmyCategory>
@@ -84,7 +146,8 @@ class StringReferenceTests(unittest.TestCase):
             strings.parent.mkdir(parents=True)
             strings.write_text('')
             (strings.parent / 'ObjectStrings.txt').write_text('Button/Tooltip/Marine=Text\n')
-            metadata = (mod, {'enus.sc2data/localizeddata/gamestrings.txt'}, {'enUS': False})
+            metadata = (mod, {'enus.sc2data/localizeddata/gamestrings.txt',
+                              'enus.sc2data/localizeddata/objectstrings.txt'}, {'enUS': False})
             with patch.object(AUDIT, 'localization_sources', return_value=[(mod, metadata)]):
                 issues = AUDIT.audit_mod_localization(mod, fill=True)
             self.assertIn('Localization audit unconfirmed: enUS', str(issues))
@@ -133,6 +196,169 @@ class StringReferenceTests(unittest.TestCase):
             "</CButton></Catalog>"
         )
         self.assertEqual(AUDIT.extract_string_references(text), set())
+
+
+MENU = "Button/Name/PassiveMenu"
+OWNED = "Upgrade/Name/PassiveOwned"
+
+class CardConsumerNameTests(unittest.TestCase):
+    @staticmethod
+    def put(root, name, body):
+        path = root / "Base.SC2Data/GameData" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("<Catalog>" + body + "</Catalog>", encoding="utf-8")
+
+    @staticmethod
+    def strings(root, kind, content):
+        path = root / "zhCN.SC2Data/LocalizedData" / (kind + "Strings.txt")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def fixture(self, root):
+        self.put(root, "UnitData.xml", '<CUnit id="Drone"><CardLayouts CardId="P001">'
+                    '<LayoutButtons Face="PassiveMenu" Type="Submenu" Row="1" Column="4"/>'
+                    '<LayoutButtons Face="Talent" Type="Passive" Requirements="NeedsOwned" Row="2" Column="0"/>'
+                    '<LayoutButtons Face="NeverMounted" Type="AbilCmd" AbilCmd="Unused,Execute" Row="0" Column="4"/>'
+                    '</CardLayouts></CUnit>')
+        self.put(root, "ButtonData.xml", '<CButton id="PassiveMenu"/><CButton id="Talent">'
+                    '<Name value="UserData/RogueTalents/MyTalent_NameStr"/></CButton>'
+                    '<CButton id="EditorOnly"/><CButton id="NeverMounted"/>')
+        self.put(root, "RequirementData.xml", '<CRequirement id="NeedsOwned">'
+                    '<NodeArray index="Use" Link="Nested"/><NodeArray index="Show" Link="ShowOnly"/>'
+                    '</CRequirement>')
+        self.put(root, "RequirementNodeData.xml", '<CRequirementAnd id="Nested"><OperandArray Link="OwnedCount"/></CRequirementAnd>'
+                    '<CRequirementCountUpgrade id="OwnedCount"><Count Link="PassiveOwned" State="CompleteOnly"/></CRequirementCountUpgrade>'
+                    '<CRequirementCountUpgrade id="ShowOnly"><Count Link="Hidden" State="CompleteOnly"/></CRequirementCountUpgrade>')
+        self.put(root, "UpgradeData.xml", '<CUpgrade id="PassiveOwned"/><CUpgrade id="Hidden"/>')
+        game = self.strings(root, "Game", "UserData/RogueTalents/MyTalent_NameStr=Talent\n")
+        self.strings(root, "Object", MENU + "=Editor label\n" + OWNED + "=Editor marker\n")
+        return game
+
+    def test_implicit_names_are_audited_and_editor_values_do_not_satisfy_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game = self.fixture(root)
+            before = game.read_bytes()
+            issues = AUDIT.audit_mod_localization(root, fill=True, locale="zhCN")
+            self.assertEqual(len(issues), 2)
+            self.assertTrue(any(MENU in item and "Drone" in item and "P001" in item for item in issues), issues)
+            self.assertTrue(any(OWNED in item and "OwnedCount" in item and "Talent" in item for item in issues), issues)
+            self.assertEqual(game.read_bytes(), before)
+
+    def test_same_locale_dependency_names_and_intentional_editor_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "Target.SC2Mod"
+            dependency = base / "Names.SC2Mod"
+            self.fixture(root)
+            self.strings(dependency, "Game", MENU + "=Menu\n" + OWNED + "=Owned\n")
+            with patch.object(AUDIT, "localization_sources", return_value=[(dependency, None), (root, None)]):
+                self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN"), [])
+
+    def test_player_tooltip_and_visible_status_need_game_strings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.put(root, "UnitData.xml", '<CUnit id="Drone"><CardLayouts>'
+                     '<LayoutButtons Face="Action" Type="Passive" Row="0" Column="0"/>'
+                     '<LayoutButtons Face="MenuOnly" Type="Passive" Row="0" Column="1"/>'
+                     '</CardLayouts></CUnit>')
+            self.put(root, "ButtonData.xml", '<CButton default="1"><Tooltip value="Button/Tooltip/##id##"/></CButton>'
+                     '<CButton id="Action"><Tooltip value="Button/Tooltip/Action"/></CButton>'
+                     '<CButton id="MenuOnly"/><CButton id="Unmounted"><Tooltip value="Button/Tooltip/Unmounted"/></CButton>')
+            self.put(root, "BehaviorData.xml", '<CBehaviorBuff id="Visible"><InfoIcon value="visible.dds"/>'
+                     '<Name value="Behavior/Name/Visible"/><Tooltip value="Behavior/Tooltip/Visible"/></CBehaviorBuff>'
+                     '<CBehaviorBuff id="Internal" parent="Visible"><InfoFlags index="Hidden" value="1"/>'
+                     '<Name value="Behavior/Name/Internal"/><Tooltip value="Behavior/Tooltip/Internal"/></CBehaviorBuff>')
+            self.put(root, "EffectData.xml", '<CEffectDamage id="Internal"><Name value="Effect/Name/Internal"/></CEffectDamage>'
+                     '<CEffectDamage id="Broken"><Name value="Effect/Name/Broken"/></CEffectDamage>')
+            game = self.strings(root, "Game", "Button/Name/Action=Action\nButton/Name/MenuOnly=Menu\n")
+            self.strings(root, "Object", "Button/Tooltip/Action=Action tooltip\n"
+                         "Button/Tooltip/Unmounted=Editor-only button\n"
+                         "Behavior/Name/Visible=Status\nBehavior/Tooltip/Visible=Status tooltip\n"
+                         "Behavior/Name/Internal=Hidden\nBehavior/Tooltip/Internal=Hidden tooltip\n"
+                         "Effect/Name/Internal=Editor-only effect\n")
+            before = game.read_bytes()
+            problems = AUDIT.audit_mod_localization(root, fill=True, locale="zhCN")
+            self.assertEqual(len(problems), 4, problems)
+            self.assertTrue(any("command-card tooltip: Button/Tooltip/Action" in issue for issue in problems))
+            self.assertTrue(any("status text: Behavior/Name/Visible" in issue for issue in problems))
+            self.assertTrue(any("status text: Behavior/Tooltip/Visible" in issue for issue in problems))
+            self.assertTrue(any("anchor: Effect/Name/Broken" in issue for issue in problems))
+            self.assertEqual(game.read_bytes(), before)
+
+            rejected = AUDIT.audit_mod_localization(
+                root, locale="zhCN", confirmed_tooltip="Button/Tooltip/Unmounted",
+            )
+            self.assertIn("no confirmed command-card consumer", rejected[0])
+            self.assertEqual(game.read_bytes(), before)
+
+            action = "Button/Tooltip/Action"
+            restored = AUDIT.audit_mod_localization(root, locale="zhCN", confirmed_tooltip=action)
+            self.assertEqual(len(restored), 3, restored)
+            self.assertTrue(all(action not in issue for issue in restored), restored)
+            ending = b"\r\n" if before.endswith(b"\r\n") else b"\n"
+            self.assertEqual(game.read_bytes(), before + b"Button/Tooltip/Action=Action tooltip" + ending)
+            self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN", confirmed_tooltip=action), restored)
+            self.assertEqual(game.read_bytes(), before + b"Button/Tooltip/Action=Action tooltip" + ending)
+
+    def test_confirmed_tooltip_rejects_duplicate_object_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.put(root, "UnitData.xml", '<CUnit id="Drone"><CardLayouts>'
+                     '<LayoutButtons Face="Action" Type="Passive" Row="0" Column="0"/>'
+                     '</CardLayouts></CUnit>')
+            self.put(root, "ButtonData.xml", '<CButton id="Action">'
+                     '<Tooltip value="Button/Tooltip/Action"/></CButton>')
+            game = self.strings(root, "Game", "Button/Name/Action=Action\n")
+            self.strings(root, "Object", "Button/Tooltip/Action=First\nButton/Tooltip/Action=Second\n")
+            original = game.read_bytes()
+            problems = AUDIT.audit_mod_localization(root, locale="zhCN", confirmed_tooltip="Button/Tooltip/Action")
+            self.assertIn("Duplicate localization anchor", problems[0])
+            self.assertEqual(game.read_bytes(), original)
+
+
+    def test_command_card_name_template_keeps_inherited_button_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            dependency = base / "Names.SC2Mod"
+            target = base / "Target.SC2Mod"
+            self.put(dependency, "ButtonData.xml", """
+                <CButton default="1"><Name value="Button/Name/##id##"/></CButton>
+                <CButton id="BaseAttack"/>
+                <CButton id="InheritAttack" parent="BaseAttack"/>
+                <CButton id="SharedName"><Name value="Button/Name/Shared_##id##"/></CButton>
+                <CButton id="LockedTemplate" default="1">
+                    <Name value="Button/Name/Locked_##id##"/>
+                </CButton>
+                <CButton id="ConcreteLock" parent="LockedTemplate"/>
+            """)
+            self.put(target, "ButtonData.xml", """
+                <CButton id="InheritAttackTwice" parent="InheritAttack"/>
+                <CButton id="OverrideAttack" parent="BaseAttack">
+                    <Name value="Button/Name/##id##"/>
+                </CButton>
+                <CButton id="InheritExplicitTemplate" parent="SharedName"/>
+                <CButton id="InheritConcreteLock" parent="ConcreteLock"/>
+            """)
+            self.put(target, "UnitData.xml", """
+                <CUnit id="Probe"><CardLayouts>
+                    <LayoutButtons Face="InheritAttackTwice" Type="Passive" Row="0" Column="0"/>
+                    <LayoutButtons Face="OverrideAttack" Type="Passive" Row="0" Column="1"/>
+                    <LayoutButtons Face="InheritExplicitTemplate" Type="Passive" Row="0" Column="2"/>
+                    <LayoutButtons Face="ConcreteLock" Type="Passive" Row="0" Column="3"/>
+                    <LayoutButtons Face="InheritConcreteLock" Type="Passive" Row="0" Column="4"/>
+                </CardLayouts></CUnit>
+            """)
+            self.strings(dependency, "Game", "Button/Name/BaseAttack=Attack\n"
+                         "Button/Name/Shared_SharedName=Shared\n"
+                         "Button/Name/Locked_ConcreteLock=Locked\n")
+            game = self.strings(target, "Game", "")
+            with patch.object(AUDIT, "localization_sources", return_value=[(dependency, None), (target, None)]):
+                issues = AUDIT.audit_mod_localization(target, locale="zhCN")
+            self.assertEqual(len(issues), 1, issues)
+            self.assertIn("Missing GameStrings.txt command-card name: Button/Name/OverrideAttack", issues[0])
+            self.assertEqual(game.read_bytes(), b"")
 
 
 if __name__ == "__main__":

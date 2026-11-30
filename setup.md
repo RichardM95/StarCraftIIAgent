@@ -17,7 +17,7 @@
 
 ## ⚡ 快速开始清单
 
-新机器从 Git 获得通用技能、工具源码和参考资料，不会获得维护者的 `projects/`、本机 `agent-config.json`、虚拟环境、凭据、索引或模型任务记录。先在本目录运行 tools/docs 范围检查，再初始化自己的项目；不要因缺少这些本地文件而复制其他机器的活动项目配置。
+源码 ZIP 或 Git 克隆提供通用技能、工具和参考资料。安装 Python 3.12 后，从仓库根目录运行 `python tools/check-source-download.py --ui-language zh-CN`。基础自检使用随附的只读样本，随后可按需初始化你自己的项目。项目配置、虚拟环境、凭据和运行记录由各用户在本机建立。
 
 新增能力的调用和预期结果见[技能对话示例](wiki/guides/skill-conversations.md)。共享 CLI/MCP 按[接入指南](wiki/guides/shared-tools.md)重建独立 Python 环境并注册本机入口；模型分包需要本机 Harness/provider 配置。可选 Harness2 按[安装指南](wiki/guides/harness2.md)重建 Linux/WSL 环境。全局注册、模型实际连接、执行完成、静态检查、编辑器验收和游戏验收分别报告。
 
@@ -37,6 +37,18 @@
 9. 开发期间绝不编辑 `publish/`；它只用于最终发布包。
 
 ---
+
+## 发布前验证源码下载
+
+从同一候选 Git 提交创建 ZIP 和独立克隆。用 `git archive --format=zip --output=<ZIP路径> <候选提交>` 导出源码，用 `git clone --no-local <候选仓库> <克隆目录>` 创建独立克隆并核对提交。至少一份解压目录包含空格和中文。用干净的 Python 3.12 环境，在两份目录分别执行：
+
+```powershell
+python tools/check-source-download.py --ui-language zh-CN
+python tools/check-source-download.py --ui-language zh-CN --release
+```
+
+发布检查会运行文档检查、样本预览、Harness2 本地工单入口和有效命令卡审计。完整工具回归按需运行 `python tools/test-suite.py --ui-language zh-CN --scope tools`。真实编辑器、游戏和可选插件按各自的安装说明验证。记录 Python 版本、候选提交、运行结果，以及验证环境是否为独立机器。
+
 
 ## 💬 与智能体对话示例
 

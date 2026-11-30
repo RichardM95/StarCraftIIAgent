@@ -173,7 +173,7 @@ def native_request(request_path: Path):
         return result
 
 
-def invoke(prompt: str, allowed_files=(), *, label='call', effort=None):
+def invoke(prompt: str, allowed_files=(), *, label='call', effort=None, cache_namespace=None):
     config = settings()
     if effort is not None:
         if effort not in ('low', 'medium', 'high', 'xhigh'):
@@ -185,7 +185,10 @@ def invoke(prompt: str, allowed_files=(), *, label='call', effort=None):
                       'type': 'object', 'additionalProperties': False, 'required': ['path', 'content'],
                       'properties': {'path': {'type': 'string', 'enum': list(allowed_files) or ['__no_file_changes__']},
                                      'content': {'type': 'string'}}}}}}
-    identity = hashlib.sha256(json.dumps([config, prompt, schema], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    cache_key = [config, prompt, schema]
+    if cache_namespace is not None:
+        cache_key.append(cache_namespace)
+    identity = hashlib.sha256(json.dumps(cache_key, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     directory = STATE / 'codex-calls' / identity
     directory.mkdir(parents=True, exist_ok=True)
     request = directory / 'request.json'

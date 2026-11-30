@@ -128,7 +128,7 @@ class _Patch:
 
 class _Library:
     @timed('xml_load')
-    def __init__(self, roots: list[Path], *, previous=None, fingerprints=None, document_loader=None):
+    def __init__(self, roots: list[Path], *, previous=None, fingerprints=None, document_loader=None, catalogs=None):
         self._previous_documents = previous.documents if previous else {}
         self._expected_hashes = fingerprints or {}
         self._document_loader = document_loader
@@ -142,7 +142,8 @@ class _Library:
         self.arrays: set[tuple[str, tuple[str, ...]]] = set()
         self._seen: set[Path] = set()
         self.documents = {}
-        self._roots = [Path(root).resolve() for root in roots]
+        self._catalogs = None if catalogs is None else {_catalog_name(name) for name in catalogs}
+        self._roots = [root.resolve() if isinstance(root, Path) else Path(root).resolve() for root in roots]
         for layer, root in enumerate(self._roots):
             if not root.is_dir():
                 raise SC2Error("catalog_root_not_directory", "Catalog 读取需要组件文件夹", path=str(root))
@@ -159,6 +160,8 @@ class _Library:
                 self.warnings.append({"code": "no_base_catalog", "root": str(root)})
                 continue
             for catalog in _CATALOGS:
+                if self._catalogs is not None and catalog not in self._catalogs:
+                    continue
                 path = _case_path(data, f"GameData/{catalog}Data.xml")
                 if path and path.is_file():
                     self._load(path, data, root, layer, [])
@@ -209,6 +212,8 @@ class _Library:
             catalog = _type_catalog(element.tag)
             if not catalog:
                 self.warnings.append({"code": "unsupported_catalog_entry", "file": str(path), "tag": element.tag})
+                continue
+            if self._catalogs is not None and catalog not in self._catalogs:
                 continue
             patch = _Patch(element, path, root, layer, document_digest)
             object_id = element.get("id")
@@ -400,9 +405,10 @@ class CatalogSession:
     must be recreated after filesystem changes; no global stale cache exists.
     """
 
-    def __init__(self, roots: list[Path], *, previous=None):
+    def __init__(self, roots: list[Path], *, previous=None, catalogs=None):
         self._library = _Library(roots, previous=previous._library if previous else None,
-                                 fingerprints=previous.file_fingerprints() if previous else None)
+                                 fingerprints=previous.file_fingerprints() if previous else None,
+                                 catalogs=catalogs)
         self._source_documents: dict[Path, tuple[bytes, _Span]] = {}
 
     def inspect(self, catalog: str, object_id: str) -> dict:
@@ -417,9 +423,10 @@ class CatalogSession:
     def catalog_names(self) -> list[str]:
         return sorted({kind for kind, _identifier in self._library.objects})
 
-    def object_ids(self, catalog: str) -> list[str]:
+    def object_ids(self, catalog: str, *, root: Path | None = None) -> list[str]:
         kind = _catalog_name(catalog)
-        return sorted(identifier for object_kind, identifier in self._library.objects if object_kind == kind)
+        return sorted(identifier for (object_kind, identifier), patches in self._library.objects.items()
+                      if object_kind == kind and (root is None or any(patch.root == root for patch in patches)))
 
     def files(self) -> list[str]:
         return [str(path) for path in self._library.files]

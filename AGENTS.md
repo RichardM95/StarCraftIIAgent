@@ -1,9 +1,11 @@
 # AGENTS.md — 入口文件
 
 [English](AGENTS.en.md)
-## 离线优先验收
+## 离线优先制作与验收
 
-普通检查不启动编辑器或游戏；地图运行测试默认使用 `sc2_validate_run_test`，自动离线生成、检查、打包并直接启动游戏收集 Bank 和增量日志。仅不支持的结构、原生保存或专项编辑器验收才说明原因后使用编辑器。具体流程与证据要求见 [offline testing](wiki/guides/offline-testing.md)。
+<!-- eval:offline-first -->
+GUI 触发器优先走可编辑源码、离线 Galaxy 生成和静态检查。普通查询、预览和静态检查通过 CLI 或 MCP 完成。地图运行验收默认用 `sc2_validate_run_test` 离线构建、打包并直接启动游戏。确认离线生成能力缺口、明确要求原生操作或需要专项编辑器验收时，说明具体原因并按交接流程进入编辑器。[离线流程](wiki/guides/offline-testing.md)
+<!-- /eval:offline-first -->
 
 生命周期的 `Editor accepted` 是按需分支；离线运行可从 `static validation passed` 直接达到有范围的 `packaged runtime passed`，不冒充编辑器验收。账本 `Validation Route: offline` 需要 `Offline Validation` 和实际运行证据；旧账本缺省走 `editor`。
 
@@ -40,6 +42,8 @@
 用于 **StarCraft II 自定义战役**开发的起始工作区，配合 AI 辅助（CCM 社区）。包含 WoL/HotS/LotV `DataEditorXML/` grep 导出、正式 XSD schema、快速静态 linter、token 高效的 catalog 查询工具、Galaxy/XML 陷阱，以及结构化的 wiki 布局用于设计、实现和参考。
 
 ## 智能体技能与指导
+
+主智能体默认执行。当前任务须经用户明确允许使用子代理，才可委派给原生子代理、CLI 或 MCP 工作者。许可仅适用于该任务。
 
 ### 技能库
 统一技能库位于 `skills/`，采用 router + sub-skill 布局。SC2 模组/地图实现任务加载 `skills/sc2-project-entry/SKILL.md`，再按主题加载对应技能；普通文档或工具维护任务只读取相关规则与文件。布局概览见 [Wiki 路由](wiki/index.md)。
@@ -104,7 +108,8 @@
 ### Catalog 和 XML 编写
 - 写 XML 前运行 `python tools/sc2-catalog-query.py`；需要字段形状或案例时精确查询 `DataEditorXML/*.txt` 或 `python tools/sc2-reference-query.py`。字段名和 ID 区分大小写。组件样例不代表活动依赖。
 - 模组源变更验证实际目标组件；工具与文档改动使用对应 scope 或具体回归，跨模块调整按主入口执行综合验收。
-- Editor 保存通过后，运行 `python tools/audit-gamestrings-anchors.py --locale zhCN --fill` 恢复当前模组缺失的玩家面向字符串锚点；其他项目传其实际语言。
+- 新增或修改 Catalog 文字时，玩家文字写入目标语言的 `GameStrings.txt`，数据编辑器文字写入同语言的 `ObjectStrings.txt`。按 [sc2-localization](skills/sc2-localization/SKILL.md) 核对有效引用、交付前审计，并在 Editor 保存后按需补齐。
+- 编写、改写或审核天赋、技能、升级、按钮和状态的玩家说明时，使用[数据命名与说明文本技能](skills/sc2-data-naming-and-text/SKILL.md)。
 
 ### SC2 Modding XML 规则
 - XML 注释和属性值只用 ASCII 字符
@@ -121,10 +126,14 @@
 
 ## 需要 SC2 Editor GUI 的验收与操作
 
+用户要求打开 `.SC2Map`、`.SC2Mod` 或任务需要原生编辑器时，按 `agent-desktop` → `computer-use` 的顺序操作配置中的 `Support64\SC2Editor_x64.exe`。切换控制工具前重新确认同一会话、文档和操作授权。目标路径、启动分支和保存证据按[编辑器交接](wiki/guides/editor-handoff.md#打开地图和模组)核对。
+
 - 打开和保存 Blizzard 地图（需要 SC2 账号登录）
 - 地形编辑、地图扩建、场景布置、桥梁/隧道连接先加载 `skills/sc2-terrain-editing/SKILL.md`，按明确指定的地图查询能力与证据范围；任务物件和 GUI 组织同时加载 `skills/sc2-map-triggers/SKILL.md`。已实现操作可写入独立 Components 副本，缺口按该技能做单项编辑器实验；完整编辑器对齐为可选扩展。已获授权且 GUI 控制经验证可用时，智能体可执行编辑器操作；仅将无法执行的必要步骤交给用户。验收按实际操作、产物和观察结果分别记录。
 - 过场动画和 cinematics
-- 将模组/地图保存为 Components（用户操作 — 见 `setup.md`）
+<!-- eval:native-save -->
+- 原生保存 Components 时，智能体用已授权的桌面工具完成保存，从目标路径重开并读回修改。两种控制工具都受阻时，只交接剩余步骤。
+<!-- /eval:native-save -->
 
 ## SC2 Editor 注意事项
 
@@ -139,7 +148,8 @@
 |---|---|
 | 查询、解释、只读调查 | 定向读取必要证据并直接回答，无需维护验收 |
 | 文档或局部工具修改 | 检查相关链接、技能入口或具体回归；使用 --scope docs 或 tools |
-| 模组/地图修改 | 核对有效值后编辑实际源，验证受影响组件；使用 --scope mod 和明确目标 |
+| 单个已有文本或单位属性 | 核对实际引用或有效值，修改后定向读回。共享键或父对象先查影响范围。 |
+| 涉及多组件的模组/地图修改 | 按受影响组件选择检查，需要综合静态检查时对明确目标使用 `--scope mod`。 |
 | 共享工具调整或完整测试 | 运行工具、文档及实际目标所需检查；无活动项目时分别执行 tools 与 docs |
 | 部署、恢复 | 用户请求或已授权任务确实需要时执行，保留路径保护与恢复能力 |
 

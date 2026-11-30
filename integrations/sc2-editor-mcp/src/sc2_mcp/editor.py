@@ -180,9 +180,12 @@ def _owned_process(pid: int) -> bool:
 def processes(installation: Path | None = None) -> list[dict[str, Any]]:
     root = Path(installation).resolve() if installation else None
     result = []
-    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline", "create_time", "status", "num_threads"]):
+    for proc in psutil.process_iter(["name"]):
         try:
             info = proc.info
+            if (info.get("name") or "").lower() not in _NAMES:
+                continue
+            info = proc.as_dict(attrs=["pid", "name", "exe", "cmdline", "create_time", "status", "num_threads"])
             if (info["name"] or "").lower() not in _NAMES:
                 continue
             if info.get("num_threads") == 0 and info.get("create_time") and time.time()-info["create_time"] > 90:
@@ -562,8 +565,8 @@ def build_launch_command(map_path: Path, installation: Path, mode: str = "editor
 
 def _launch(plan: dict) -> dict:
     _windows()
-    names = {"sc2editor_x64.exe", "sc2editor.exe"} if plan["mode"] == "editor" else {"sc2_x64.exe", "sc2.exe"}
-    existing = [p for p in processes() if p["name"].lower() in names]
+    # Switcher handoff is guarded by the shared heavy_activity gate; this final private check covers Editor/native Game only.
+    existing = [p for p in processes() if p["name"].lower() in (_NAMES - {"sc2switcher_x64.exe"})]
     if existing:
         raise SC2Error("APPLICATION_ALREADY_RUNNING", "已有同类程序运行，无法确认未保存文档或游戏状态；未发出启动请求。", processes=existing)
     issued = time.time()
@@ -586,14 +589,20 @@ def _launch(plan: dict) -> dict:
 
 
 def open_editor(map_path: Path, installation: Path, product: str = "s2_cn") -> dict:
-    return _launch(build_launch_command(map_path, installation, "editor", product))
+    from .agent_bridge import sc2_activity
+    plan = build_launch_command(map_path, installation, "editor", product)
+    try:
+        with sc2_activity.heavy_activity("SC2 编辑器启动", include_editors=True):
+            return _launch(plan)
+    except sc2_activity.ActivityBusy as exc:
+        raise SC2Error("heavy_activity_busy", str(exc)) from exc
 
 
 def launch_test(map_path: Path, installation: Path, product: str = "s2_cn") -> dict:
     from .agent_bridge import sc2_activity
     plan = build_launch_command(map_path, installation, "test", product)
     try:
-        with sc2_activity.heavy_activity("SC2 游戏启动"):
+        with sc2_activity.heavy_activity("SC2 游戏启动", include_editors=True):
             pending = sc2_activity.reserve_start()
             try:
                 return _launch(plan)

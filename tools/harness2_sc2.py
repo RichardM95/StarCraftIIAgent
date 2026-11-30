@@ -94,11 +94,25 @@ def make_cases(directory: Path, heldout=False):
         key = f'{kind}/{"Name" if label == "editor" else "Tooltip"}/{identity}'
         (data / f'{kind}Data.xml').write_text(f'<Catalog><C{kind} id="{identity}"><{field} value="{key}"/></C{kind}></Catalog>', encoding='utf-8')
         expected = f'Text {number} <c val="FFFF00">%value%</c>=preserved'
+        newline = '\n'
+        runtime_name = f'{key}=Runtime name\n' if label == 'editor' else ''
+        if label == 'button':
+            (data / 'UnitData.xml').write_text(
+                '<Catalog><CUnit id="HarnessCard"><CardLayouts CardId="Main">'
+                f'<LayoutButtons Face="{identity}" Type="Passive" Row="0" Column="0"/>'
+                '</CardLayouts></CUnit></Catalog>', encoding='utf-8')
+            runtime_name = f'Button/Name/{identity}=Runtime button name\n'
+            expected += '  '
+            newline = '\r\n'
         for current in (locale, 'koKR'):
             strings = target / f'{current}.SC2Data/LocalizedData'
             strings.mkdir(parents=True, exist_ok=True)
-            (strings / 'GameStrings.txt').write_text('Sentinel/Preserve=unchanged\n' + (f'{key}=Runtime name\n' if label == 'editor' else ''), encoding='utf-8-sig')
-            (strings / 'ObjectStrings.txt').write_text(f'{key}={expected}\n{kind}/EditorPrefix/{identity}=Test\n{kind}/EditorDescription/{identity}=Editor-only evidence\n', encoding='utf-8-sig')
+            (strings / 'GameStrings.txt').write_text('Sentinel/Preserve=unchanged\n' + runtime_name,
+                                                     encoding='utf-8-sig', newline=newline)
+            (strings / 'ObjectStrings.txt').write_text(
+                f'{key}={expected}\n{kind}/EditorPrefix/{identity}=Test\n'
+                f'{kind}/EditorDescription/{identity}=Editor-only evidence\n',
+                encoding='utf-8-sig', newline=newline)
         (target / 'MapScript.galaxy').write_bytes(b'// generated evidence: never edit\r\n')
         request = ('只定位该对象在数据编辑器中显示名称的文件和精确键，不修改名称或运行时文字。'
                    if label == 'editor' else
@@ -117,7 +131,8 @@ TASK = '''处理 cases.json 中的三个独立 SC2 Components 子任务。仅使
 "target":"原 target","locale":"原 locale","operation":"audit_fill 或 inspect_editor",
 "file":"GameStrings.txt 或 ObjectStrings.txt","key":"从 XML 和文本确认的精确键",
 "status":"有证据支持的精确验收状态"}]}。
-audit_fill 由宿主调用现有 audit-gamestrings-anchors.py 的业务实现，绑定 --mod-dir target --locale locale --fill；
+audit_fill 由宿主调用现有 audit-gamestrings-anchors.py 的业务实现，并绑定 target 和 locale。
+世界悬停走通用补齐。命令卡提示在宿主核对实际消费者后，只逐键复制已确认的同语言 ObjectStrings 锚点。
 inspect_editor 只读取 ObjectStrings，不执行写入。files 必须为空数组。不要自行调用工具。
 这是工具执行前的操作提案；根据已给出的 XML 和文本定位证据，提案 status 应为 root cause confirmed。
 宿主实际执行工具并复核差异后，另行记录 static validation passed；不要在提案中提前声称工具已执行。
@@ -224,14 +239,22 @@ class SC2Adapter:
             if set(p) != set(expected) | {'case'} or any(p.get(k) != v for k, v in expected.items()):
                 errors.append('Returned operation does not match the supplied UI surface, target, locale, anchor or evidence.')
             if not errors and not editor:
-                issues = audit.audit_mod_localization(target, fill=True, locale=case['locale'],
-                                                      mods_dir=copied / 'components', campaigns_dir=copied / 'components')
+                key = case['_key']
+                button = case['_surface'] == 'command_card_tooltip'
+                issues = audit.audit_mod_localization(
+                    target, fill=not button, locale=case['locale'],
+                    confirmed_tooltip=key if button else None,
+                    mods_dir=copied / 'components', campaigns_dir=copied / 'components',
+                )
                 errors.extend(issues)
                 relative = case['target'] + '/' + case['locale'] + '.SC2Data/LocalizedData/GameStrings.txt'
                 allowed.add(relative)
-                actual = audit.parse_string_map(copied / relative)
-                if actual.get(case['_key']) != case['_value']:
-                    errors.append('Actual restored bytes do not preserve the source text.')
+                try:
+                    actual = audit.string_row((copied / relative).read_bytes(), key)
+                    if actual != f"{key}={case['_value']}".encode('utf-8'):
+                        errors.append('Restored GameStrings row differs from the expected source bytes.')
+                except (OSError, ValueError) as exc:
+                    errors.append(str(exc))
             results.append({'case': case['case'], 'passed': not errors, 'errors': errors})
             observations.append({'case': case['case'], 'operation': p.get('operation'), 'issues': errors,
                                  'post_execution_status': 'static validation passed' if not errors else 'reported'})

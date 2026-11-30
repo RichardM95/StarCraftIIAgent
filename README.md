@@ -8,52 +8,37 @@
 
 [安装指南](setup.md) · [工作区规则](AGENTS.md) · [Wiki](wiki/index.md) · [工具指南](tools/README.md) · [完整开发示例](wiki/guides/development-conversations.md) · [离线构建与测试](wiki/guides/offline-testing.md)
 
+## 快速开始
+
+1. **加载规则。** 在助手中打开本工作区，发送“先读取 AGENTS.md 和 skills/sc2-project-entry/SKILL.md，再处理我的任务”。宿主未自动发现技能时，也可直接读取这些文件。
+2. **运行基础自检。** 源码 ZIP 解压或克隆后，在仓库根目录运行下列命令。需要 Python 3.12，无需 Git、项目配置或 SC2 安装。随附样本应显示 1 个目标数量参数和 1 项待处理，预览只读。
+
+   ```powershell
+   python tools/check-source-download.py --ui-language zh-CN
+   ```
+
+3. **提供目标。** 修改模组前，发送“我的主 Mod Components 文件夹是 `<实际路径>`，请完成项目初始化”，再提出具体任务。只研究官方案例或检查一张地图时，可以直接给出目标，无需切换主项目。
+
+初始化会运行 `tools/init-project.py`，递归检查依赖并生成本机 `agent-config.json`，无需手工编辑 JSON。新克隆没有此文件是正常情况。Components 是编辑器保存出的组件文件夹；只有 `.SC2Mod` / `.SC2Map` 归档文件时，先按[初始化指南](wiki/guides/project-initialization.md)和[归档指南](tools/README.md#打包组件与格式转换)确认读取或转换方式。
+
 <a id="常见场景示例"></a>
 
 ## 从你的第一项任务开始
 
 | 可以直接发送的请求 | 第一次回复应给你什么 |
 |---|---|
-| “查一个官方战役里只完成一次任务目标的例子。” | 来源组件、触发器和生效条件。只读研究无需初始化项目。 |
-| “检查 `<地图.SC2Map>` 里的撤离区触发器，先预览怎样改成只有玩家 1 能完成一次。” | 实际检查的 Components 地图路径、区域和现有条件，再展示拟修改的行为。 |
-| “我的主 Mod 在 `<主模组.SC2Mod>`，请初始化项目。” | 解析出的主项目、实际编辑源和活动依赖。 |
-| “查询当前项目中陆战队员的生命、武器和生产条件，这次不修改。” | 对应单位 ID、当前有效值及来源；重名时先确认对象。 |
-| “把当前项目中陆战队员的基础生命改成120，保留已有升级效果，先不部署。” | 修改前后基础值、实际源位置和相关静态检查结果。 |
-| “给追猎者新增一个冷却10秒的暗影闪现，保留原技能。” | 能力、按钮、命令卡和文字的接线结果，以及离线检查与按需游戏验证步骤。 |
+| “只读查询 <单位 ID> 的有效生命和武器。” | 单位 ID、有效值和实际来源。 |
+| “纠正 <Tooltip 键> 的一个错字，保留占位符。” | 实际消费者、修改后文字和键读回结果。 |
+| “给 <地图.SC2Map> 预览 玩家 1 只触发一次的撤离逻辑。” | 目标地图、区域、条件及拟修改行为。 |
+| “用 <地图.SC2Map> 的独立副本运行撤离检查。” | 实际候选、执行的检查和获得的证据。 |
 
-在能够读取本地工作区并执行工具的 AI 助手中打开本目录，将路径替换成实际 Components 目录。通常直接描述目标即可，已知信息由智能体查询；不需要记住技能名称或工具参数。[完整36个开发场景](wiki/guides/development-conversations.md) · [已保存地图的多轮协作](wiki/guides/development-conversations.md#saved-map-examples) · [游戏内对白制作案例](wiki/reference/trigger-dialogue-examples.md)
-
-第一次提需求时，说明目标、期望结果和本轮范围即可，例如：
-
-```text
-目标是 <地图或模组的Components路径>。
-我想让玩家1首次进入撤离区时完成任务，重复进入不再触发。
-先只读检查现有逻辑，再给出修改预览，不应用到目标源。
-```
-
-| 你可以怎么说 | 智能体应怎样处理 |
-|---|---|
-| “这次只读调查。” | 查询现有内容和来源，不修改目标地图或模组源码。 |
-| “先给我预览，不应用。” | 展示拟修改的行为、差异和影响；工具可能生成隔离副本、候选或报告。 |
-| “按这个方案修改，暂不部署。” | 修改已明确的开发源，运行相关检查并报告实际结果；修改与部署可以分别指定。 |
+[完整开发示例与多轮对话](wiki/guides/development-conversations.md)
 
 ## 按任务准备环境
 
 基础工具推荐 Windows 和 Python 3.12。使用共享 CLI/MCP 时安装独立的 Python 3.12+ 环境。离线 Galaxy 编译还需要 Node 22+ 和已安装的前端。编辑器与游戏验收需要本机 SC2，正式 XML schema 校验需要 lxml 或 xmllint。[安装指南](setup.md) · [完整集成回归与 Windows UAC 补验](wiki/guides/shared-tools.md)
 
-## 快速开始
-
-1. **加载规则。** 在助手中打开本工作区，发送“先读取 AGENTS.md 和 skills/sc2-project-entry/SKILL.md，再处理我的任务”。宿主未自动发现技能时，也可直接读取这些文件。
-2. **检查安装。** 在工作区根目录运行下列检查，或让助手执行；两项都不需要选择项目。
-
-   ```powershell
-   python tools/test-suite.py --ui-language zh-CN --scope docs
-   python tools/test-suite.py --ui-language zh-CN --scope tools
-   ```
-
-3. **提供目标。** 修改模组前，发送“我的主 Mod Components 文件夹是 `<实际路径>`，请完成项目初始化”，再提出具体任务。只研究官方案例或检查一张地图时，可以直接给出目标，无需切换主项目。
-
-初始化会运行 `tools/init-project.py`，递归检查依赖并生成本机 `agent-config.json`，无需手工编辑 JSON。新克隆没有此文件是正常情况。Components 是编辑器保存出的组件文件夹；只有 `.SC2Mod` / `.SC2Map` 归档文件时，先按[初始化指南](wiki/guides/project-initialization.md)和[归档指南](tools/README.md#打包组件与格式转换)确认读取或转换方式。
+中文对话与工具提示可显式选择 `--ui-language zh-CN`。SC2 数据语言另外用 `--locale`。 [语言选项](wiki/guides/agent-language.md)
 
 ## 验证流程：离线优先
 

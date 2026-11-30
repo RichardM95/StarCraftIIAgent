@@ -4,16 +4,31 @@ import json
 import re
 from .errors import SC2Error
 
+# Returned by Generator.attempt() when a dependency-only declaration was skipped.
+_SKIPPED=object()
+_CATALOG_STRING_OPERATORS = {
+    ('Ntve', 'FunctionDef', '2FCF6091'): ('ConvertStringToCatalogEntry', 'catalogentry', 'A19FD4B8'),
+    ('Ntve', 'FunctionDef', '3CB80413'): ('ConvertStringToCatalogFieldName', 'catalogfieldname', '23B136D0'),
+    ('Ntve', 'FunctionDef', 'AEA77E17'): ('ConvertStringToCatalogFieldPath', 'catalogfieldpath', 'DA18B13D'),
+}
+
 
 class Generator:
-    def __init__(self, target, external_libraries=(), bindings=None):
+    catalog_only = False
+
+    def __init__(self, target, external_libraries=(), bindings=None, *, catalog_only=False):
         self.target=target; self.lines=[]; self.source_map=[]; self.stack=set(); self.functions={}; self.variables={}
         self.external_libraries={'Ntve',*external_libraries}
+        self.catalog_only=catalog_only
         self.bindings = bindings
         self.parameter_scopes = []
         self.call_sites = []
         self.foreach_scopes = []
         self.switch_scopes = []
+        # Per function/trigger scope: list of (group_temp,cursor_temp) tuples of the exact NativeLib
+        # player-group loops, hoisted by body; playergroup_cursor is the innermost active cursor temp.
+        self.playergroup_scopes = []
+        self.playergroup_cursor = None
         self.body_decl_lens = {}
         self.resource_inputs = {}
         # (path,key) of every Variable registered at Root/Category, plus the minimal
@@ -21,6 +36,11 @@ class Generator:
         self.global_variables = {}
         # (path,key) of registered global scalar int Constants -> literal int.
         self.global_constants = {}
+        # generate() sets these: only the target component compiles fail-closed, while a dependency's
+        # unmodelled GUI form is recorded in skipped and left out of the static-check script.
+        self.primary = None
+        self.skipped = []
+        self.schedule = {}
 
     def mapping(self):
         if self.bindings is None:
@@ -33,6 +53,23 @@ class Generator:
 
     def error(self, message, d, key):
         raise SC2Error('trigger_generation_unsupported',message,path=str(d.path),node=list(key))
+
+    def attempt(self, d, key, fn):
+        """Compile one declaration: the map's own source fails closed, a dependency is recorded.
+
+        A dependency may define a GUI form this conservative compiler does not model. Emitting a
+        script is only a static check of the target, so such a declaration is skipped and rolled
+        back instead of aborting; a later reference to it still fails with a clear error.
+        """
+        if self.primary is None or str(d.component).casefold()==self.primary:return fn()
+        marks=(len(self.lines),len(self.source_map))
+        sizes=[len(group) for group in self.schedule.values()]
+        try:return fn()
+        except SC2Error as exc:
+            del self.lines[marks[0]:]; del self.source_map[marks[1]:]
+            for group,size in zip(self.schedule.values(),sizes):del group[size:]
+            self.skipped.append({'node':list(key),'path':str(d.path),'error':exc.as_dict()})
+            return _SKIPPED
 
     def emit(self, text, d, key):
         start=len(self.lines)+1
@@ -48,8 +85,27 @@ class Generator:
 
     def symbol(self,d,key):
         e=d.elements[key]
-        name=e.findtext('Identifier') or d.name(key) or key[2]
-        name=re.sub('[^A-Za-z0-9_]','',name)
+        ident=e.findtext('Identifier')
+        if ident:
+            # Explicit Identifier keeps the historical spelling and casing exactly: an authored
+            # name is already valid Galaxy, so it is stripped but never case-folded or hex-encoded.
+            name=re.sub('[^A-Za-z0-9_]','',ident)
+        else:
+            # Document.name returns key[2] when nothing is stored, so a display name equal to the key
+            # tail is really the missing-name case and keeps the old raw-key fallback and casing.
+            display=d.name(key) or ''
+            if display==key[2] or not display:
+                name=re.sub('[^A-Za-z0-9_]','',key[2])
+            else:
+                # ASCII characters are kept verbatim; every non-ASCII character becomes its upper-case
+                # UTF-8 hex so distinct CJK labels stay distinct instead of collapsing to an empty name.
+                # A display name with nothing nameable keeps the old empty result, which the guard below
+                # turns into N exactly as before; it never falls back to the raw key.
+                name=''.join(c if re.fullmatch('[A-Za-z0-9_]',c) else c.encode('utf-8').hex().upper()
+                             for c in display if ord(c)>127 or re.fullmatch('[A-Za-z0-9_]',c))
+                # Only the display-name fallback of a Variable/ParamDef lowers the initial character,
+                # matching the native Editor headers (gv_rogueDifficulty, lp_talent).
+                if name and key[1] in {'Variable','ParamDef'}:name=name[0].lower()+name[1:]
         if not name or name[0].isdigit():name='N'+name
         prefix='' if key[1]=='ParamDef' else ('lib'+key[0]+'_' if key[0] else '')
         return prefix+{'Variable':'gv_','ParamDef':'lp_','FunctionDef':'gf_','Trigger':'gt_'}.get(key[1],'v_')+name
@@ -61,38 +117,74 @@ class Generator:
         if not value or not re.fullmatch('[a-z]+',value):self.error('unsupported type',d,key)
         # Constant is accepted only for the exact VariableType of a global Constant registered by
         # constant_literal; every other use (local/ParamDef/ReturnType/unknown attribute/array) fails.
+        # Verified catalog selector metadata: exactly ParameterType/Type(gamelink)/GameType(Effect)/
+        # EntryType(CEffectDamage) as one empty leaf with the single exact Value attribute. Selector
+        # metadata only; the Galaxy expression type stays the mapped string alias.
+        entries=container.findall('EntryType') if container is not None else []
+        if entries:
+            entry=entries[0]
+            # The verified selector shape is exactly Type/GameType/EntryType, so the child-tag set is
+            # fixed here; outside this shape the pre-existing guard below applies unchanged.
+            if (tag!='ParameterType' or len(entries)!=1 or set(entry.attrib)!={'Value'} or len(entry)
+                    or entry.get('Value')!='CEffectDamage' or value!='gamelink'
+                    or container.findall('Type')!=[t] or not t.attrib=={'Value':'gamelink'} or len(t)
+                    or container.find('GameType') is None
+                    or len(container.findall('GameType'))!=1 or set(container.find('GameType').attrib)!={'Value'}
+                    or len(container.find('GameType')) or container.find('GameType').get('Value')!='Effect'
+                    or {c.tag for c in container}!={'Type','GameType','EntryType'}
+                    or len(container)!=3 or container[1].tag!='GameType' or container[2] is not entry):
+                self.error('unsupported array/reference type',d,key)
         constant=container is not None and container.find('Constant') is not None
         if constant:
             if tag!='VariableType' or 'constant' not in (self.global_variables.get((str(d.path),key)) or {}):self.error('unsupported array/reference type',d,key)
             if (any(c.tag not in {'Type','Constant'} for c in container) or len(container.findall('Type'))!=1 or len(container.findall('Constant'))!=1
                     or container.find('Constant').attrib or len(container.find('Constant'))):self.error('unsupported array/reference type',d,key)
-        elif container is not None and any(c.tag not in {'Type','TypeElement','GameType','ArraySize'} for c in container):self.error('unsupported array/reference type',d,key)
+        elif container is not None and not entries and any(c.tag not in {'Type','TypeElement','GameType','ArraySize'} for c in container):self.error('unsupported array/reference type',d,key)
         mapped=self.mapping().type(e,d,key,tag)
         if not mapped:self.error('type has no resolved Galaxy representation',d,key)
         arrays=container.findall('ArraySize') if container is not None else []
-        if len(arrays)>1:self.error('duplicate ArraySize',d,key)
         if arrays:
             if constant:self.error('unsupported array/reference type',d,key)
-            a=arrays[0]
             if tag!='VariableType':self.error('unsupported array type',d,key)
+            entry=self.global_variables.get((str(d.path),key),{})
+            if 'array' in entry and mapped!='void':
+                return mapped + ''.join(f'[{bound + 1}]' for bound in entry['array'])
+            if len(arrays)>1:self.error('duplicate ArraySize',d,key)
             if mapped=='string':
                 # Existing local/declaration string arrays: Dim0 literal editor maximum only.
+                a=arrays[0]
                 if set(a.attrib)!={'Dim','Value'} or len(a) or a.get('Dim')!='0' or not re.fullmatch('[0-9]+',a.get('Value','')) or int(a.get('Value'))>8191:self.error('unsupported array type',d,key)
                 return mapped+'['+str(int(a.get('Value'))+1)+']'
-            if mapped=='int':
-                # Only an int array already registered as a Root/Category global (arrays are
-                # applied before functions/triggers are emitted); locals carry another identity.
-                entry=self.global_variables.get((str(d.path),key))
-                if entry is None or 'array' not in entry:self.error('unsupported array type',d,key)
-                return mapped+'['+str(self.int_array_length(a,d,key)+1)+']'
             self.error('unsupported array type',d,key)
         return mapped
 
     def expr(self,d,key,e):
-        variants=[c for c in e if c.tag in {'FunctionCall','Variable','Parameter','Preset','ValueElement','Value'}]
+        variants=[c for c in e if c.tag in {'FunctionCall','Variable','Parameter','Preset','ValuePreset','ValueElement','Value'}]
         if any(c.tag=='Array' for c in e) and not (len(variants)==1 and variants[0].tag=='Variable'):self.error('array index requires variable reference',d,key)
         value_type=e.find('ValueType')
         value_id=e.find('ValueId')
+        if not variants and value_type is not None and value_type.get('Type')=='difficulty' and value_id is not None:
+            ident=value_id.get('Id','')
+            if (len(e.findall('ValueId'))==1 and ident.isdigit() and 0<=int(ident)<=4
+                    and all(c.tag in {'ParameterDef','ValueType','ValueId','Comment'} for c in e)):
+                return str(int(ident))
+        if value_id is not None and value_type is not None and value_type.get('Type') in {'unit','point','camerainfo'}:
+            # Native Components resource literals use ValueId without a Value node.
+            # Resolve the actual placed object, keeping the source fingerprint bound.
+            from .storage import digest,safe_path
+            from xml.etree import ElementTree as ET
+            kind=value_type.get('Type');ident=value_id.get('Id','')
+            if (variants or len(e.findall('ValueId'))!=1 or len(e.findall('ValueType'))!=1
+                    or any(c.tag not in {'ParameterDef','ValueType','ValueId','Comment'} for c in e)
+                    or not ident.isdigit() or int(ident)>2147483647):
+                self.error('invalid placed resource literal',d,key)
+            path=safe_path(d.component,'Objects')
+            if not path.is_file():self.error('placed resource file missing',d,key)
+            raw=path.read_bytes();tag={'unit':'ObjectUnit','point':'ObjectPoint','camerainfo':'ObjectCamera'}[kind]
+            matches=[o for o in ET.fromstring(raw).findall(tag) if o.get('Id')==ident]
+            if len(matches)!=1:self.error('placed resource ID missing or ambiguous',d,key)
+            self.resource_inputs[str(path)]={'sha256':digest(raw),'kind':'Objects'}
+            return self.mapping().bind({'unit':'UnitFromId','point':'PointFromId','camerainfo':'CameraInfoFromId'}[kind],kind,['int'],[str(int(ident))],False,d,key,key)
         if value_id is not None and value_type is not None and value_type.get('Type')=='region':
             from .storage import digest,safe_path
             from xml.etree import ElementTree as ET
@@ -114,12 +206,47 @@ class Generator:
                     and tag_counts['ValueGameType']<=(1 if value_type.get('Type')=='gamelink' else 0)
                     and all(c.tag in allowed for c in e)):
                 return json.dumps('',ensure_ascii=True)
+        if len(variants)>1 and all(v.tag=='ValuePreset' for v in variants):
+            members=[];parents=[]
+            if any(c.tag not in {'ParameterDef','ValueType','ValuePreset','Comment'} for c in e):self.error('ambiguous preset flags',d,key)
+            for v in variants:
+                vd,vk,ve=self.resolve(v,d,key)
+                groups=[(pk,p) for pk,p in vd.elements.items() if pk[0]==vk[0] and pk[1]=='Preset'
+                        and p.find('PresetAsBits') is not None and p.find("BaseType[@Value='int']") is not None
+                        and any(c.get('Id')==vk[2] and c.get('Type')=='PresetValue' for c in p.findall('Item'))]
+                value=ve.findtext('Value','')
+                if len(groups)!=1 or not re.fullmatch(r'[A-Za-z_]\w*|\d+',value):self.error('preset flags require one explicit integer bit group',vd,vk)
+                parents.append((str(vd.path),groups[0][0]));members.append(value)
+            if len(set(parents))!=1:self.error('preset flags mix groups',d,key)
+            return '('+' | '.join(members)+')'
         if len(variants)!=1:self.error('ambiguous or unsupported parameter value',d,key)
         v=variants[0]
         if v.tag=='Value':
             t=e.find('ValueType'); t=t.get('Type') if t is not None else None; value=v.text or ''
             if t=='text':return 'StringExternal('+json.dumps(value)+')'
+            if t in {'modelanim','convstateindex'}:
+                # Native Components store model animation names as a quoted string,
+                # e.g. <Value>"Stand Work"</Value>; retain that literal exactly.
+                try:animation=json.loads(value)
+                except (ValueError,TypeError):self.error('invalid model animation literal',d,key)
+                if not isinstance(animation,str):self.error('invalid model animation literal',d,key)
+                return json.dumps(animation,ensure_ascii=True)
+            if (t=='filepath' and self.mapping().aliases.get(t)=='string'
+                    and len(e.findall('Value'))==1 and len(e.findall('ValueType'))==1
+                    and len(e.findall('ValueTypeInfo'))<=1
+                    and all(c.tag in {'ParameterDef','Value','ValueType','ValueTypeInfo','Comment'} for c in e)):
+                return json.dumps(value,ensure_ascii=True)
+            if t=='soundlink' and re.fullmatch(r'[A-Za-z0-9_]+',value):
+                return self.mapping().bind('SoundLink','soundlink',['string','int'],[json.dumps(value),'-1'],False,d,key,key)
+            if t=='color' and re.fullmatch(r'\d+,\d+,\d+,\d+',value):
+                channels=[int(x) for x in value.split(',')]
+                if any(x>255 for x in channels):self.error('invalid color channel',d,key)
+                return self.mapping().bind('ColorWithAlpha','color',['fixed']*4,[format(x*100/255,'.8f') for x in channels],False,d,key,key)
             if t in {'string','gamelink','anygamelink'}:return json.dumps(value,ensure_ascii=True)
+            if (t in {'actormsg','timeofday'} and self.mapping().aliases.get(t)=='string'
+                    and len(e.findall('Value'))==1 and len(e.findall('ValueType'))==1
+                    and all(c.tag in {'ParameterDef','Value','ValueType','Comment'} for c in e)):
+                return json.dumps(value,ensure_ascii=True)
             if t=='catalogentry' and self.mapping().aliases.get(t)=='string':
                 if (set(c.tag for c in e)<={'ParameterDef','Value','ValueType','Comment'}
                         and len(e.findall('Value'))==1 and len(e.findall('ValueType'))==1
@@ -162,6 +289,14 @@ class Generator:
             if t=='bool' and value in {'true','false'}:return value
             if t=='unitfilter':
                 quoted=json.dumps(value,ensure_ascii=True);return self.mapping().bind('UnitFilterStr','unitfilter',['string'],[quoted],False,d,key,key)
+            if t=='abilcmd':
+                ids=e.findall('ValueId');index=ids[0].get('Id','') if ids else '0'
+                if (len(ids)>1 or not index.isdigit() or int(index)>2147483647
+                        or len(e.findall('Value'))!=1 or len(e.findall('ValueType'))!=1
+                        or len(e.findall('ValueTypeInfo'))>1
+                        or any(c.tag not in {'ParameterDef','Value','ValueType','ValueId','ValueTypeInfo','Comment'} for c in e)):
+                    self.error('invalid ability command literal',d,key)
+                return self.mapping().bind('AbilityCommand','abilcmd',['string','int'],[json.dumps(value,ensure_ascii=True),str(int(index))],False,d,key,key)
             if t in {'int','byte','fixed'} and re.fullmatch(r'-?\d+(?:\.\d+)?',value):return value
             self.error('unsupported literal',d,key)
         dd,k,el=self.resolve(v,d,key)
@@ -170,7 +305,7 @@ class Generator:
                 if (str(dd.path), k) in scope:
                     return scope[(str(dd.path), k)]
         if v.tag=='FunctionCall':return self.call(dd,k,el,False)
-        if v.tag=='Preset':
+        if v.tag in {'Preset','ValuePreset'}:
             value=el.findtext('Value')
             if value is not None and value.startswith('"'):
                 try:
@@ -180,6 +315,23 @@ class Generator:
             if value is None:
                 implicit=self.implicit_integer_preset(dd,k,el)
                 if implicit is not None:return implicit
+                # Named NativeLib integer presets are backed by the active generated
+                # header. Use that declaration, never infer their ordinal from labels.
+                name=el.findtext('Identifier','')
+                parents=[p for pk,p in dd.elements.items() if pk[0]==k[0] and pk[1]=='Preset'
+                         and any(c.get('Type')=='PresetValue' and c.get('Id')==k[2] for c in p.findall('Item'))]
+                if (k[0]=='Ntve' and len(parents)==1 and re.fullmatch(r'[A-Za-z_]\w*',name)
+                        and parents[0].find('PresetInteger') is not None
+                        and parents[0].find('BaseType') is not None and parents[0].find('BaseType').get('Value')=='int'
+                        and parents[0].find('PresetGenConstVar') is not None
+                        and not ({c.tag for c in el}-{'Identifier','DefinesDefault'})):
+                    group=parents[0].findtext('Identifier','')
+                    if re.fullmatch(r'[A-Za-z_]\w*',group):
+                        symbol='libNtve_ge_'+group+'_'+name
+                        mapping=self.mapping()
+                        matches=[m.group(1) for path in mapping.active
+                                 for m in re.finditer(r'(?m)^\s*const\s+int\s+'+re.escape(symbol)+r'\s*=\s*(-?\d+)\s*;',mapping.files[path])]
+                        if len(matches)==1:return symbol
             if value is None or not re.fullmatch(r'-?\d+(?:\.\d+)?|[A-Za-z_]\w*|==|!=|<=|>=|<|>|\+|-|\*|/|%',value):self.error('unsupported preset',dd,k)
             return value
         if (v.tag=='ValueElement' and k[1]=='Preset' and value_type is not None and value_type.get('Type')=='preset'
@@ -188,7 +340,7 @@ class Generator:
             return '0'
         if v.tag=='ValueElement' and k[1]!='Trigger':self.error('unsupported element value',dd,k)
         arrays=el.findall('VariableType/ArraySize') if el is not None else []
-        if len(arrays)>1 or (el is not None and any(c.tag=='ArraySize' for c in el)):self.error('duplicate ArraySize',dd,k)
+        if el is not None and any(c.tag=='ArraySize' for c in el):self.error('duplicate ArraySize',dd,k)
         if not arrays:
             def has_array(node):
                 return any(True for _ in node.iter('Array'))
@@ -199,36 +351,59 @@ class Generator:
         if k[1]!='Variable':self.error('array is only supported for variable references',d,key)
         if set(c.tag for c in e)-{'ParameterDef','Variable','Array','Comment'}:self.error('unsupported array reference',d,key)
         refs=e.findall('Array')
-        if len(refs)!=1:self.error('array reference requires exactly one Array',d,key)
-        ref=refs[0]
+        sizes=[int(n) for n in re.findall(r'\[(\d+)\]',self.typ(el,dd,k,'VariableType'))]
+        if len(refs)!=len(sizes):
+            message='array reference requires exactly one Array' if len(sizes)==1 else 'array reference requires one Array index per dimension'
+            self.error(message,d,key)
+        indices=[self.array_index(d,key,ref,n) for ref,n in zip(refs,sizes,strict=True)]
+        return self.symbol(dd,k)+''.join(f'[{index}]' for index in indices)
+
+    def array_index(self,d,key,ref,size):
         if set(ref.attrib)-{'Type','Library','Id'}:self.error('unsupported array metadata',d,key)
         if ref.get('Type')!='Param' or len(ref) or not (ref.get('Id') or '').strip():self.error('unsupported array reference type',d,key)
         ad,ak,ae=self.resolve(ref,d,key)
-        size=self.typ(el,dd,k,'VariableType')
-        n=int(size[size.rfind('[')+1:-1])
-        if ae is None or set(c.tag for c in ae)-{'ParameterDef','Variable','ValueType','Value','Comment'}:self.error('unsupported array index',d,key)
+        reference_kinds={'Variable':'Variable','Parameter':'ParamDef','FunctionCall':'FunctionCall'}
+        if ae is None or set(c.tag for c in ae)-{'ParameterDef','ValueType','Value','Comment','Array',*reference_kinds}:self.error('unsupported array index',d,key)
         values=ae.findall('Value')
-        vrefs=ae.findall('Variable')
-        if len(values)==1 and not vrefs:
+        references=[child for child in ae if child.tag in reference_kinds]
+        nested=ae.findall('Array')
+        if len(values)==1 and not references and not nested:
             vtypes=ae.findall('ValueType')
             vtype=vtypes[0] if len(vtypes)==1 else None
             raw=values[0]
             if vtype is None or set(vtype.attrib)!={'Type'} or vtype.get('Type')!='int' or len(vtype) or raw.attrib or len(raw) or raw.text is None or not re.fullmatch('-?[0-9]+',raw.text):self.error('unsupported array index',d,key)
             idx=int(raw.text)
-            if not 0<=idx<n:self.error('array index out of range',d,key)
-            return self.symbol(dd,k)+'['+str(idx)+']'
-        if len(vrefs)==1 and not values and not ae.findall('ValueType'):
-            vref=vrefs[0]
-            if set(vref.attrib)-{'Type','Library','Id'} or len(vref) or vref.get('Type')!='Variable' or not (vref.get('Id') or '').strip():self.error('unsupported array index',d,key)
-            id,ik,ie=self.resolve(vref,ad,ak)
-            ivts=ie.findall('VariableType') if ie is not None else []
-            ivt=ivts[0] if len(ivts)==1 else None
-            itypes=ivt.findall('Type') if ivt is not None else []
-            itype=itypes[0] if len(itypes)==1 else None
-            if ik[1]!='Variable' or ivt is None or ivt.attrib or set(c.tag for c in ivt)-{'Type'}:self.error('array index must be an int scalar',d,key)
-            if itype is None or set(itype.attrib)!={'Value'} or itype.get('Value')!='int' or len(itype) or ie.find('VariableType/ArraySize') is not None:self.error('array index must be an int scalar',d,key)
-            return self.symbol(dd,k)+'['+self.symbol(id,ik)+']'
-        self.error('unsupported array index',d,key)
+            if not 0<=idx<size:self.error('array index out of range',d,key)
+            return str(idx)
+        if len(references)!=1 or values or ae.findall('ValueType'):
+            self.error('unsupported array index',d,key)
+        target=references[0]
+        kind=reference_kinds[target.tag]
+        if (set(target.attrib)-{'Type','Library','Id'} or len(target) or target.get('Type')!=kind
+                or not (target.get('Id') or '').strip() or (nested and kind!='Variable')):
+            self.error('unsupported array index',d,key)
+        index_doc,index_key,index_node=self.resolve(target,ad,ak)
+        if kind=='FunctionCall':
+            function_doc,function_key,function=self.resolve(index_node.find('FunctionDef'),index_doc,index_key)
+            if self.typ(function,function_doc,function_key,'ReturnType')!='int':
+                self.error('array index must be an int scalar',d,key)
+            return self.call(index_doc,index_key,index_node,False)
+        tag='VariableType' if kind=='Variable' else 'ParameterType'
+        index_container=index_node.find(tag)
+        expected_tags={'Type','ArraySize'} if nested else {'Type'}
+        if index_container is None or index_container.attrib or {child.tag for child in index_container}-expected_tags:
+            self.error('array index must be an int scalar',d,key)
+        index_type=self.typ(index_node,index_doc,index_key,tag)
+        if not nested:
+            if index_type!='int':self.error('array index must be an int scalar',d,key)
+            return self.symbol(index_doc,index_key)
+        if not re.fullmatch(r'int(?:\[\d+\])+',index_type):
+            self.error('array index must be an int scalar',d,key)
+        identity=(str(ad.path),ak)
+        if identity in self.stack:self.error('recursive array index',d,key)
+        self.stack.add(identity)
+        try:return self.expr(ad,ak,ae)
+        finally:self.stack.remove(identity)
 
     def implicit_integer_preset(self,d,key,el):
         # Exact implicit PresetInteger group: a Value-less PresetValue whose single parent Preset in the
@@ -237,7 +412,8 @@ class Generator:
         # empty PresetValue. The zero-based Item position is the ordinal; any duplicate, foreign,
         # missing, explicit or unknown detail fails closed (None -> caller's unsupported preset).
         if key[1]!='PresetValue' or el is None or len(el.findall('DefinesDefault'))>1:return None
-        if {c.tag for c in el}-{'DefinesDefault'} or any(len(c) or c.attrib for c in el):return None
+        if {c.tag for c in el}-{'Identifier','DefinesDefault'} or any(len(c) or c.attrib for c in el):return None
+        if len(el.findall('Identifier'))>1:return None
         elements=dict(getattr(d,'elements',{}))
         allowed={'Identifier','Label','PresetInteger','BaseType','Item'}
         refs_ok=lambda r: set(r.attrib)=={'Type','Library','Id'} and r.get('Type')=='PresetValue' and r.get('Library')==key[0] and not len(r) and bool((r.get('Id') or '').strip())
@@ -256,7 +432,8 @@ class Generator:
                 or len(refs)!=len(keys) or len(set(keys))!=len(keys) or keys.count(key)!=1):return None
         for ref in keys:
             node=elements.get(ref); flags=node.findall('DefinesDefault') if node is not None else []
-            if (node is None or set(c.tag for c in node)-{'DefinesDefault'} or node.get('Value') is not None
+            if (node is None or set(c.tag for c in node)-{'Identifier','DefinesDefault'} or node.get('Value') is not None
+                    or len(node.findall('Identifier'))>1
                     or node.find('ScriptCode') is not None or len(flags)>1 or any(len(f) or f.attrib for f in flags)):return None
         return str(keys.index(key)) if sum(len(elements[ref].findall('DefinesDefault')) for ref in keys)<=1 else None
 
@@ -437,6 +614,75 @@ class Generator:
         return code,actions
 
 
+    def playergroup(self,d,key,dd,k,e,f,values,definitions,statement):
+        # Exact NativeLib player-group control flow only, both handlers in one place. Returns None for
+        # every other definition so the generic paths in _call stay untouched.
+        if k==('Ntve','FunctionDef','8570CA61'):
+            # Current cursor of the nearest enclosing exact player-group loop, from the active
+            # per-function/trigger scope only. Template metadata must match exactly; no expansion.
+            if (f.findtext('Identifier')!='PlayerGroupLoopCurrent' or statement or len(values)!=0
+                    or {c.tag for c in f}-{'Identifier','Label','FlagCall','FlagOperator','ReturnType','ScriptCode'}
+                    or any(len(f.findall(tag))!=1 or len(f.find(tag)) or f.find(tag).attrib for tag in ('FlagCall','FlagOperator'))
+                    or len(f.findall('ReturnType'))!=1 or len(f.find('ReturnType'))!=1
+                    or len(f.findall('ScriptCode'))!=1
+                    or len(f.findall('Label'))>1
+                    or (f.find('Label') is not None and (len(f.find('Label')) or f.find('Label').attrib.get('Type')!='Label'))
+                    or self.mapping().raw_type(f,dd,k,'ReturnType')!='int'
+                    or (f.findtext('ScriptCode') or '').strip()!='#AUTOVAR(var,ancestor:PickEachPlayerInGroup)'
+                    or getattr(self,'playergroup_cursor',None) is None):
+                self.error('player-group cursor requires the exact NativeLib template inside an exact player-group loop',dd,k)
+            return self.playergroup_cursor
+        if k!=('Ntve','FunctionDef','5084725D'):return None
+        # Exact PickEachPlayerInGroup: ONE outer group Parameter (42AB3EFD, playergroup, arg already
+        # compiled into values[0]) and ONE actions role (DEA91B62); every direct child is that role.
+        if (f.findtext('Identifier')!='PickEachPlayerInGroup' or not statement or len(values)!=1
+                or {c.tag for c in f}-{'Identifier','Label','FlagAction','FlagSubFunctions','FlagAllowBreak','Parameter','SubFunctionType','ScriptCode','Comment'}
+                or any(f.find(tag) is None for tag in ('FlagAction','FlagSubFunctions','FlagAllowBreak'))
+                or any(len(f.findall(tag))!=1 or len(f.find(tag)) or f.find(tag).attrib for tag in ('FlagAction','FlagSubFunctions','FlagAllowBreak'))
+                or len(f.findall('Identifier'))!=1 or len(f.find('Identifier')) or len(f.findall('ScriptCode'))!=1
+                or len(f.findall('Label'))>1
+                or (f.find('Label') is not None and (len(f.find('Label')) or f.find('Label').attrib.get('Type')!='Label'))
+                or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!='#AUTOVAR(g,playergroup)=#PARAM(group);#AUTOVAR(var)=-1;while(true){#AUTOVAR(var)=PlayerGroupNextPlayer(#AUTOVAR(g),#AUTOVAR(var));if(#AUTOVAR(var)<0){break;}#SUBFUNCS(actions)}'
+                or getattr(self,'playergroup_scopes',None) is None or not self.playergroup_scopes):
+            self.error('unsupported player-group loop template',dd,k)
+        pd,pk,pe=definitions[0]
+        ptys=pe.findall('ParameterType'); ptype=ptys[0].find('Type') if len(ptys)==1 else None
+        if (pk!=('Ntve','ParamDef','42AB3EFD') or pe.findtext('Identifier')!='group'
+                or {c.tag for c in pe}-{'Identifier','ParameterType','Default'}
+                or len(pe.findall('Identifier'))!=1 or len(pe.find('Identifier'))
+                or len(ptys)!=1 or len(ptys[0])!=1 or ptype is None or set(ptype.attrib)!={'Value'}
+                or len(ptype) or ptype.get('Value')!='playergroup'
+                or len(pe.findall('Default'))>1 or (pe.findall('Default') and len(pe.find('Default')))):
+            self.error('unsupported player-group loop parameter signature',dd,k)
+        groups=f.findall('SubFunctionType')
+        if len(groups)!=1:
+            self.error('unsupported player-group loop subfunction signature',dd,k)
+        sd,sk,se=self.resolve(groups[0],dd,k)
+        if (sk!=('Ntve','SubFuncType','DEA91B62') or se.findtext('Identifier')!='actions'
+                or {c.tag for c in se}!={'Identifier','Action'} or len(se.findall('Identifier'))!=1
+                or len(se.find('Identifier')) or len(se.findall('Action'))!=1 or len(se.find('Action'))):
+            self.error('unsupported player-group loop subfunction signature',dd,k)
+        for child in e.findall('FunctionCall'):
+            cd,ck,ce=self.resolve(child,d,key)
+            sub=ce.find('SubFunctionType')
+            _,rk,_=self.resolve(sub,cd,ck) if sub is not None else (None,None,None)
+            if rk!=sk:self.error('player-group loop accepts only actions children',d,key)
+        temp='auto_loop_pg_'+str(len(self.playergroup_scopes[-1])+1)
+        group=temp+'_group'; cursor=temp+'_cursor'
+        previous_cursor=self.playergroup_cursor
+        self.playergroup_scopes[-1].append((group,cursor))
+        self.playergroup_cursor=cursor
+        depth=getattr(self,'loop_depth',0)
+        self.loop_depth=depth+1
+        try:
+            actions=[code for code in (self.call(*self.resolve(child,d,key), True) for child in e.findall('FunctionCall')) if code]
+        finally:
+            self.loop_depth=depth
+            self.playergroup_cursor=previous_cursor
+        next_player=self.mapping().bind('PlayerGroupNextPlayer','int',['playergroup','int'],[group,cursor],False,dd,k,k)
+        return (group+' = '+values[0]+';\n'+cursor+' = -1;\nwhile (true) {\n'+cursor+' = '+next_player+';\n'
+                'if ('+cursor+' < 0) { break; }\n'+'\n'.join(actions)+'\n}')
+
     def call(self,d,key,e,statement=True,event_trigger=None):
         if key[1]=='Comment':
             if not statement:self.error('GUI comment used as expression',d,key)
@@ -459,8 +705,12 @@ class Generator:
         unknown={c.tag for c in e}-{'FunctionDef','Parameter','FunctionCall','SubFunctionType','Disabled','ScriptCode','Comment'}
         if unknown:self.error('unsupported call fields: '+','.join(sorted(unknown)),d,key)
         dd,k,f=self.resolve(e.find('FunctionDef'),d,key)
+        if self.catalog_only and dd.standard!='Ntve' and str(dd.component).casefold()!=self.primary:
+            self.error('catalog-only probes cannot call dependency GUI functions',d,key)
         name=f.findtext('Identifier')
-        if f.find('FlagCustomScript') is not None:
+        difficulty_templates={('Ntve','FunctionDef','BD0E4598'):'(PlayerDifficulty(1)==#PARAM(difficulty))',
+                              ('Ntve','FunctionDef','3A3B8C53'):'(PlayerDifficulty(1)==#PARAM(difficulty1)||PlayerDifficulty(1)==#PARAM(difficulty2))'}
+        if f.find('FlagCustomScript') is not None and k not in difficulty_templates:
             code=e.findtext('ScriptCode')
             if code is None:self.error('missing Custom Script',d,key)
             return code
@@ -486,6 +736,25 @@ class Generator:
         if args:
             raise SC2Error('trigger_argument_foreign','foreign argument',path=str(d.path),node=list(key),
                            function=name,definition=list(k),actual_parameters=[list(a) for a in args])
+        if k in _CATALOG_STRING_OPERATORS:
+            from sc2_triggers import ref_key
+            expected_name, result_type, parameter_id = _CATALOG_STRING_OPERATORS[k]
+            parameter_key = ('Ntve', 'ParamDef', parameter_id)
+            result = f.find('ReturnType/Type')
+            source = f.find('ReturnType/TypeElement')
+            if (statement or name != expected_name or f.find('FlagOperator') is None
+                    or result is None or result.get('Value') != result_type
+                    or source is None or ref_key(source, k) != parameter_key
+                    or [item[1] for item in definitions] != [parameter_key]
+                    or definitions[0][2].find('ParameterType/Type[@Value="string"]') is None):
+                self.error('unsupported catalog string conversion', dd, k)
+            # Catalog entry and field-path markers are GUI types over a Galaxy string expression.
+            return values[0]
+        if k in difficulty_templates:
+            if statement or len(values)!=(1 if k[2]=='BD0E4598' else 2) or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!=difficulty_templates[k]:
+                self.error('unsupported difficulty template',dd,k)
+            current=self.mapping().bind('PlayerDifficulty','int',['int'],['1'],False,d,key,k,dd)
+            return '('+' || '.join(current+' == '+value for value in values)+')'
         if f.find('FlagNative') is not None and f.find('FunctionCall') is not None:
             allowed={'Identifier','Label','Deprecated','FlagNative','FlagAction','FlagCall','FlagCondition','FlagEvent','ReturnType','Parameter','FunctionCall','Internal','Comment'}
             if any(child.tag not in allowed for child in f):self.error('unsupported compatibility template fields',d,key)
@@ -504,6 +773,38 @@ class Generator:
         if k==('Ntve','FunctionDef','91C49196'):
             # Exact native string Switch is resolved here, before the generic FlagSubFunctions walk.
             return self.native_switch(d,key,e,statement)
+        if k in {('Ntve','FunctionDef','5084725D'),('Ntve','FunctionDef','8570CA61')}:
+            # Exact NativeLib player-group loop/cursor handlers; values[0] is already compiled and the
+            # actions children are walked here instead of the generic subfunction walk.
+            return self.playergroup(d,key,dd,k,e,f,values,definitions,statement)
+        if k==('Ntve','FunctionDef','19CE733E'):
+            current=getattr(self,'unitgroup_cursor',None)
+            if (statement or values or current is None or name!='UnitGroupLoopCurrent'
+                    or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!='#AUTOVAR(var,ancestor:PickEachUnitInGroup)'):
+                self.error('unit-group cursor requires its native loop',dd,k)
+            return current
+        if k==('Ntve','FunctionDef','C4DC760C'):
+            template='#AUTOVAR(g,unitgroup)=#PARAM(group);#AUTOVAR(u)=UnitGroupCount(#AUTOVAR(g),c_unitCountAll);for(;;#AUTOVAR(u)-=1){#AUTOVAR(var,unit)=UnitGroupUnitFromEnd(#AUTOVAR(g),#AUTOVAR(u));if(#AUTOVAR(var)==null){break;}#SUBFUNCS(actions)}'
+            if (not statement or name!='PickEachUnitInGroup' or len(values)!=1
+                    or [p[1] for p in definitions]!=[('Ntve','ParamDef','F96B466D')]
+                    or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!=template
+                    or not getattr(self,'unitgroup_scopes',None)):
+                self.error('unsupported native unit-group loop',dd,k)
+            prefix='autoUnit_'+key[2];group=prefix+'_group';index=prefix+'_index';cursor=prefix+'_unit'
+            self.unitgroup_scopes[-1].append((group,index,cursor))
+            previous=getattr(self,'unitgroup_cursor',None);depth=getattr(self,'loop_depth',0)
+            self.unitgroup_cursor=cursor;self.loop_depth=depth+1
+            actions=[]
+            try:
+                for child in e.findall('FunctionCall'):
+                    cd,ck,ce=self.resolve(child,d,key)
+                    _,sk,_=self.resolve(ce.find('SubFunctionType'),cd,ck)
+                    if sk!=('Ntve','SubFuncType','9441B8B5'):self.error('foreign unit-group loop branch',cd,ck)
+                    actions.append(self.call(cd,ck,ce))
+            finally:self.unitgroup_cursor=previous;self.loop_depth=depth
+            total=self.mapping().bind('UnitGroupCount','int',['unitgroup','int'],[group,'c_unitCountAll'],False,d,key,k,dd)
+            picked=self.mapping().bind('UnitGroupUnitFromEnd','unit',['unitgroup','int'],[group,index],False,d,key,k,dd)
+            return group+' = '+values[0]+';\n'+index+' = '+total+';\nwhile (true) {\n'+cursor+' = '+picked+';\nif ('+cursor+' == null) { break; }\n'+'\n'.join(actions)+'\n'+index+' = '+index+' - 1;\n}'
         if f.find('FlagSubFunctions') is not None:
             groups={}
             for ref in f.findall('SubFunctionType'):
@@ -513,7 +814,7 @@ class Generator:
                 _,sk,_=self.resolve(ce.find('SubFunctionType'),cd,ck)
                 if sk not in groups:self.error('foreign subfunction type',d,key)
                 role=groups[sk][0]
-                entering_loop=((role or '').lower()=='actions' and k[0]=='Ntve' and (name in {'RepeatForever','While'} or (k==('Ntve','FunctionDef','66474248') and name=='ForEachInteger')))
+                entering_loop=((role or '').lower()=='actions' and k[0]=='Ntve' and (name in {'RepeatForever','While'} or (k==('Ntve','FunctionDef','66474248') and name=='ForEachInteger') or k==('Ntve','FunctionDef','00000349')))
                 previous_depth=getattr(self,'loop_depth',0)
                 if entering_loop:self.loop_depth=previous_depth+1
                 try:
@@ -522,10 +823,81 @@ class Generator:
                     if entering_loop:self.loop_depth=previous_depth
                 if code:groups[sk][1].append(code)
             byname={n:v for n,v in groups.values()}
+            if k==('Ntve','FunctionDef','75796BFD'):
+                # Exact native ActionGroup: the 'comment' string only labels the GUI, so the compiled
+                # argument is intentionally unused; actions were already compiled by the generic
+                # subfunction walk above and are flattened in order without adding traversal depth.
+                # Official Label metadata and a ParamDefault on the comment ParamDef stay accepted.
+                sfrefs=f.findall('SubFunctionType')
+                if not (len(sfrefs)==1
+                        and {c.tag for c in f} <= {'Identifier','Label','Comment','FlagAction','FlagSubFunctions','Parameter','SubFunctionType','ScriptCode'}
+                        and all(len(f.findall(t))==1 for t in ('Identifier','FlagAction','FlagSubFunctions','Parameter','SubFunctionType','ScriptCode'))):
+                    self.error('unsupported native ActionGroup template',dd,k)
+                sd,sk,se=self.resolve(sfrefs[0],dd,k)
+                if not (sk==('Ntve','SubFuncType','C4F06699')
+                        and {c.tag for c in se}=={'Identifier','Action'}
+                        and len(se.findall('Identifier'))==1 and se.findtext('Identifier')=='actions'
+                        and len(se.findall('Action'))==1 and se.find('Action').attrib=={} and len(se.find('Action'))==0
+                        and list(groups)==[sk] and groups[sk][0]=='actions'):
+                    self.error('unsupported native ActionGroup subfunction',dd,k)
+                if not (name=='ActionGroup' and statement and len(values)==1
+                        and len(definitions)==1 and definitions[0][1]==('Ntve','ParamDef','459BACBC')
+                        and len(definitions[0][2].findall('Identifier'))==1
+                        and definitions[0][2].findtext('Identifier')=='comment'
+                        and self.mapping().raw_type(definitions[0][2],definitions[0][0],definitions[0][1],'ParameterType')=='string'
+                        and re.sub(r'\s+','',f.findtext('ScriptCode') or '')=='#SUBFUNCS(actions)'
+                        and f.find('FlagAction').attrib=={} and len(f.find('FlagAction'))==0
+                        and f.find('FlagNative') is None and f.find('ReturnType') is None):
+                    self.error('unsupported native ActionGroup template',dd,k)
+                return '\n'.join(byname.get('actions',[]))
+            if k==('Ntve','FunctionDef','74DFFAD8'):
+                if (not statement or name!='ActionQueueAdd' or definitions
+                        or set(byname)!={'Actions'}
+                        or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!='TriggerQueueEnter();#SUBFUNCS(Actions)TriggerQueueExit();'):
+                    self.error('unsupported action queue template',dd,k)
+                enter=self.mapping().bind('TriggerQueueEnter','void',[],[],True,d,key,k,dd)
+                leave=self.mapping().bind('TriggerQueueExit','void',[],[],True,d,key,k,dd)
+                return enter+';\n'+'\n'.join(byname['Actions'])+'\n'+leave+';'
             if k[0]=='Ntve' and name=='IfThenElse':
                 cond=' && '.join(byname.get('if',[])) or 'true'
                 return 'if ('+cond+') {\n'+'\n'.join(byname.get('then',[]))+'\n} else {\n'+'\n'.join(byname.get('else',[]))+'\n}'
             if k[0]=='Ntve' and name=='RepeatForever':return 'while (true) {\n'+'\n'.join(byname.get('actions',[]))+'\n}'
+            if k==('Ntve','FunctionDef','00000349') and name=='Repeat':
+                # Exact native counted Repeat: ONE int Parameter (count) and ONE 'actions' role. The count
+                # expression is compiled once into values[0] and cached in this activation's own
+                # function-scope temp at the original action position; a second temp is the 1-based
+                # cursor. No clamp: zero/negative counts do zero iterations.
+                if (not statement or len(values)!=1
+                        or {c.tag for c in f}-{'Identifier','Label','FlagAction','FlagSubFunctions','FlagAllowBreak','Parameter','SubFunctionType','ScriptCode','Comment'}
+                        or any(f.find(tag) is None for tag in ('FlagAction','FlagSubFunctions','FlagAllowBreak'))
+                        or any(len(f.findall(tag))!=1 or len(f.find(tag)) or f.find(tag).attrib for tag in ('FlagAction','FlagSubFunctions','FlagAllowBreak'))
+                        or len(f.findall('Identifier'))!=1 or len(f.find('Identifier'))
+                        or len(f.findall('ScriptCode'))!=1
+                        or len(f.findall('Label'))>1
+                        or (f.find('Label') is not None and (len(f.find('Label')) or f.find('Label').attrib.get('Type')!='Label'))
+                        or re.sub(r'\s+','',f.findtext('ScriptCode') or '')!='#INITAUTOVAR(n,count)for(#AUTOVAR(i)=1;#AUTOVAR(i)<=#AUTOVAR(n);#AUTOVAR(i)+=1){#SUBFUNCS(actions)}'
+                        or f.find('FlagNative') is not None or f.find('ReturnType') is not None
+                        or len(definitions)!=1 or definitions[0][1]!=('Ntve','ParamDef','00000677')
+                        or set(byname)!={'actions'}):
+                    self.error('unsupported counted Repeat template',dd,k)
+                pe=definitions[0][2]
+                ptys=pe.findall('ParameterType'); ptype=ptys[0].find('Type') if len(ptys)==1 else None
+                if (pe.findtext('Identifier')!='count'
+                        or {c.tag for c in pe}-{'Identifier','ParameterType','Default','Limits'}
+                        or len(pe.findall('Identifier'))!=1 or len(pe.find('Identifier'))
+                        or len(ptys)!=1 or len(ptys[0])!=1 or ptype is None or set(ptype.attrib)!={'Value'}
+                        or len(ptype) or ptype.get('Value')!='int'):
+                    self.error('unsupported counted Repeat parameter signature',dd,k)
+                groups=f.findall('SubFunctionType')
+                sd,sk,se=self.resolve(groups[0],dd,k) if len(groups)==1 else (None,None,None)
+                if (len(groups)!=1 or sk!=('Ntve','SubFuncType','00000008') or se.findtext('Identifier')!='actions'
+                        or {c.tag for c in se}!={'Identifier','Action'}
+                        or len(se.findall('Identifier'))!=1 or len(se.find('Identifier'))
+                        or len(se.findall('Action'))!=1 or len(se.find('Action'))):
+                    self.error('unsupported counted Repeat subfunction signature',dd,k)
+                cache=self.foreach_temp(dd,k); cursor=self.foreach_temp(dd,k)
+                body='\n'.join(byname['actions'])
+                return cache+' = '+values[0]+';\n'+cursor+' = 1;\nwhile ('+cursor+' <= '+cache+') {\n'+body+'\n'+cursor+' = '+cursor+' + 1;\n}'
             if k[0]=='Ntve' and name=='While':return 'while ('+(' && '.join(byname.get('Conditions',[])) or 'true')+') {\n'+'\n'.join(byname.get('Actions',[]))+'\n}'
             if k==('Ntve','FunctionDef','66474248') and name=='ForEachInteger':
                 if not (statement and len(values)==4 and [definitions[i][2].findtext('Identifier') for i in range(len(definitions))]==['var','s','e','increment'] and all(f.find(t) is not None for t in ('FlagAction','FlagSubFunctions','FlagAllowBreak')) and re.sub(r'\s+','',f.findtext('ScriptCode') or '')=='#INITAUTOVAR(ae,e)#INITAUTOVAR(ai,increment)#PARAM(var)=#PARAM(s);for(;((#AUTOVAR(ai)>=0&&#PARAM(var)<=#AUTOVAR(ae))||(#AUTOVAR(ai)<0&&#PARAM(var)>=#AUTOVAR(ae)));#PARAM(var)+=#AUTOVAR(ai)){#SUBFUNCS(actions)}'):
@@ -645,6 +1017,52 @@ class Generator:
                 and all(self.mapping().raw_type(pe,pd,pk,'ParameterType')=='text' for pd,pk,pe in definitions)):
             # CombineText concatenates already-compiled text handles; no StringToText/TextToString or markup evaluation here.
             return '('+values[0]+' + '+values[1]+')'
+        if (k==('Ntve','FunctionDef','00000139') and name=='SkipRemaining' and statement and not values
+                and getattr(self,'trigger_callback_scope',False)
+                and re.sub(r'\s+','',f.findtext('ScriptCode') or '')=='return#DEFRETURN;'):
+            return 'return true;'
+        if (k==('Ntve','FunctionDef','B71CCE8B') and name=='TransmissionCommentSound' and statement
+                and len(values)==1 and re.sub(r'\s+','',f.findtext('ScriptCode') or '')=='//Transmission-#PARAM(sound)'):
+            return '// Transmission - '+values[0].replace('\n',' ').replace('\r',' ')
+        if k==('Ntve','FunctionDef','1A5B44D4'):
+            # Exact Ntve WithinBounds 1A5B44D4 is a GUI comparison operator, not a callable native: the
+            # official operator expands to the inclusive range test with the value expression duplicated
+            # in the original order (short-circuit && keeps the <= side unevaluated when >= fails).
+            fields={'Identifier','Label','FlagCondition','FlagOperator','ReturnType','Parameter','ScriptCode'}
+            label=f.find('Label'); ret=f.find('ReturnType'); plist=f.findall('Parameter')
+            if not (not statement and name=='WithinBounds' and len(values)==3
+                    and {c.tag for c in f}==fields
+                    and all(len(f.findall(t))==1 for t in fields-{'Parameter'})
+                    and len(plist)==3
+                    and all(f.find(t).attrib=={} and len(f.find(t))==0 for t in ('FlagCondition','FlagOperator'))
+                    and label.attrib=={'Type':'Label','Library':'Ntve','Id':'00000016'}
+                    and ret.attrib=={} and [c.tag for c in ret]==['Type']
+                    and ret.find('Type').attrib=={'Value':'bool'} and len(ret.find('Type'))==0
+                    and [p.attrib for p in plist]==[{'Type':'ParamDef','Library':'Ntve','Id':i} for i in ('6342B1C3','89A1388B','0C271B21')]
+                    and all(len(p)==0 for p in plist)
+                    and re.sub(r'\s+','',f.findtext('ScriptCode') or '')=='((#PARAM(value)>=#PARAM(min))&&(#PARAM(value)<=#PARAM(max)))'
+                    and f.find('FlagNative') is None):
+                self.error('unsupported native WithinBounds operator template',dd,k)
+            for (pd,pk,pe),slot,param_name,default in zip(definitions,('6342B1C3','89A1388B','0C271B21'),
+                                                           ('value','min','max'),(None,'2704B907','16506488')):
+                kids=pe.findall('Identifier'); ptypes=pe.findall('ParameterType'); defaults=pe.findall('Default')
+                # The official min/max ParamDefs may carry one empty default Param reference; value never
+                # does. A default is optional metadata only: every argument here is already explicit.
+                if not (pk==('Ntve','ParamDef',slot) and len(kids)==1 and kids[0].text==param_name
+                        and {c.tag for c in pe} in ({'Identifier','ParameterType'},{'Identifier','ParameterType','Default'})
+                        and (len(ptypes) or 'ParameterType' not in {c.tag for c in pe})==1
+                        and len(ptypes)==1 and ptypes[0].attrib=={} and len(ptypes[0])==1
+                        and [c.tag for c in ptypes[0]]==['Type']
+                        and ptypes[0].find('Type').attrib=={'Value':'anynumber'} and len(ptypes[0].find('Type'))==0
+                        and (not defaults if default is None else len(defaults)==0
+                             or (len(defaults)==1
+                                 and defaults[0].attrib=={'Type':'Param','Library':'Ntve','Id':default}
+                                 and len(defaults[0])==0))):
+                    self.error('unsupported native WithinBounds parameter signature',dd,k)
+            if self.bindings is not None:
+                self.bindings.used.append({'definition':list(k),'name':'WithinBounds','kind':'GUI operator',
+                                           'path':str(dd.path),'sha256':dd.sha256,'call_site':list(key)})
+            return '(('+values[0]+' >= '+values[1]+') && ('+values[0]+' <= '+values[2]+'))'
         if f.find('ScriptCode') is not None:self.error('unsupported expression template',dd,k)
         if f.find('FlagNative') is not None:
             if not name or not re.fullmatch(r'[A-Za-z_]\w*',name):self.error('invalid native binding',dd,k)
@@ -674,10 +1092,12 @@ class Generator:
         return value+';' if statement else value
 
     def body(self,d,key,e):
-        allowed={'Identifier','Variable','Action','FunctionCall','Event','Condition','Disabled','FlagInitiallyOff','FlagRunOnMapInit','FlagAction','FlagCall','FlagCondition','FlagEvent','FlagInternal','FlagHidden','Parameter','ReturnType','Label','Comment'}
+        allowed={'Identifier','Variable','Action','FunctionCall','Event','Condition','Disabled','InitOff','FlagInitiallyOff','FlagRunOnMapInit','FlagAction','FlagCall','FlagCondition','FlagEvent','FlagInternal','FlagHidden','Parameter','ReturnType','Label','Comment'}
         unknown={c.tag for c in e}-allowed
         if unknown:self.error('unsupported executable fields: '+','.join(sorted(unknown)),d,key)
         previous=getattr(self,'void_action_scope',False)
+        previous_callback=getattr(self,'trigger_callback_scope',False)
+        self.trigger_callback_scope=key[1]=='Trigger'
         previous_depth=getattr(self,'loop_depth',0)
         self.loop_depth=0
         self.void_action_scope=(key[1]=='FunctionDef' and (e.find('ReturnType') is None
@@ -688,10 +1108,24 @@ class Generator:
         # the ForEachInteger int temps above and popped separately in the same finally.
         switchtemps=[]
         self.switch_scopes.append(switchtemps)
+        # Per-scope (group,cursor) tuples of exact player-group loops: both declared with the locals,
+        # assigned only at the original action position; the cursor alias never crosses a body.
+        playertemps=[]
+        self.playergroup_scopes.append(playertemps)
+        unittemps=[]
+        if not hasattr(self,'unitgroup_scopes'):self.unitgroup_scopes=[]
+        self.unitgroup_scopes.append(unittemps)
+        previous_unit_cursor=getattr(self,'unitgroup_cursor',None)
+        self.unitgroup_cursor=None
+        previous_cursor=getattr(self,'playergroup_cursor',None)
+        self.playergroup_cursor=None
         try:
             locals=[]; code=[]
             for ref in e.findall('Variable'):
                 vd,vk,v=self.resolve(ref,d,key)
+                # A real key Type Comment declaration is nonexecuting metadata, never a local; every
+                # other node kind keeps the existing declaration/initialization path unchanged.
+                if vk[1]=='Comment':continue
                 locals.append(self.typ(v,vd,vk,'VariableType')+' '+self.symbol(vd,vk)+';')
                 if v.find('Value') is not None:
                     if v.findall('VariableType/ArraySize'):
@@ -707,15 +1141,27 @@ class Generator:
             # String selector caches of each Switch in this scope are declared alongside the locals;
             # their assignments stay in code (after the trigger guard) at the original action position.
             locals.extend('string '+t+';' for t in switchtemps)
+            # Exact player-group loops: each (group,cursor) pair is declared once alongside the locals;
+            # their assignments stay in code at the original action position (after the trigger guard).
+            for group,cursor in playertemps:
+                locals.append('playergroup '+group+';')
+                locals.append('int '+cursor+';')
+            for group,index,cursor in unittemps:
+                locals.extend(['unitgroup '+group+';','int '+index+';','unit '+cursor+';'])
             self.body_decl_lens[(str(d.path),key)]=len(locals)
             return '\n'.join(locals+code)
         finally:
+            self.unitgroup_cursor=previous_unit_cursor
+            self.unitgroup_scopes.pop()
+            self.playergroup_cursor=previous_cursor
+            self.playergroup_scopes.pop()
             self.switch_scopes.pop()
             self.foreach_scopes.pop()
             self.void_action_scope=previous
+            self.trigger_callback_scope=previous_callback
             self.loop_depth=previous_depth
 
-    def generate(self,proof_token=None, sample_seconds=5, runtime_smoke=False):
+    def generate(self,proof_token=None, sample_seconds=5, runtime_smoke=False, gameplay_probe=None):
         if proof_token is not None and not re.fullmatch(r'[A-Za-z0-9_]{1,64}',proof_token):
             raise SC2Error('invalid_runtime_proof','invalid runtime proof token')
         from sc2_triggers import check
@@ -725,11 +1171,17 @@ class Generator:
         report=check(self.target)
         if report['errors']:raise SC2Error('trigger_validation_failed','GUI dependency/structure validation failed',diagnostics=report['errors'])
         triggers=[]; globals=[]; group_order=[]
+        # Declarations a dependency defines in a GUI form this compiler does not model (for example
+        # a CustomScript item) are reported, never emitted: the generated script is a static check,
+        # and the map's own source still fails closed below.
+        self.skipped=[]; skipped=self.skipped
+        primary=self.primary=str(self.target.path).casefold()
         loading=self.target.graph.get('loading_order',[])
         if isinstance(loading,dict):loading=loading.get('components',[])
         order={str(path).casefold():i for i,path in enumerate(loading)}
         for d in sorted(self.target.documents,key=lambda d:order.get(str(d.component).casefold(),0)):
             if d.standard in self.external_libraries:continue
+            if self.catalog_only and str(d.component).casefold()!=primary:continue
             # Declaration order is Root/Category order, never XML Element order.
             def visit(container,key):
                 for ref in container.findall('Item'):
@@ -745,61 +1197,82 @@ class Generator:
                         self.global_variables[identity]={}
                         globals.append((dd,k,e))
                     elif k[1]=='FunctionDef':self.functions[(str(dd.path),k)]=(dd,k,e)
-                    elif k[1] not in {'Comment','Label','Preset'}:self.error('unsupported declaration',dd,k)
+                    elif k[1] not in {'Comment','Label','Preset'}:
+                        if str(dd.component).casefold()==primary:self.error('unsupported declaration',dd,k)
+                        skipped.append({'node':list(k),'path':str(dd.path)})
             root=d.root.find('Root')
             if root is not None:visit(root,(d.standard,'Root',''))
             for lib in d.root.findall('Library'):
                 if lib.find('Root') is not None:visit(lib.find('Root'),(lib.get('Id'),'Root',''))
-        # All identities registered first; constants then arrays; never by declaration order.
-        self.apply_global_declarations(globals)
+        # All identities registered first; constants then arrays; never by declaration order. The
+        # map's declarations are applied strictly; a dependency's unmodelled variable is skipped.
+        owned=[g for g in globals if str(g[0].component).casefold()==primary]
+        foreign=[g for g in globals if str(g[0].component).casefold()!=primary]
+        self.apply_global_declarations(owned)
+        rejected=set()
+        for d,k,e in foreign:
+            vt=e.find('VariableType')
+            if vt is None or (vt.find('Constant') is None and not vt.findall('ArraySize')):continue
+            if self.attempt(d,k,lambda d=d,k=k,e=e:self.apply_global_declarations([(d,k,e)])) is _SKIPPED:rejected.add((str(d.path),k))
+        globals=[g for g in globals if (str(g[0].path),g[1]) not in rejected]
         schedule={}
         # Follow component/library load order. A dependency's trigger handles
         # must exist before a dependent map initializes references to them.
         for group in group_order:schedule[group]=[]
+        self.schedule=schedule
         for d,k,e in globals:
             entry=self.global_variables[(str(d.path),k)]
-            # Only new support stays out of InitMap: int arrays are naturally zero and Constants
-            # are compile-time. Every ordinary scalar keeps its original Param initializer.
+            if 'array_initializer' in entry:
+                schedule[(str(d.path),k[0])].append(self.emit_array_initializer(d,k,entry))
+            # This covers the array factory above, natural array defaults, and constants.
             if 'array' in entry or 'constant' in entry:continue
-            if e.find('Value') is not None:schedule[(str(d.path),k[0])].append(self.symbol(d,k)+' = '+self.param(e.find('Value'),d,k)+';')
+            if e.find('Value') is not None:self.attempt(d,k,lambda d=d,k=k,e=e:schedule[(str(d.path),k[0])].append(self.symbol(d,k)+' = '+self.param(e.find('Value'),d,k)+';'))
+        compiled=[]
         for d,k,e in triggers:
-            init=schedule[(str(d.path),k[0])]
-            name=self.symbol(d,k); callback=name+'_Func'
-            self.emit('trigger '+name+';',d,k)
-            body=self.body(d,k,e)
-            conditions=[]
-            for ref in e.findall('Condition'):
-                cd,ck,c=self.resolve(ref,d,k); conditions.append(self.call(cd,ck,c,False))
-            guard=' && '.join(x for x in conditions if x) or 'true'
-            local_count=self.body_decl_lens.get((str(d.path),k),len(e.findall('Variable')))
-            body_lines=body.splitlines()
-            declarations='\n'.join(body_lines[:local_count])
-            actions='\n'.join(body_lines[local_count:])
-            self.emit('bool '+callback+'(bool testConds, bool runActions) {\n'+declarations+'\nif (testConds && !('+guard+')) { return false; }\nif (!runActions) { return true; }\n'+actions+'\nreturn true;\n}',d,k)
-            init.append(name+' = TriggerCreate('+json.dumps(callback)+');')
-            if e.find('FlagInitiallyOff') is not None:init.append('TriggerEnable('+name+', false);')
-            for ref in e.findall('Event'):
-                cd,ck,c=self.resolve(ref,d,k);init.append(self.call(cd,ck,c,event_trigger=name))
-            if e.find('FlagRunOnMapInit') is not None:self.error('RunOnMapInit scheduling requires official evidence',d,k)
+            def emit_trigger(d=d,k=k,e=e):
+                init=schedule[(str(d.path),k[0])]
+                name=self.symbol(d,k); callback=name+'_Func'
+                self.emit('trigger '+name+';',d,k)
+                body=self.body(d,k,e)
+                conditions=[]
+                for ref in e.findall('Condition'):
+                    cd,ck,c=self.resolve(ref,d,k); conditions.append(self.call(cd,ck,c,False))
+                guard=' && '.join(x for x in conditions if x) or 'true'
+                local_count=self.body_decl_lens.get((str(d.path),k),len(e.findall('Variable')))
+                body_lines=body.splitlines()
+                declarations='\n'.join(body_lines[:local_count])
+                actions='\n'.join(body_lines[local_count:])
+                self.emit('bool '+callback+'(bool testConds, bool runActions) {\n'+declarations+'\nif (testConds && !('+guard+')) { return false; }\nif (!runActions) { return true; }\n'+actions+'\nreturn true;\n}',d,k)
+                init.append(name+' = TriggerCreate('+json.dumps(callback)+');')
+                if e.find('FlagInitiallyOff') is not None or e.find('InitOff') is not None:init.append('TriggerEnable('+name+', false);')
+                for ref in e.findall('Event'):
+                    cd,ck,c=self.resolve(ref,d,k);init.append(self.call(cd,ck,c,event_trigger=name))
+                if e.find('FlagRunOnMapInit') is not None:self.error('RunOnMapInit scheduling requires official evidence',d,k)
+            if self.attempt(d,k,emit_trigger) is not _SKIPPED:compiled.append((d,k,e))
         done=set()
         while set(self.functions)-done:
             identity=next(x for x in self.functions if x not in done); done.add(identity)
             d,k,e=self.functions[identity]
-            if e.find('Disabled') is not None:self.error('call to disabled definition',d,k)
-            params=[]
-            for ref in e.findall('Parameter'):
-                if ref.get('Type')=='Comment':continue
-                pd,pk,p=self.resolve(ref,d,k);params.append(self.typ(p,pd,pk,'ParameterType')+' '+self.symbol(pd,pk))
-            self.emit(self.typ(e,d,k,'ReturnType')+' '+self.symbol(d,k)+'('+', '.join(params)+') {\n'+self.body(d,k,e)+'\n}',d,k)
+            def emit_function(d=d,k=k,e=e):
+                if e.find('Disabled') is not None:self.error('call to disabled definition',d,k)
+                params=[]
+                for ref in e.findall('Parameter'):
+                    if ref.get('Type')=='Comment':continue
+                    pd,pk,p=self.resolve(ref,d,k);params.append(self.typ(p,pd,pk,'ParameterType')+' '+self.symbol(pd,pk))
+                self.emit(self.typ(e,d,k,'ReturnType')+' '+self.symbol(d,k)+'('+', '.join(params)+') {\n'+self.body(d,k,e)+'\n}',d,k)
+            self.attempt(d,k,emit_function)
         # Same single string for the emitted (blanked) global and the prelude entry, so a const
         # can never leave a second non-const declaration behind.
+        declared=[]
         for d,k,e in globals:
-            self.emit(self.global_declaration(d,k,e),d,k)
+            text=self.attempt(d,k,lambda d=d,k=k,e=e:self.global_declaration(d,k,e))
+            if text is _SKIPPED:continue
+            self.emit(text,d,k); declared.append(text)
         # Galaxy requires declarations before use: emit prototypes and globals first.
         # source mapping remains stable by adding a separate declarations prelude.
         prelude=[]
-        for d,k,e in globals:prelude.append(self.global_declaration(d,k,e))
-        for d,k,e in triggers:prelude.append('trigger '+self.symbol(d,k)+';')
+        for text in declared:prelude.append(text)
+        for d,k,e in compiled:prelude.append('trigger '+self.symbol(d,k)+';')
         for line in self.lines:
             if re.match(r'^\w+ \w+\([^;]*\) \{$',line):prelude.append(line[:-2]+';')
         # Remove the original standalone globals, retaining line count for the map.
@@ -811,22 +1284,44 @@ class Generator:
         proof=[]
         if proof_token:
             from .offline_test import proof_lines
-            bank_lines=proof_lines(proof_token, sample_seconds) if runtime_smoke else []
+            observations=[]
+            if gameplay_probe:
+                from .gameplay_probe import bank_lines as gameplay_bank_lines
+                observations=gameplay_bank_lines(gameplay_probe, prelude)
+            bank_lines=proof_lines(proof_token, sample_seconds, observations) if runtime_smoke else []
             proof=['bool gf_AgentOfflineProof(bool testConds, bool runActions) {', *bank_lines[:1],
                    'if (!runActions) { return true; }',
                    'UIDisplayMessage(PlayerGroupAll(), c_messageAreaChat, StringToText('+json.dumps('GUI_OFFLINE_EXEC_'+proof_token)+'));',
                    *bank_lines[1:], 'return true;','}']
             init.append('TriggerAddEventMapInit(TriggerCreate("gf_AgentOfflineProof"));')
         return {'source':'\n'.join(prelude+self.lines+proof+['void InitMap() {']+init+['}'])+'\n',
-                'source_map':self.source_map,'validation':report,'complete':True,
+                'source_map':self.source_map,'validation':report,'complete':True,'skipped_declarations':skipped,
                 'used_mappings':self.mapping().used,'resource_inputs':self.resource_inputs}
 
-    def int_array_length(self,array,d,key):
+    def emit_array_initializer(self,d,key,entry):
+        symbol=self.symbol(d,key)
+        helper=symbol+'_InitArray'
+        indices=('initIndex','initColumn')[:len(entry['array'])]
+        loops=list(enumerate(zip(indices,entry['array'],strict=True),1))
+        lines=[f'void {helper}() {{',*(f'    int {index};' for index in indices)]
+        for depth,(index,bound) in loops:
+            indent='    '*depth
+            lines.extend([f'{indent}{index} = 0;',f'{indent}while ({index} <= {bound}) {{'])
+        suffix=''.join(f'[{index}]' for index in indices)
+        indent='    '*(len(indices)+1)
+        lines.append(f"{indent}{symbol}{suffix} = {entry['array_initializer']};")
+        for depth,(index,_) in reversed(loops):
+            indent='    '*depth
+            lines.extend([f'{indent}    {index} = {index} + 1;',f'{indent}}}'])
+        self.emit('\n'.join([*lines,'}']),d,key)
+        return f'{helper}();'
+
+    def int_array_length(self,array,d,key,dim='0'):
         # ArraySize editor maximum to use as-is (callers add 1), either decimal Value 0..8191 or the
         # reference form <ArraySize Dim="0" Type="Variable" Library=".." Id=".."/> with no children,
         # resolved and looked up by (path,key) in registered global int Constants.
         if set(array.attrib)=={'Dim','Value'} and len(array)==0:
-            if array.get('Dim')!='0' or not re.fullmatch('[0-9]+',array.get('Value','')) or int(array.get('Value'))>8191:self.error('unsupported array type',d,key)
+            if array.get('Dim')!=dim or not re.fullmatch('[0-9]+',array.get('Value','')) or int(array.get('Value'))>8191:self.error('unsupported array type',d,key)
             return int(array.get('Value'))
         if set(array.attrib)=={'Dim','Type','Library','Id'} and len(array)==0 and array.get('Dim')=='0' and array.get('Type')=='Variable' and (array.get('Id') or '').strip()=='':
             self.error('unsupported array type',d,key)
@@ -836,18 +1331,93 @@ class Generator:
         if literal is None:self.error('array length must be a registered global constant int',d,key)
         return literal
 
-    def int_zero_initializer(self,d,key,ref,what):
-        # Only a Param holding exactly int Value 0 is a natural zero initializer; anything else
-        # (FunctionCall/Preset/Variable, or an expression that merely evaluates to 0) fails.
-        # Nothing is compiled or evaluated; the result is only a validation.
-        if ref is None or set(ref.attrib)!={'Type','Library','Id'} or len(ref) or ref.get('Type')!='Param' or (ref.get('Id') or '').strip()=='':self.error('unsupported '+what,d,key)
+    def array_default_literal(self,d,key,ref,scalar_type):
+        # Accept the editor's typed literal for the Galaxy default value.
+        what=f'unsupported global {scalar_type} array initializer'
+        if ref is None or set(ref.attrib)!={'Type','Library','Id'} or len(ref) or ref.get('Type')!='Param' or (ref.get('Id') or '').strip()=='':self.error(what,d,key)
         pd,pk,pe=self.resolve(ref,d,key)
-        if pe is None or pk[1]!='Param' or set(c.tag for c in pe)-{'ParameterDef','Value','ValueType'}:self.error('unsupported '+what,d,key)
+        if pe is None or pk[1]!='Param' or set(c.tag for c in pe)-{'ParameterDef','Value','ValueType'}:self.error(what,d,key)
         values=pe.findall('Value'); types=pe.findall('ValueType')
-        if len(values)!=1 or len(types)!=1:self.error('unsupported '+what,d,key)
-        if values[0].attrib or len(values[0]) or (values[0].text or '')!='0':self.error('unsupported '+what,d,key)
-        if set(types[0].attrib)!={'Type'} or types[0].get('Type')!='int' or len(types[0]) or (types[0].text or '').strip()!='':self.error('unsupported '+what,d,key)
-        return 0
+        if len(values)!=1 or len(types)!=1:self.error(what,d,key)
+        default='false' if scalar_type=='bool' else '0'
+        if values[0].attrib or len(values[0]) or (values[0].text or '')!=default:self.error(what,d,key)
+        if set(types[0].attrib)!={'Type'} or types[0].get('Type')!=scalar_type or len(types[0]) or (types[0].text or '').strip()!='':self.error(what,d,key)
+
+    def handle_array_initializer(self,d,key,ref,scalar_type):
+        # The editor writes a handle array's initial value as that type's own default preset, which
+        # is the Galaxy zero value: the map's compiled script declares the array and never
+        # initializes it. Only that single plain Ntve preset Param is accepted, and the assumption
+        # is recorded so it can be audited.
+        if set(ref.attrib)-{'Type','Library','Id'} or len(ref) or ref.get('Type')!='Param' or (ref.get('Id') or '').strip()=='':
+            self.error('unsupported handle array initializer',d,key)
+        pd,pk,pe=self.resolve(ref,d,key)
+        if scalar_type == 'unitgroup' and pe is not None and pk[1] == 'Param' and pe.find('FunctionCall') is not None:
+            return self.unitgroup_array_factory(d, key, pd, pk, pe)
+        presets=pe.findall('Preset') if pe is not None and pk[1]=='Param' else []
+        if (len(presets)!=1 or set(presets[0].attrib)!={'Type','Library','Id'} or len(presets[0])
+                or presets[0].get('Type')!='PresetValue' or presets[0].get('Library')!='Ntve' or not (presets[0].get('Id') or '').strip()
+                or set(c.tag for c in pe)!={'Preset'}):
+            self.error('unsupported handle array initializer',d,key)
+        self.skipped.append({'node':list(key),'path':str(d.path),'note':'handle array default initializer'})
+
+    def unitgroup_array_factory(self, d, key, param_doc, param_key, param):
+        # The editor evaluates UnitGroupEmpty separately for each slot.
+        error = 'unsupported unitgroup array initializer'
+        call_ref = param.find('FunctionCall')
+        reference_attributes = {'Type', 'Library', 'Id'}
+        if (len(param) != 1 or len(call_ref) or set(call_ref.attrib) - reference_attributes
+                or call_ref.get('Type') != 'FunctionCall'):
+            self.error(error, d, key)
+        call_doc, call_key, call = self.resolve(call_ref, param_doc, param_key)
+        if call is None or call_key[1] != 'FunctionCall' or len(call) != 1:
+            self.error(error, d, key)
+        definition_ref = call.find('FunctionDef')
+        if definition_ref is None or len(definition_ref) or set(definition_ref.attrib) - reference_attributes:
+            self.error(error, d, key)
+        definition_doc, definition_key, definition = self.resolve(definition_ref, call_doc, call_key)
+        if (definition_key != ('Ntve', 'FunctionDef', '00000104') or definition_doc.standard != 'Ntve'
+                or definition is None or definition.findtext('Identifier') != 'UnitGroupEmpty'
+                or definition.find('FlagNative') is None or definition.findall('Parameter')
+                or self.typ(definition, definition_doc, definition_key, 'ReturnType') != 'unitgroup'):
+            self.error(error, d, key)
+        return self.call(call_doc, call_key, call, False)
+
+    def two_dimensional_global(self,d,key,e,arrays,scalar_type):
+        defaults={
+            'abilcmd':('C7E46DC5','NoAbilityCommand','null'),
+            'unit':('D6EA4D09','none','null'),
+            'control':('FAC49C47','none','c_invalidDialogControlId'),
+        }
+        if scalar_type not in defaults or any(set(a.attrib)!={'Dim','Value'} for a in arrays):
+            self.error('unsupported two-dimensional global array',d,key)
+        dimensions=[a.get('Dim') for a in arrays]
+        if len(set(dimensions))!=2:self.error('duplicate ArraySize',d,key)
+        if dimensions!=['0','1']:self.error('unsupported array dimension order',d,key)
+        if [child.tag for child in e.find('VariableType')]!=['Type','ArraySize','ArraySize']:
+            self.error('unsupported two-dimensional global array',d,key)
+        expected_type='int' if scalar_type=='control' else scalar_type
+        if self.mapping().type(e,d,key,'VariableType')!=expected_type:
+            self.error('unsupported two-dimensional global array type mapping',d,key)
+
+        error='unsupported two-dimensional array initializer'
+        values=e.findall('Value')
+        if (len(values)!=1 or len(values[0]) or set(values[0].attrib)!={'Type','Library','Id'}
+                or values[0].get('Type')!='Param'):
+            self.error(error,d,key)
+        param_doc,param_key,param=self.resolve(values[0],d,key)
+        preset=param.find('Preset') if param is not None else None
+        identifier,name,value=defaults[scalar_type]
+        if (param_key[1]!='Param' or preset is None or len(param)!=1 or len(preset)
+                or preset.attrib!={'Type':'PresetValue','Library':'Ntve','Id':identifier}):
+            self.error(error,d,key)
+        default_doc,default_key,default=self.resolve(preset,param_doc,param_key)
+        if (default_doc.standard!='Ntve' or default_key!=('Ntve','PresetValue',identifier)
+                or default is None or default.findtext('Identifier')!=name or default.findtext('Value')!=value):
+            self.error(error,d,key)
+
+        entry=self.global_variables[(str(d.path),key)]
+        entry['array']=tuple(self.int_array_length(array,d,key,dim) for array,dim in zip(arrays,dimensions,strict=True))
+        if scalar_type=='control':entry['array_initializer']=value
 
     def apply_global_declarations(self,globals):
         # Pass 1 validates and registers every Constant int (all identities already exist).
@@ -855,24 +1425,89 @@ class Generator:
             vt=e.find('VariableType')
             if vt is not None and vt.find('Constant') is not None:self.constant_literal(d,k,e)
         # Pass 2 handles arrays: Constant-length references resolve into the pass-1 registry no
-        # matter where the Constant is declared. String/gamelink/multi-dimensional/dynamic fail
-        # with the original 'global arrays unsupported'.
+        # matter where the Constant is declared. Other array shapes require separate evidence.
         for d,k,e in globals:
             vt=e.find('VariableType')
             if vt is None or vt.find('Constant') is not None:continue
             arrays=vt.findall('ArraySize')
             if not arrays:continue
-            if len(arrays)!=1:self.error('duplicate ArraySize',d,k)
+            if len(arrays)>2:self.error('unsupported array rank',d,k)
             heads=vt.findall('Type')
-            if (len(heads)!=1 or set(heads[0].attrib)!={'Value'} or len(heads[0]) or heads[0].get('Value')!='int'
-                    or vt.find('TypeElement') is not None or vt.find('GameType') is not None
+            # Exact global gamelink Unit/Weapon arrays: VariableType is exactly Type(gamelink),
+            # GameType(Unit|Weapon), ArraySize, each empty with the single Value attribute. The
+            # selector only narrows the catalog; the Galaxy type stays the mapped string alias.
+            # Any global heads Type of gamelink enters the verified branch below, never the
+            # permissive handle branch; heads is inspected only after the length check.
+            link=len(heads)==1 and heads[0].get('Value')=='gamelink'
+            if (len(heads)!=1 or set(heads[0].attrib)!={'Value'} or len(heads[0])
+                    or vt.find('TypeElement') is not None
+                    or (vt.find('GameType') is not None and not link)
                     or not (arrays[0].get('Dim') or '').strip()):
                 self.error('global arrays unsupported',d,k)
-            bound=self.int_array_length(arrays[0],d,k)
+            if len(arrays)==2:
+                self.two_dimensional_global(d,k,e,arrays,heads[0].get('Value'))
+                continue
+            if link:
+                games=vt.findall('GameType')
+                if (len(games)!=1 or set(games[0].attrib)!={'Value'} or len(games[0])
+                        or games[0].get('Value') not in {'Unit','Weapon'}
+                        or {c.tag for c in vt}!={'Type','GameType','ArraySize'} or len(vt)!=3
+                        or vt[1] is not games[0] or vt[2] is not arrays[0]):
+                    self.error('global arrays unsupported',d,k)
+                # Literal dimension only: attributes Dim/Value, plain digits, no const reference.
+                if (set(arrays[0].attrib)!={'Dim','Value'} or len(arrays[0])
+                        or arrays[0].get('Dim')!='0' or not re.fullmatch('[0-9]+',arrays[0].get('Value',''))
+                        or int(arrays[0].get('Value'))>8191):
+                    self.error('unsupported array type',d,k)
+                # Mapping must resolve to the Galaxy string alias; never a handle or empty string.
+                try:mapped=self.mapping().type(e,d,k,'VariableType')
+                except SC2Error:self.error('global arrays unsupported',d,k)
+                if mapped!='string':self.error('global arrays unsupported',d,k)
+                # Required initializer: exactly one plain Param holding only an exact Ntve
+                # PresetValue C9DCA6C0 whose definition is one PresetValue None (Value null).
+                # A missing initializer keeps the original 'global arrays unsupported' message.
+                values=e.findall('Value')
+                if len(values)!=1:self.error('global arrays unsupported',d,k)
+                ref=values[0]
+                if set(ref.attrib)!={'Type','Library','Id'} or len(ref) or ref.get('Type')!='Param' or (ref.get('Id') or '').strip()=='':
+                    self.error('unsupported handle array initializer',d,k)
+                pd,pk,pe=self.resolve(ref,d,k)
+                presets=pe.findall('Preset') if pe is not None and pk[1]=='Param' else []
+                if (len(presets)!=1 or set(presets[0].attrib)!={'Type','Library','Id'} or len(presets[0])
+                        or presets[0].get('Type')!='PresetValue' or presets[0].get('Library')!='Ntve'
+                        or presets[0].get('Id')!='C9DCA6C0'
+                        or set(c.tag for c in pe)!={'Preset'} or len(pe)!=1):
+                    self.error('unsupported handle array initializer',d,k)
+                try:vd,vk,ve=self.resolve(presets[0],d,k)
+                except SC2Error:self.error('unsupported handle array initializer',d,k)
+                # Real editor node: <Element Type="PresetValue" Id="C9DCA6C0">
+                # <Identifier>None</Identifier><Value>null</Value></Element>. The null Value has no
+                # attributes and the literal text 'null'; one Identifier metadata leaf is allowed.
+                none=ve if ve is not None and vk[1]=='PresetValue' else None
+                nulls=none.findall('Value') if none is not None else []
+                ids=none.findall('Identifier') if none is not None else []
+                if (len(nulls)!=1 or nulls[0].attrib or len(nulls[0]) or (nulls[0].text or '')!='null'
+                        or len(ids)!=1 or ids[0].attrib or len(ids[0]) or (ids[0].text or '')!='None'
+                        or set(c.tag for c in none)!={'Identifier','Value'} or len(none)!=2):
+                    self.error('unsupported handle array initializer',d,k)
+            scalar_type=heads[0].get('Value')
             value=e.find('Value')
-            if value is not None:self.int_zero_initializer(d,k,value,'global int array initializer')
-            # Natural zero: recorded only, never scheduled as a whole-array assignment.
-            self.global_variables[(str(d.path),k)]['array']=bound
+            if scalar_type!='int' and not link:
+                try:mapped=self.mapping().type(e,d,k,'VariableType')
+                except SC2Error:self.error('global arrays unsupported',d,k)
+                if not mapped:self.error('global arrays unsupported',d,k)
+                # The editor emits a bare declaration for a string array with no explicit value.
+                if scalar_type=='string' and (mapped!='string' or value is not None
+                        or set(arrays[0].attrib)!={'Dim','Value'} or [c.tag for c in vt]!=['Type','ArraySize']):
+                    self.error('global arrays unsupported',d,k)
+            bound=self.int_array_length(arrays[0],d,k)
+            entry=self.global_variables[(str(d.path),k)]
+            if value is not None:
+                if scalar_type in {'int','fixed','bool'}:self.array_default_literal(d,k,value,scalar_type)
+                else:
+                    factory=self.handle_array_initializer(d,k,value,scalar_type)
+                    if factory is not None:entry['array_initializer']=factory
+            entry['array']=(bound,)
 
     def constant_literal(self,d,key,e):
         # A Constant is accepted only as VariableType exactly <Type Value="int"|"fixed"/><Constant/>

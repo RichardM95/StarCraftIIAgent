@@ -222,6 +222,17 @@ def node_operations(node):
     return fields, removed
 
 
+def child_slots(nodes, array_tags):
+    counters = defaultdict(int)
+    for node in nodes:
+        tag = node['@tag']
+        idx = semantic_index(node)
+        if idx is None and tag in array_tags:
+            idx = str(counters[tag])
+        counters[tag] = max(counters[tag] + 1,int(idx) + 1) if idx is not None and idx.isdigit() else counters[tag] + 1
+        yield (tag,idx),node
+
+
 def indexed_overlay(base, overlay):
     """Implicit array entries append; explicit indices address existing slots.
 
@@ -238,9 +249,9 @@ def indexed_overlay(base, overlay):
         existing = base_groups[tag]
         is_array = tag.endswith('Array') or len(children) > 1 or len(existing) > 1 or any(
             semantic_index(c) is not None for c in children + existing)
-        next_index = max((int(semantic_index(c)) + 1 for c in existing
-                          if (semantic_index(c) or '').isdigit()), default=len(existing) if is_array else 0)
-        slots = {semantic_index(c): c for c in existing}
+        slots = {key[1]:child for key,child in child_slots(existing,{tag} if is_array else set())}
+        next_index = max((int(idx) + 1 for idx in slots if (idx or '').isdigit()),
+                         default=len(existing) if is_array else 0)
         for child in children:
             idx = semantic_index(child)
             if is_array and idx is None:
@@ -262,22 +273,13 @@ def merge_node(base, overlay, *, _owned=False, _indexed=False):
     overlay = overlay if _indexed else indexed_overlay(result, overlay)
     result.setdefault("attributes", {}).update(overlay.get("attributes", {}))
     children = elements(result)
-    def key_nodes(nodes):
-        counters = defaultdict(int)
-        grouped = defaultdict(list)
-        for n in nodes:
-            grouped[n["@tag"]].append(n)
-        output = []
-        for n in nodes:
-            tag, attrs = n["@tag"], n.get("attributes", {})
-            idx = semantic_index(n)
-            array = idx is not None or tag.endswith("Array") or len(grouped[tag]) > 1
-            idx = idx if idx is not None else str(counters[tag]) if array else None
-            counters[tag] = max(counters[tag] + 1, int(idx) + 1) if idx is not None and idx.isdigit() else counters[tag] + 1
-            output.append(((tag, idx), n))
-        return output
-    ordered = dict(key_nodes(children))
-    for key, child in key_nodes(elements(overlay)):
+    added = elements(overlay)
+    base_counts, overlay_counts = (Counter(node['@tag'] for node in group) for group in (children,added))
+    arrays = {node['@tag'] for node in (*children,*added)
+              if (node['@tag'].endswith('Array') or semantic_index(node) is not None
+                  or base_counts[node['@tag']]>1 or overlay_counts[node['@tag']]>1)}
+    ordered = dict(child_slots(children,arrays))
+    for key, child in child_slots(added,arrays):
         attrs = child.get("attributes", {})
         if attrs.get("removed") == "1":
             ordered.pop(key, None)
@@ -300,6 +302,8 @@ def tokens_from(node):
             attrs = dict(re.findall(r'(\w+)="([^"]*)"', c["raw"]))
             if "id" in attrs and "value" in attrs:
                 values[attrs["id"]] = attrs["value"]
+            elif node.get('@tag')=='CModel' and attrs.get('id')=='low' and attrs.get('type')=='CModelLink':
+                values.setdefault('low','')
     return values
 
 
@@ -315,13 +319,30 @@ class Catalog:
         self.texts = {}
         self.text_sources = {}
         self.constants = {}
+        self.actor_message_constants = set()
+        self.actor_term_constants = set()
+        self.scoped_constants = defaultdict(dict)
+        self._scoped_classes = set()
         for record in files:
             root = root_node(record)
             if root:
                 for n in elements(root):
                     attrs = n.get("attributes", {})
                     if n["@tag"] == "const" and "id" in attrs and "value" in attrs:
-                        self.constants[attrs["id"]] = attrs["value"]
+                        if attrs.get("path"):
+                            path = tuple(attrs["path"].split("."))
+                            self.scoped_constants[path][attrs["id"]] = attrs["value"]
+                            self._scoped_classes.add(path[0])
+                        else:
+                            self.constants[attrs["id"]] = attrs["value"]
+                            if attrs.get("type")=="CActorMsgPayloadPtr":
+                                self.actor_message_constants.add(attrs["id"])
+                            else:
+                                self.actor_message_constants.discard(attrs["id"])
+                            if attrs.get("type")=="CActorTerms":
+                                self.actor_term_constants.add(attrs["id"])
+                            else:
+                                self.actor_term_constants.discard(attrs["id"])
         self.definitions = list(definitions(files))
         for d in self.definitions:
             if d["id"]:
@@ -339,6 +360,26 @@ class Catalog:
     @property
     def status(self):
         return "partial" if self.diagnostics else "complete"
+
+    def scoped_overlay(self, node):
+        """Apply exact-field constants before array keys are compared or merged."""
+        if node["@tag"] not in self._scoped_classes:
+            return node
+        result = copy.deepcopy(node)
+
+        def expand(current, path):
+            for key, value in current.get("attributes", {}).items():
+                aliases = self.scoped_constants.get((*path,key), {})
+                seen = set()
+                while value in aliases and value not in seen:
+                    seen.add(value)
+                    value = aliases[value]
+                current["attributes"][key] = value
+            for child in elements(current):
+                expand(child,(*path,child["@tag"]))
+
+        expand(result,(result["@tag"],))
+        return result
 
     def resolve(self, fam, object_id, stack=()):
         key = fam, object_id
@@ -361,7 +402,7 @@ class Catalog:
         for tag in default_types(subtype):
             if tag in self.defaults:
                 for d in self.defaults[tag]:
-                    applied = indexed_overlay(result, d['node'])
+                    applied = indexed_overlay(result,self.scoped_overlay(d['node']))
                     result = merge_node(result, applied, _owned=True, _indexed=True)
                     tokens.update(tokens_from(d["node"]))
                     provenance.update({p: {k: d[k] for k in ("source_id", "file", "ordinal")} for p in flatten(applied)})
@@ -372,7 +413,7 @@ class Catalog:
                 tokens.update(base.get("_tokens", {}))
                 provenance.update(self._provenance.get((fam, parent), {}))
         for d in defs:
-            applied = indexed_overlay(result, d['node'])
+            applied = indexed_overlay(result,self.scoped_overlay(d['node']))
             result = merge_node(result, applied, _owned=True, _indexed=True)
             tokens.update(tokens_from(d["node"]))
             fields, removed = node_operations(applied)
@@ -416,6 +457,14 @@ class Catalog:
                     while value in self.constants and value not in seen:
                         seen.add(value)
                         value = self.constants[value]
+                if fam=="Actor" and key=="Send":
+                    words = value.split(None,1)
+                    if len(words)==2 and words[0] in self.actor_message_constants:
+                        value = self.constants[words[0]]+" "+words[1]
+                if fam=="Actor" and key=="Terms":
+                    value = re.sub(r'(^|;)(\s*)(\$\w+)(?=\s*(?:;|$))',
+                                   lambda part: part[1]+part[2]+self.constants[part[3]]
+                                   if part[3] in self.actor_term_constants else part[0], value)
                 n["attributes"][key] = value
                 if "##" in value:
                     self.diagnostics.append({"code": "unresolved_token", "family": fam, "id": object_id, "value": value})

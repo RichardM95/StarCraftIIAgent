@@ -19,6 +19,8 @@ def main(argv=None):
     parser.add_argument('--source',type=Path,action='append',default=[],help='Source component (repeatable)')
     parser.add_argument('--target',type=Path,help='Target Components directory')
     parser.add_argument('--prefix',default='AmithImported_',help='Prefix for copied catalog objects')
+    parser.add_argument('--id-policy',choices=('namespaced','preserve-unless-conflict'),default='namespaced',
+                        help='Keep original catalog IDs when available and rename only conflicts')
     parser.add_argument('--max-objects',type=int,default=2000,help='Per-unit object budget; reaching it blocks export')
     parser.add_argument('--selection',type=Path,help='JSON unit source selections and exclusions')
     parser.add_argument('--mods-dir',type=Path,help='Dependency Mods root')
@@ -70,7 +72,7 @@ def main(argv=None):
                         component=component.resolve()
                         if output==component or output.is_relative_to(component) or component.is_relative_to(output):
                             raise ValueError('Report output must be disjoint from source and target components')
-                result=analyze(args.source,args.target,prefix=args.prefix,selection=selection,
+                result=analyze(args.source,args.target,prefix=args.prefix,selection=selection,id_policy=args.id_policy,
                                mods_dir=args.mods_dir,campaigns_dir=args.campaigns_dir,
                                official_cache=args.official_cache,source_caches=source_caches,casc=casc,
                                max_objects=args.max_objects,

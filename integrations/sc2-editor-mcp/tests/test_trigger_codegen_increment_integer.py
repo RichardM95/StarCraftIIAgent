@@ -44,7 +44,7 @@ def test_unsupported_contract_rejected(mutation):
         else:t.body(c)
 
 def test_indexed_integer_lvalue_is_not_expanded_twice():
-    t=IncrTree();c=t.call_increment();E.SubElement(t.nodes[t.var].find('VariableType'),'ArraySize',Dim='0',Value='2');t.generator.global_variables[(str(t.doc.path),t.var)]={'array':2}
+    t=IncrTree();c=t.call_increment();E.SubElement(t.nodes[t.var].find('VariableType'),'ArraySize',Dim='0',Value='2');t.generator.global_variables[(str(t.doc.path),t.var)]={'array':(2,)}
     pref=t.nodes[c].findall('Parameter')[0];pkey=(pref.get('Library'),pref.get('Type'),pref.get('Id'));p=t.nodes[pkey];idx=t.put('Param');E.SubElement(t.nodes[idx],'ValueType',Type='int');E.SubElement(t.nodes[idx],'Value').text='1';t.ref(p,'Array',idx)
     assert t.body(c).strip()=='gv_count[1] += 2;'
 

@@ -294,6 +294,15 @@ def preset_alias(value_key: tuple, group_key: tuple, d: Document, resolve) -> bo
     vd, value = resolve(value_key, d)
     literal = value.findtext('Value')
     base = group.find('BaseType')
+    # Editor B98370 passes these NativeLib constants to the campaign volume function in stock maps.
+    if group_key == ('SwaC', 'Preset', '5D3A1C86') and value_key in {
+        ('Ntve', 'PresetValue', '2533E455'), ('Ntve', 'PresetValue', '8D1C3764'),
+    }:
+        native_key = ('Ntve', 'Preset', 'CC07E877')
+        native = vd.elements.get(native_key)
+        return (base is not None and base.get('Value') == 'int' and group.find('PresetInteger') is not None
+                and native is not None and native.find('PresetInteger') is not None
+                and any(ref_key(r, native_key) == value_key for r in native.findall('Item')))
     if group.find('PresetCustom') is None or base is None or not base.get('Value') or not literal:
         return False
     parents = [e for k, e in vd.elements.items() if k[1] == 'Preset'
@@ -307,9 +316,12 @@ def preset_alias(value_key: tuple, group_key: tuple, d: Document, resolve) -> bo
 
 def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list[str]:
     problems = []
-    definition_ref = element.find("FunctionDef")
-    if definition_ref is None:
+    definition_refs = element.findall("FunctionDef")
+    if not definition_refs:
         return ["FunctionCall has no FunctionDef"]
+    if len(definition_refs) != 1:
+        return [f"FunctionCall has {len(definition_refs)} FunctionDef bindings in {d.path}"]
+    definition_ref = definition_refs[0]
     fd, definition = resolve(ref_key(definition_ref, key), d)
     # Editor definitions may place annotations beside their formal parameters.
     # They remain references to validate, but are not callable argument slots.
@@ -402,7 +414,7 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
                 problems = []
                 for problem in validate_call(element, key, owner, resolve):
                     message = " -> ".join(chain) + ": " + problem
-                    if (problem == "FunctionCall has no FunctionDef" or problem.startswith("child ")
+                    if (problem.startswith(("FunctionCall has ", "child "))
                             or problem.endswith("has no ParameterDef")):
                         errors.append(message)  # Malformed GUI structure stays fatal, even in drafts.
                     else:

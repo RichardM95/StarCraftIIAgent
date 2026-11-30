@@ -16,7 +16,7 @@ from sc2_i18n import UIArgumentParser, tr, run_cli
 LINK_START_RE = re.compile(r"!?\[[^\]\n]*\]\(")
 TOOL_REF_RE = re.compile(r"(?<![\w/])tools/[A-Za-z0-9_.-]+\.py")
 SKIP_PARTS = {".git", "publish", "sc2-catalog-graph-out", ".workspace-recovery",
-              "backup", "backups", "_backup", "_backups", "tmp", "temp", "_tmp", "_temp",
+              "backup", "backups", "_backup", "_backups", "tmp", ".tmp", "temp", "_tmp", "_temp",
               "reports", "__pycache__", ".pytest_cache", "node_modules", ".venv", ".runtime"}
 
 
