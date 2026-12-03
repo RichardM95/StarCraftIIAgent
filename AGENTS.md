@@ -4,7 +4,7 @@
 ## 离线优先制作与验收
 
 <!-- eval:offline-first -->
-GUI 触发器优先走可编辑源码、离线 Galaxy 生成和静态检查。普通查询、预览和静态检查通过 CLI 或 MCP 完成。地图运行验收默认用 `sc2_validate_run_test` 离线构建、打包并直接启动游戏。确认离线生成能力缺口、明确要求原生操作或需要专项编辑器验收时，说明具体原因并按交接流程进入编辑器。[离线流程](wiki/guides/offline-testing.md)
+默认顺序为：离线生成、检查和按任务需要的运行验收 → `agent-desktop` → `computer-use`。GUI 触发器先修改可编辑源码；普通查询、预览和静态检查通过 CLI 或 MCP 完成，地图运行验收默认用 `sc2_validate_run_test` 离线构建、打包并直接启动游戏。离线生成不支持时，先诊断并尝试补齐生成器，以回归及当前项目验证后重走离线流程；证据不足、补全仍受阻或需要原生样本时，说明具体原因，再按交接流程执行必要的编辑器步骤。用户明确要求原生操作或需要专项编辑器验收时可直接进入该分支。离线已满足任务时即完成，不继续尝试桌面工具。[离线流程](wiki/guides/offline-testing.md)
 <!-- /eval:offline-first -->
 
 生命周期的 `Editor accepted` 是按需分支；离线运行可从 `static validation passed` 直接达到有范围的 `packaged runtime passed`，不冒充编辑器验收。账本 `Validation Route: offline` 需要 `Offline Validation` 和实际运行证据；旧账本缺省走 `editor`。

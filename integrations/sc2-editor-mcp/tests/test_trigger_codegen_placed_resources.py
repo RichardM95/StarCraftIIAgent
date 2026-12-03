@@ -11,7 +11,7 @@ def context(tmp_path,objects):
     g.mapping=lambda:SimpleNamespace(aliases={'actormsg':'string','timeofday':'string','filepath':'string'},bind=lambda name,kind,types,args,*rest:name+'('+','.join(args)+')')
     return g,SimpleNamespace(component=tmp_path,path=tmp_path/'Triggers')
 
-@pytest.mark.parametrize('kind,tag,call',[('unit','ObjectUnit','UnitFromId'),('point','ObjectPoint','PointFromId'),('camerainfo','ObjectCamera','CameraInfoFromId')])
+@pytest.mark.parametrize('kind,tag,call',[('unit','ObjectUnit','UnitFromId'),('point','ObjectPoint','PointFromId'),('camerainfo','ObjectCamera','CameraInfoFromId'),('doodad','ObjectDoodad','DoodadFromId')])
 def test_actual_typed_placed_resource(tmp_path,kind,tag,call):
     g,d=context(tmp_path,f'<PlacedObjects><{tag} Id="645"/></PlacedObjects>')
     e=E.fromstring(f'<Element Type="Param" Id="A"><ValueType Type="{kind}"/><ValueId Id="645"/></Element>')

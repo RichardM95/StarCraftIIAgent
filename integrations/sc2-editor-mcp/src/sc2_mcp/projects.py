@@ -34,7 +34,10 @@ class Projects:
         except (OSError, ValueError, TypeError) as exc:
             raise SC2Error("invalid_registry", "项目注册表损坏，停止自动修改", error=str(exc)) from exc
 
-    def open(self, path: str, writable=False, profile="auto", search_roots=None):
+    def open(self, path: str, writable=False, profile="auto", search_roots=None, generation_context=None):
+        from .generation_context import normalize_context
+        if generation_context is not None:
+            generation_context = normalize_context(generation_context)
         if not isinstance(path, (str, Path)) or not str(path).strip():
             raise SC2Error("invalid_project_path", "地图路径必须为非空字符串")
         if not isinstance(writable, bool):
@@ -50,6 +53,7 @@ class Projects:
         with file_lock(self.state / "registry.lock"):
             records = self._load()
             key = digest(str(source).casefold().encode())[:20]
+            saved_context = (records.get(key) or {}).get('generation_context', {})
             if source.is_file():
                 if source.suffix.casefold() not in {".sc2map", ".sc2mod"}:
                     raise SC2Error("unsupported_project_type", "归档工程必须为 SC2Map 或 SC2Mod")
@@ -84,7 +88,8 @@ class Projects:
                       "writable": writable, "profile": "generic",
                       "kind": "mod" if source.suffix.casefold() == ".sc2mod" else "map",
                       "archive_source": source.is_file(),
-                      "search_roots": [str(guard_absolute_path(Path(p)).resolve()) for p in (search_roots or [])]}
+                      "search_roots": [str(guard_absolute_path(Path(p)).resolve()) for p in (search_roots or [])],
+                      "generation_context": saved_context if generation_context is None else generation_context}
             shell = ["DocumentInfo", "DocumentHeader", "ComponentList.SC2Components"]
             if record["kind"] == "map":
                 shell.append("MapInfo")
@@ -135,7 +140,15 @@ class Projects:
             # Keep partial output as evidence; never delete user data on failure.
             raise
         store = registry or self
-        result = store.open(str(target), writable=True, profile=record["profile"], search_roots=record["search_roots"])
+        from .generation_context import resolve_context
+        try:
+            inherited = resolve_context(source, record=record)
+        except SC2Error as exc:
+            if exc.code != 'generation_context_missing':
+                raise
+            inherited = record.get('generation_context', {})
+        result = store.open(str(target), writable=True, profile=record["profile"], search_roots=record["search_roots"],
+                            generation_context=inherited)
         identity = target.stat()
         write_json(store.state / "work-copies" / (result["project_id"]+".json"),
                    {"project_id":result["project_id"],"source":str(source),"target":str(target),"initial_snapshot":baseline,

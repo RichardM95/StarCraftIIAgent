@@ -96,9 +96,9 @@ class CatalogFieldPathRejected(unittest.TestCase):
                          else getattr(cm.exception, 'kind', None),
                          'trigger_generation_unsupported')
 
-    def test_missing_context(self):
-        self.assertRejected('<Element Type="Param" Id="P1"><Value>Name</Value>'
-                            '<ValueType Type="catalogfieldpath"/></Element>')
+    def test_context_is_optional_for_literal_field_path(self):
+        self.assertEqual(_expr('<Element Type="Param" Id="P1"><Value>Name</Value>'
+                              '<ValueType Type="catalogfieldpath"/></Element>'), '"Name"')
 
     def test_multiple_contexts(self):
         self.assertRejected('<Element Type="Param" Id="P1"><Value>Name</Value>'
@@ -228,5 +228,5 @@ def test_official_cast_invalid_context_rejected(kwargs):
     assert error.value.code=='trigger_generation_unsupported'
 
 def test_foreign_identity_never_uses_passthrough():
-    out,count,used=exercise(foreign=True)
-    assert out!='(ExactlyOnce())' and not used
+    with pytest.raises(SC2Error, match='unsupported expression template'):
+        exercise(foreign=True)

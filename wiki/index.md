@@ -16,7 +16,7 @@
 - Galaxy：[语法陷阱](implementation/galaxy-gotchas.md)、[语言参考](reference/galaxy-language.md)。
 - 本地化：[规则](implementation/localization.md)。
 - 触发器：[依赖查询与案例](reference/trigger-knowledge.md)、[游戏对白与对话框](reference/trigger-dialogue-examples.md)、[用户对话示例](reference/trigger-agent-dialogue-examples.md)、[GUI 模板](reference/trigger-templates/README.md)、[XML 概述](reference/triggers-overview.md)、[地图接线](implementation/per-map-setup.md)。
-- 离线触发器工具：[GUI 写入、Galaxy 生成与静态编译](guides/trigger-pipeline.md)、[按行为编写与改造 GUI](guides/trigger-author.md)。
+- 离线触发器工具：[GUI 写入、Galaxy 生成与静态编译](guides/trigger-pipeline.md)、[覆盖扫描与 B98370 验收样例](guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界)、[按行为编写与改造 GUI](guides/trigger-author.md)。
 - Bank：[约定](implementation/bank-system.md)、[接口](reference/galaxy-bank.md)。
 - 项目初始化：[指南](guides/project-initialization.md)。
 - 验收：[反馈流程](implementation/testing-feedback-workflow.md)、[编辑器交接](guides/editor-handoff.md)。

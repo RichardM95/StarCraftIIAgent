@@ -2,6 +2,8 @@
 
 [English](offline-testing.en.md)
 
+默认执行顺序是 **离线生成、检查和按任务需要的运行验收 → agent-desktop → computer-use**。后两项是需要原生操作时的回退，不是每次都要执行的验收阶段。离线证据已满足任务时即完成；用户明确要求原生操作或需要专项编辑器验收时，直接走对应分支。
+
 普通工具、文档和静态检查任务不启动编辑器或游戏。需要运行地图时，默认使用 `sc2_validate_run_test(project_id, installation, product="s2_cn", sample_seconds=5, startup_timeout=120, probe_timeout=120)`。它返回后台任务 ID，通过 `sc2_job_status` 查询，并可用返回的 `probe_id` 调用 `sc2_probe_result` 恢复收集。
 
 入口检查明确地图及其依赖，离线生成 GUI 对应的 Galaxy、检查类型、生成并回读独立 MPQ，再直接启动游戏。源码及其生成文件保持只读。Mod 可离线检查；运行测试需提供实际依赖它的地图，不自动挑选生产地图。旧 `sc2_validate_launch_test` 只归档并启动已有产物，不负责重编译。
@@ -44,6 +46,12 @@ python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<地�
 
 隔离的单位数据测试图可显式传 `catalog_only: true`，GUI 编写请求也可使用同名字段。数据按地图声明的依赖加载，生成阶段只编译地图自己的 GUI 与原生定义。此范围适合核对由 Catalog 实现的单位能力，报告记录 `script_scope: catalog_only`。
 
+此选项不重新生成依赖 GUI，也不保证游戏不会运行依赖已发布的触发器。测试图显式引用依赖触发器句柄时，生成器核对其 GUI 身份和已发布 `Lib*_h.galaxy` 中的声明，只向静态检查提供声明；不会向运行包重复写入声明或初始化。头文件缺失或名称不符时拒绝构建，声明来源的哈希参与新鲜度检查。该支持限于触发器句柄，不开放任意依赖 GUI 函数调用；实际开关状态和相关事件仍须由运行证据确认。
+
+完整 GUI 生成会记录实际重新生成的库，并核对有效 `CGame/Dflt/TriggerLibs`。打包时只在独立运行副本的 `Base.SC2Data/GameData/GameData.xml` 中移除这些库的自动加载项，避免原有 `Lib*.galaxy` 与新代码重复定义；官方外部库、未重新生成的库及 Catalog-only 依赖保留。注册表和相关 Catalog 文件参与构建新鲜度检查，原始模组与初始化顺序不变。B98370 对照中，已有 typed GameData 时仅追加独立 manifest Catalog 仍发生重复定义，原位追加相同移除项通过；不要把这项局部运行证据扩大为所有项目初始化验收。字段保留、归档依赖及变更失效边界见[回归](../../integrations/sc2-editor-mcp/tests/test_trigger_runtime_libraries.py)。
+
+触发器回调的 GUI 局部变量须在条件和 `runActions` 检查之前初始化，与原生生成顺序一致；条件可能直接读取这些变量。动作内循环和缓存的赋值仍留在原动作位置。遇到条件读取空单位等运行错误时，先对照原生回调的初始化顺序，不通过改动玩法条件掩盖生成差异。该顺序及初始化只执行一次由[回归用例](../../integrations/sc2-editor-mcp/tests/test_trigger_local_initializer_order.py)约束。
+
 内部流程可用 `wait_for_activity(task, timeout=..., interval=..., include_editors=True)` 做显式有界等待；只有获取锁阶段会重试，业务异常原样传出、不重放；其他公共 API 是否等待仍由各自调用方决定。
 
 涉及专用 Bank 时，同一租约覆盖备份、启动、观察和恢复，等待阶段不改 Bank；只关闭核实归属的本轮客户端。已加载旧模块的长期服务需安全重新加载后才使用新代码，手动或外部入口不自动遵守此互斥。
@@ -74,11 +82,17 @@ python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<地�
 
 ## 何时使用编辑器
 
+离线生成器支持已核对原生输出的 GUI 巡逻记录结构：全局标量或一维记录数组，`int/fixed/bool/unit/point` 标量成员及一维字面长度成员数组；保留成员初值、数组最大下标加一和结构成员访问。嵌套结构、结构参数和可执行成员初值仍明确拒绝。结构体、同名局部变量、根作用域常量及拒绝边界见[结构体回归](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_structures.py)。这些静态能力不证明任务流程或游戏运行通过。
+
+部分新版官方原生函数只出现在 GUI 定义中，缺少匹配的 Galaxy 头声明。`TransmissionSendForPlayerSelect` 等受限补充仅提供静态类型检查，保留官方定义来源与指纹，绝不把推导声明加入游戏入口；客户端 ABI 必须通过实际运行验证。
+
 离线生成器已覆盖一种限定的全局目录链接数组：`gamelink` 的 `Unit`／`Weapon` 选择器、单维字面最大下标 0—8191，以及实际 `Ntve/C9DCA6C0` 的 None／null 初值。编辑器最大下标 20 生成 `string[21]`，保留 null 默认值，不生成整数组赋值。动态维度、其他目录类型、非 null 或缺失初值继续拒绝；这不代表完整依赖闭包已通过编译。字段形状与拒绝边界见[独立回归](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_global_gamelink_arrays.py)。
 
 用户明确要求原生操作、需要原生保存或专项编辑器验收时，说明具体原因并进入[编辑器交接](editor-handoff.md#打开地图和模组)。
 
-收到 `trigger_generation_unsupported` 时，按 `next_action=diagnose_offline_generation` 核对目标工作副本、活动定义、报错文件和节点。`editor_required=false` 表示工具没有代为决定编辑器路线。确认目标逻辑所需结构超出当前生成器能力后，记录缺口和具体原生步骤，从已核实的工作副本接续。生成器缺口单独记录，供后续维护。
+收到 `trigger_generation_unsupported` 时，按 `next_action=diagnose_offline_generation` 核对目标工作副本、活动依赖、报错文件、节点和定义。`editor_required=false` 表示工具没有代为决定编辑器路线。先区分依赖、引用、项目源码和环境错误；确认为生成器能力缺口后，优先尝试补齐生成器：建立最小失败回归，依据活动定义、模板或匹配的官方脚本实现通用能力或受约束兼容规则，验证当前项目及既有项目夹具，再重新生成、检查并完成任务需要的运行验收。沿用[项目隔离与缺口修复流程](trigger-pipeline.md#新模组接入与多项目隔离)，保持其他项目的映射与源码边界。
+
+缺少语义证据时，记录无法确认的结构和所需样本；修复尝试仍受阻时，记录具体失败及剩余步骤。需要原生样本、保存或观察才能推进时，才按 `agent-desktop` → `computer-use` 执行必要步骤，取得证据后回到离线补全与验证。生成器缺口本身不是立即转入编辑器的理由；可执行产物须保留完整逻辑，生成文件继续作为只读证据。
 
 依赖缺失、引用错误、Galaxy 编译错误和环境故障按各自阶段诊断。遇到共享锁或其他会话占用，保留现有会话。仅启动受阻且源、活动依赖、构建清单和归档都仍匹配时，用原 `probe_id` 续跑。修复候选或依赖后，按新输入指纹重新生成并验证受影响的候选。已启动的进程用原探针收集证据。
 

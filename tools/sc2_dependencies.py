@@ -187,7 +187,8 @@ def build_dependency_graph(primary_mod: Path, mods_dir: Path, *,
                            allow_unpacked: bool = False,
                            strict_external: bool = False,
                            official_cache: Path | None | bool = None,
-                           allow_partial_official_cache: bool = False) -> dict[str, Any]:
+                           allow_partial_official_cache: bool = False,
+                           installation: Path | None = None) -> dict[str, Any]:
     """Resolve a component target; optional campaign roots preserve legacy callers."""
     primary_mod = primary_mod.resolve(strict=False)
     mods_dir = mods_dir.resolve(strict=False)
@@ -204,7 +205,8 @@ def build_dependency_graph(primary_mod: Path, mods_dir: Path, *,
     try:
         if official_cache is not False:
             cache = cache_for_mods(mods_dir, Path(official_cache) if official_cache else None,
-                                   allow_partial=allow_partial_official_cache, research=True)
+                                   allow_partial=allow_partial_official_cache, research=True,
+                                   **({'installation': installation} if installation is not None else {}))
             errors.extend(cache.hard_problems if cache else [])
             if cache and cache.partial:
                 for path in cache.research_components():

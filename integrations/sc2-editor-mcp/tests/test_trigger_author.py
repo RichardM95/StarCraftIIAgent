@@ -56,7 +56,7 @@ def test_context_rejects_edit_during_library_summary(tmp_path, monkeypatch):
 
     from sc2_mcp import trigger_context
     monkeypatch.setattr(target, 'libraries', edit_then_read_libraries)
-    monkeypatch.setattr(trigger_context, 'target_for', lambda *args: target)
+    monkeypatch.setattr(trigger_context, 'target_for', lambda *args, **kwargs: target)
     with pytest.raises(SC2Error) as error:
         context(service, 'test', mods_dir=str(mods))
     assert error.value.code == 'trigger_context_stale'
@@ -763,8 +763,8 @@ def test_highlevel_while_uses_official_roles_and_hoists_local_counter(tmp_path,m
     assert validation['status']=='static validation passed'
     source=(Path(validation['build']['manifest']).parent/'AgentGenerated.galaxy').read_text(encoding='utf-8')
     source=source.split('bool gt_Evacuate_Func(bool testConds, bool runActions) {',1)[1]
-    assert source.index('int gv_step;')<source.index('if (testConds')<source.index('gv_step = 0;')<source.index('while (')
-    assert 'gv_step = (gv_step + 1);' in source
+    assert source.index('int lv_step;')<source.index('lv_step = 0;')<source.index('if (testConds')<source.index('if (!runActions)')<source.index('while (')
+    assert 'lv_step = (lv_step + 1);' in source
     assert (' && ' in source[source.index('while ('):source.index('while (')+100])==multiple_conditions
     request['triggers'][0]['actions'][0]['while']=0
     with pytest.raises(SC2Error) as error:plan_author(root,request,str(mods))

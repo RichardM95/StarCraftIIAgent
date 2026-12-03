@@ -1,5 +1,6 @@
 """Source-bound Galaxy signatures and GUI type aliases."""
 from functools import lru_cache
+from copy import deepcopy
 import hashlib
 import re
 from .errors import SC2Error
@@ -29,7 +30,7 @@ class Bindings:
         self.used = []
         self.unresolved = []
         self.aliases = {'gamelink': 'string', 'anygamelink': 'string'}
-        self.index = signature_index(tuple(sorted(files.items())))
+        self.index = deepcopy(signature_index(tuple(sorted(files.items()))))
         self.active = set()
         def visit(path):
             path = path.lower()
@@ -48,10 +49,17 @@ class Bindings:
         observations = {}
         for document in target.documents:
             for key, element in document.elements.items():
-                if key[1] != 'FunctionDef' or element.find('FlagNative') is None:
+                if key[1] != 'FunctionDef':
                     continue
-                candidates = self.candidates(element.findtext('Identifier'))
-                if not candidates and element.find('FunctionCall') is None:
+                name = element.findtext('Identifier')
+                native = element.find('FlagNative') is not None
+                if not native:
+                    if not document.standard or not name or not re.fullmatch(r'[A-Za-z_]\w*', name):
+                        continue
+                    if element.find('FlagNoScriptPrefix') is None:
+                        name = 'lib' + key[0] + '_gf_' + name
+                candidates = self.candidates(name)
+                if native and not candidates and element.find('FunctionCall') is None:
                     self.unresolved.append({'definition':list(key),'name':element.findtext('Identifier'),
                                             'path':str(document.path),'sha256':document.sha256})
                 variants = {(r['return'], tuple(r['parameters'])) for r in candidates}

@@ -81,6 +81,32 @@ def test_observed_native_division_error_is_rejected(tmp_path):
     assert evaluate_logs([{'file':str(log)}])['errors']
 
 
+@pytest.mark.parametrize('message', [
+    '\'gt_MorphActualCostDiagnostic_Func\'出现触发器错误：目录字段"CostResource[Minerals]"无法写入 (核心：无效的对象类型标识)',
+    '脚本编译错误：需要一个返回值',
+    '觸發器錯誤：無效的單位',
+])
+def test_localized_script_error_blocks_finished_runtime(tmp_path, message):
+    from sc2_mcp.offline_test import finalize_runtime_result
+    from sc2_mcp.storage import digest
+    log = tmp_path/'ScriptError.txt'
+    log.write_text('StarCraft II (B98370)\n' + message + '\n   Near line 25 in MapScript.galaxy\n', encoding='utf-8-sig')
+    deltas = [{'file':str(log), 'sha256':digest(log.read_bytes())}]
+    logs = evaluate_logs(deltas)
+    assert [entry['text'] for entry in logs['errors']] == [message]
+    result = {'verdict':'complete', 'bank':'bound-bank', 'evidence_status':'bound_runtime',
+              'freshness_validation':'verified_source_context', 'log_deltas':deltas, 'logs':logs}
+    finalize_runtime_result({'state':'finished', 'logs_collected':True, 'log_deltas':deltas}, result)
+    assert result['verdict'] == 'failed'
+    assert result['packaged_runtime_passed'] is False
+
+
+def test_localized_descriptive_log_text_is_not_script_error(tmp_path):
+    log = tmp_path/'SystemInfo.txt'
+    log.write_text('脚本初始化完成\n触发器已启动\n错误统计：0\n', encoding='utf-8')
+    assert evaluate_logs([{'file':str(log)}])['errors'] == []
+
+
 @pytest.mark.parametrize('value', [True, 0, -1, float('nan'), 601])
 def test_invalid_timeouts_do_not_launch(value):
     with pytest.raises(SC2Error):
@@ -206,7 +232,7 @@ def test_scoped_success_requires_current_bound_evidence(tmp_path, monkeypatch, c
     build=tmp_path/'manifest.json'
     build.write_text(json.dumps({'mods_dir':str(tmp_path),'inputs':{},'scripts':{}}))
     target=SimpleNamespace(problems=[],inputs={})
-    monkeypatch.setattr(trigger_pipeline,'target_for',lambda *a:target)
+    monkeypatch.setattr(trigger_pipeline,'target_for',lambda *a,**kw:target)
     monkeypatch.setattr(trigger_pipeline,'controlled_files',lambda *a,**k:({},{}))
     states = {'timeout':'timed_out', 'recovered':'recovered_finished'}
     manifest={'template':'offline_map_smoke','build_id':'build','runtime_marker':'proof','probe_id':'b'*32,

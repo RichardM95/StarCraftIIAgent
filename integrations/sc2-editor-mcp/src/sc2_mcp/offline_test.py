@@ -48,7 +48,7 @@ def evaluate_logs(deltas):
         if item.get('sha256') and digest(Path(item['file']).read_bytes()) != item['sha256']:
             raise SC2Error('offline_log_changed', 'Archived runtime log changed.')
         for line in Path(item['file']).read_text('utf-8-sig', errors='replace').splitlines():
-            if re.search(r'(?i)((?:script|trigger).*(?:error|failed|exception)|(?:error|failed).*(?:script|trigger)|syntax error|native.*prototype.*mismatch|undeclared (?:identifier|variable)|divis?ion by zero|divide by zero)', line):
+            if re.search(r'(?i)((?:script|trigger).*(?:error|failed|exception)|(?:error|failed).*(?:script|trigger)|syntax error|native.*prototype.*mismatch|undeclared (?:identifier|variable)|divis?ion by zero|divide by zero|(?:脚本|腳本|触发器|觸發器).*(?:错误|錯誤|失败|失敗|异常|異常))', line):
                 result['errors'].append({'file': item['file'], 'text': line})
             elif re.search(r'(?i)\bwarning\b', line):
                 result['warnings'].append({'file': item['file'], 'text': line})
@@ -123,7 +123,7 @@ def enrich_result(manifest, result, *, context_verified=False):
             result['freshness_validation']='verified_source_context'
         else:
             result['freshness_validation']='reparsed_trigger_graph'
-            target=target_for(Path(manifest['source']), build['mods_dir'])
+            target=target_for(Path(manifest['source']), build['mods_dir'],generation_context=build.get('generation_context'))
             _,scripts=controlled_files(target, skip_generated=True)
             if target.problems or target.inputs != build['inputs'] or scripts != build['scripts']:
                 raise SC2Error('galaxy_build_stale', 'Build inputs changed')

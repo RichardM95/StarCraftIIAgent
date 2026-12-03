@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "date": "2026-12-02",
+  "data_build": 98370,
+  "product": "s2_cn",
+  "scope": "Isolated CoverageProbeR3: nonzero array initialization, counted loop Continue, duplicate Switch cases, threaded action parameters, numeric expression, multiple If branches, StopLooping outside a loop and literal Bank preload",
+  "editor_status": "Editor accepted",
+  "editor_evidence": "Native Components save followed by closing and reopening the same isolated map; trigger tree visible and saved Galaxy readback unchanged",
+  "native_galaxy_utf8_sha256": "6d7612ca5495c5385311cc0185a42c6580061010e23494d38236c58cc582d20a",
+  "runtime_status": "packaged runtime passed",
+  "runtime_route": "Offline generate, static check and package; launch the verified archive without regeneration; read this run's Bank",
+  "archive_sha256": "e6b228a30063e092a299e3a1e28555208451936e25a5b611edc48098e6de7033",
+  "entry_sha256": "3a6280247052b99da9affe16a250df7a709f75e11703752219ccb96cb4d38bad",
+  "runtime_marker": "GUI_OFFLINE_EXEC_eef1093e896a",
+  "run_id": "a957a25090aa2e47dd018558dac6c68c",
+  "bank_sha256": "70d08d0afdd04c7b82d0ed60667294cb3e4b72ad07aecddf7786a922bfcdbdef",
+  "observations": {
+    "map_init": "FINISHED",
+    "heartbeat": "FINISHED",
+    "game_time": 2,
+    "observed": 1,
+    "expected_mask": 127,
+    "actual_mask": 127
+  },
+  "limits": [
+    "The fixture's final bit follows StopLooping and BankPreload; BankList was independently compared with native save output",
+    "Does not establish complete editor/compiler equivalence or runtime validity of GUI-derived native signature supplements",
+    "Production map sources and editor-generated scripts were not modified"
+  ]
+}

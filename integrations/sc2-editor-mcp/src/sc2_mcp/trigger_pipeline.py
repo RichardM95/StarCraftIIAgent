@@ -10,16 +10,18 @@ from .storage import safe_path, digest, write_json, guard_absolute_path
 from .trigger_writer import plan_write, validate_editor_library_layout
 from .trigger_codegen import Generator
 from .galaxy_frontend import check_files
+from .generation_context import resolve_context, fingerprint as context_fingerprint, capability_fingerprint
 
 
-def target_for(root, mods_dir=None):
-    from sc2_paths import load_project_config, resolve_configured_path
+def target_for(root, mods_dir=None, *, record=None, generation_context=None):
     from sc2_triggers import Target
-    config=load_project_config(workspace)
-    paths=config.get('paths',{})
-    mods=Path(mods_dir) if mods_dir else resolve_configured_path(workspace,paths['mods_dir'])
-    install=resolve_configured_path(workspace,paths['sc2_install_dir']) if paths.get('sc2_install_dir') else None
-    return Target(root,mods,install/'Campaigns' if install else None)
+    resolved=resolve_context(root,mods_dir,record=record,overrides=generation_context)
+    target=Target(root,Path(resolved['mods_dir']),Path(resolved['campaigns_dir']) if resolved.get('campaigns_dir') else None,
+                  official_cache=Path(resolved['official_cache']) if resolved.get('official_cache') else None,
+                  installation=Path(resolved['installation']) if resolved.get('installation') else None)
+    target.generation_context=resolved
+    target.context_fingerprint=context_fingerprint(resolved)
+    return target
 
 
 def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_dir=None):
@@ -27,7 +29,7 @@ def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_
         from sc2_triggers import Document, check
         changes=plan_write(root,operations,expected_sha256,locale)
         if not changes:return {}
-        target=target_for(root,mods_dir)
+        target=target_for(root,mods_dir,record=service.record(project_id)[0])
         # Overlay the candidate in the same dependency-aware checker, without disk writes.
         old=next((d for d in target.documents if d.path==root/'Triggers'),None)
         if old is None:raise SC2Error('trigger_source_missing','registered Triggers source required')
@@ -102,7 +104,9 @@ def native_supplement(target, files):
     """
     names={'DataTableInstanceSetInt','DataTableInstanceGetInt','UnitSetInfoButtonTooltip',
            'UnitClearInfoButtonTooltip','StringToDateTime','UnitLootDropPoint',
-           'CutsceneShow','CutsceneFade'}
+           'CutsceneShow','CutsceneFade','PlayerOptionOverride',
+           'EventPlayerEffectUsedUnitImpact','EventUnitSpentVitalAmount','UnitAbilityAdd',
+           'TriggerAddEventUnitSpendVital','TransmissionSendForPlayerSelect'}
     from .script import _strip_comments_strings
     declared=set()
     for text in files.values():
@@ -117,8 +121,9 @@ def native_supplement(target, files):
                 raise SC2Error('native_supplement_unsupported','official preset TypeElement is required')
             _,preset=target.resolve((ref.get('Library',key[0]),'Preset',ref.get('Id')),document)
             base=preset.find('BaseType');value=base.get('Value') if base is not None else None
-        value={'gamelink':'string','datatable':'int'}.get(value,value)
-        if value not in {'void','int','string','text','unit','point','datetime','bool','fixed','color','playergroup'}:
+        value={'gamelink':'string','datatable':'int','gameoption':'string','gameoptionvalue':'string',
+               'transmission':'int','portrait':'int','modelanim':'string'}.get(value,value)
+        if value not in {'void','int','string','text','unit','unitref','trigger','point','datetime','bool','fixed','color','playergroup','transmissionsource','soundlink'}:
             raise SC2Error('native_supplement_unsupported','unsupported official native signature',type=value)
         return value
     for d in target.documents:
@@ -130,19 +135,20 @@ def native_supplement(target, files):
             args=[]
             for i,ref in enumerate(e.findall('Parameter')):
                 pd,p=target.resolve((ref.get('Library',key[0]),ref.get('Type'),ref.get('Id')),d)
-                args.append(typ(p,'ParameterType',pd,key)+' p'+str(i))
+                parameter_type=typ(p,'ParameterType',pd,key)
+                if parameter_type=='unit' and p.find('ParamFlagReference') is not None:
+                    parameter_type='unitref'
+                args.append(parameter_type+' p'+str(i))
+            if e.find('FlagEvent') is not None:
+                args.insert(0,'trigger t')
             lines.append('native '+typ(e,'ReturnType',d,key,'void')+' '+name+'('+', '.join(args)+');')
             evidence.append({'path':str(d.path),'sha256':d.sha256,'node':list(key),'name':name,
                              'scope':'GUI-derived static typing only; engine ABI unverified'})
     return '\n'.join(lines)+'\n',evidence
 
 
-def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_seconds=5, runtime_smoke=False,
-             gameplay_probe=None, catalog_only=False):
-    _,root=service.record(project_id)
-    if catalog_only and root.suffix.casefold()!='.sc2map':
-        raise SC2Error('catalog_probe_map_required','Catalog-only trigger generation requires an explicit map.')
-    target=target_for(root,mods_dir)
+def generation_context(target, *, catalog_only=False):
+    """One source-bound script namespace for both coverage and production builds."""
     files,sources=controlled_files(target,skip_generated=True)
     external=[];official_headers=[];official_init=[]
     loading=target.graph.get('loading_order',{})
@@ -157,15 +163,25 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
             if script not in files:raise SC2Error('trigger_official_script_missing','official GUI library requires matching generated Galaxy',library=d.standard)
             external.append(d.standard);official_headers.append(script)
             official_init.append('lib'+d.standard+'_InitLib();')
-    proof_token=uuid.uuid4().hex[:12] if runtime_probe else None
-    entry='agentgenerated.galaxy'
     # Core natives are engine-provided declarations, not GUI-generated wrappers.
     headers=[p for p in ('triggerlibs/natives_missing.galaxy','triggerlibs/nativelib.galaxy') if p in files]+official_headers
     headers.extend(p for p in registered_include_headers(target,files,catalog_only=catalog_only) if p not in headers)
     from .trigger_bindings import Bindings
-    bindings=Bindings(target,files,headers)
-    generated=Generator(target,external,bindings,catalog_only=catalog_only).generate(proof_token=proof_token, sample_seconds=sample_seconds,
-                                                            runtime_smoke=runtime_smoke, gameplay_probe=gameplay_probe)
+    supplement,evidence=native_supplement(target,files)
+    # The same compile-only context must be available while binding GUI calls.
+    # It is deliberately absent from runtime include headers.
+    binding_files=dict(files)
+    binding_headers=list(headers)
+    if evidence:
+        binding_files['agent_native_supplement.galaxy']=supplement
+        binding_headers.append('agent_native_supplement.galaxy')
+    bindings=Bindings(target,binding_files,binding_headers)
+    return files,sources,external,headers,official_init,bindings
+
+
+def assemble_generated(target, generated, files, headers, official_init):
+    """One in-memory entry assembly for coverage checks and production builds."""
+    entry='agentgenerated.galaxy'
     supplement,evidence=native_supplement(target,files)
     if evidence:
         files['agent_native_supplement.galaxy']=supplement
@@ -175,37 +191,137 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     offset=len(headers)
     for m in generated['source_map']:m['start']+=offset;m['end']+=offset
     files[entry]=prefix+generated['source']
-    target.refresh()
-    if target.problems:raise SC2Error('trigger_inputs_changed','dependency inputs incomplete or changed',diagnostics=target.problems)
+    return evidence
+
+
+def external_probe_triggers(target, source):
+    """Type explicitly referenced published dependency triggers, without re-emitting them.
+
+    Catalog-only probes retain the game's dependency scripts. A GUI trigger handle
+    therefore needs its published header for static typing, not a second runtime
+    declaration or initialization. Missing/stale interfaces remain errors.
+    """
+    from sc2_components import component_path
+    from sc2_triggers import ref_key
+    from .script import _strip_comments_strings
+    generator=Generator(target,catalog_only=True)
+    masked,_=_strip_comments_strings(source)
+    declarations={};evidence=[];resources={}
+    for document in target.documents:
+        if document.component!=target.path:continue
+        for owner,element in document.elements.items():
+            for ref in element.findall('ValueElement'):
+                if ref.get('Type')!='Trigger':continue
+                key=ref_key(ref,owner)
+                foreign,trigger=target.resolve(key,document)
+                if foreign.component==target.path:continue
+                symbol=generator.symbol(foreign,key)
+                if not re.search(r'\b'+re.escape(symbol)+r'\b',masked) or symbol in declarations:continue
+                component=component_path(foreign.component)
+                candidates=[p for p in component.rglob('*.galaxy')
+                            if p.name.casefold()==('Lib'+key[0]+'_h.galaxy').casefold()]
+                if len(candidates)!=1:
+                    raise SC2Error('probe_external_trigger_unverified','published dependency trigger header is missing or ambiguous',node=list(key))
+                header=candidates[0];raw=header.read_bytes()
+                clean,_=_strip_comments_strings(raw.decode('utf-8-sig'))
+                if not re.search(r'(?m)^\s*trigger\s+'+re.escape(symbol)+r'\s*;',clean):
+                    raise SC2Error('probe_external_trigger_unverified','published dependency trigger does not match GUI identity',node=list(key),path=str(header))
+                declarations[symbol]='trigger '+symbol+';'
+                resources[str(header)]={'sha256':digest(raw)}
+                evidence.append({'node':list(key),'symbol':symbol,'path':str(header),'sha256':digest(raw),
+                                 'scope':'published dependency trigger; compile-only declaration'})
+    return ('\n'.join(declarations.values())+'\n' if declarations else ''),evidence,resources
+
+
+def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_seconds=5, runtime_smoke=False,
+             gameplay_probe=None, catalog_only=False):
+    record,root=service.record(project_id)
+    if catalog_only and root.suffix.casefold()!='.sc2map':
+        raise SC2Error('catalog_probe_map_required','Catalog-only trigger generation requires an explicit map.')
+    target=target_for(root,mods_dir,record=record)
+    original_inputs=dict(target.inputs)
+    capability=capability_fingerprint()
+    files,sources,external,headers,official_init,bindings=generation_context(target,catalog_only=catalog_only)
+    proof_token=uuid.uuid4().hex[:12] if runtime_probe else None
+    entry='agentgenerated.galaxy'
+    generated=Generator(target,external,bindings,catalog_only=catalog_only).generate(proof_token=proof_token, sample_seconds=sample_seconds,
+                                                            runtime_smoke=runtime_smoke, gameplay_probe=gameplay_probe)
+    evidence=assemble_generated(target,generated,files,headers,official_init)
+    external_evidence=[]
+    if catalog_only:
+        declarations,external_evidence,interface_inputs=external_probe_triggers(target,generated['source'])
+        if declarations:files['agent_external_probe_triggers.galaxy']=declarations
+        generated['resource_inputs'].update(interface_inputs)
+    from . import trigger_runtime_libraries
+    compiled_libraries=generated['compiled_libraries']
+    library_runtime=trigger_runtime_libraries.plan(target,compiled_libraries)
+    generated['resource_inputs'].update({p:{'sha256':sha} for p,sha in library_runtime['inputs'].items()})
+    verify_generation_inputs(target,original_inputs,sources,generated['resource_inputs'])
+    trigger_runtime_libraries.verify(target,compiled_libraries,library_runtime)
     folder=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/uuid.uuid4().hex)
     if folder.is_relative_to(root):raise SC2Error('unsafe_build_root','build artifacts cannot be in source')
     folder.mkdir(parents=True,exist_ok=False)
-    manifest={'schema':1,'project_id':project_id,'root':str(root),'entry':entry,'complete':True,'mods_dir':str(target.graph['mods_dir']),
+    manifest={'schema':2,'project_id':project_id,'root':str(root),'entry':entry,'complete':True,'mods_dir':str(target.graph['mods_dir']),
+              'generation_context':target.generation_context,'context_fingerprint':target.context_fingerprint,
+              'capability_fingerprint':capability,'context_overrides':{'mods_dir':str(Path(mods_dir).resolve())} if mods_dir is not None else {},
               'inputs':target.inputs,'scripts':sources,'source_map':generated['source_map'],'resources':generated['resource_inputs'],
               'files':files,'native_supplements':evidence,'script_collection':'gui_inputs',
               'used_mappings':generated['used_mappings'],
+              'generation_scope':'catalog_only' if catalog_only else 'active_dependency_closure',
+              'skipped_declarations':generated['skipped_declarations'],
+              'bank_preloads':generated['bank_preloads'],
+              'compiled_libraries':compiled_libraries,'library_runtime':library_runtime,
               'mapping_inventory':{'declared_names':len(bindings.index),'active_files':sorted(bindings.active),
                                    'aliases':bindings.aliases,'unresolved_definitions':bindings.unresolved},
-              'compile_only_files':['agent_native_supplement.galaxy'] if evidence else [],
+              'compile_only_files':(['agent_native_supplement.galaxy'] if evidence else [])+
+                                   (['agent_external_probe_triggers.galaxy'] if external_evidence else []),
+              'external_probe_triggers':external_evidence,
               'runtime_marker':'GUI_OFFLINE_EXEC_'+proof_token if proof_token else None,
               'runtime_smoke':runtime_smoke,'status':'generated; compiler check pending'}
     if catalog_only:
         manifest['script_scope']='catalog_only'
+    if capability_fingerprint()!=capability:
+        raise SC2Error('galaxy_build_stale','generator capability changed during generation; regenerate')
+    if context_fingerprint(resolve_context(root,mods_dir,record=service.record(project_id)[0]))!=target.context_fingerprint:
+        raise SC2Error('galaxy_build_stale','project generation context changed during generation; regenerate')
     write_json(folder/'manifest.json',manifest)
     (folder/'AgentGenerated.galaxy').write_text(files[entry],encoding='utf-8')
     result={'build_id':folder.name,'manifest':str(folder/'manifest.json'),'complete':True,
+            'generation_context':target.generation_context,'context_fingerprint':target.context_fingerprint,'capability_fingerprint':capability,
             'status':manifest['status'],'runtime_marker':manifest['runtime_marker']}
     if catalog_only:
         result['script_scope']='catalog_only'
     return result
 
 
+def verify_generation_inputs(target, inputs, scripts, resources):
+    """Reject concurrent source edits before publishing an otherwise complete build."""
+    from sc2_components import component_path
+    target.refresh()
+    _, current_scripts=controlled_files(target,skip_generated=True)
+    if target.problems or target.inputs!=inputs or current_scripts!=scripts:
+        raise SC2Error('trigger_inputs_changed','GUI or script inputs changed during generation')
+    for path,record in resources.items():
+        file=component_path(path)
+        if not file.is_file() or digest(file.read_bytes())!=record['sha256']:
+            raise SC2Error('trigger_inputs_changed','resource input changed during generation',path=path)
+
+
 def check_build(service,project_id,build_id):
-    _,root=service.record(project_id)
+    record,root=service.record(project_id)
     if not re.fullmatch('[0-9a-f]{32}',build_id):raise SC2Error('galaxy_build_invalid','invalid build ID')
     p=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/build_id/'manifest.json')
     manifest=json.loads(p.read_text('utf-8'))
-    if manifest['root']!=str(root) or not manifest['complete']:raise SC2Error('galaxy_build_invalid','incomplete or foreign build')
+    if manifest['root']!=str(root) or manifest.get('project_id')!=project_id or not manifest['complete']:raise SC2Error('galaxy_build_invalid','incomplete or foreign build')
+    if not all(manifest.get(k) for k in ('generation_context','context_fingerprint','capability_fingerprint')):
+        raise SC2Error('galaxy_build_stale','legacy build lacks identity evidence; regenerate')
+    if manifest['capability_fingerprint']!=capability_fingerprint():
+        raise SC2Error('galaxy_build_stale','generator capability changed; regenerate')
+    current=target_for(root,record=record,generation_context=manifest.get('context_overrides',{}))
+    from . import trigger_runtime_libraries
+    trigger_runtime_libraries.verify(current,manifest['compiled_libraries'],manifest['library_runtime'])
+    if current.context_fingerprint!=manifest['context_fingerprint']:
+        raise SC2Error('galaxy_build_stale','project generation context changed; regenerate')
     from sc2_components import component_path
     for path,record in manifest.get('resources',{}).items():
         if not component_path(path).is_file() or digest(component_path(path).read_bytes())!=record['sha256']:
@@ -214,27 +330,33 @@ def check_build(service,project_id,build_id):
         if digest(component_path(path).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','GUI input changed',path=path)
     for record in manifest['scripts'].values():
         if digest(component_path(record['path']).read_bytes())!=record['sha256']:raise SC2Error('galaxy_build_stale','script input changed',path=record['path'])
-    current=target_for(root,manifest['mods_dir'])
     _,sources=controlled_files(current,skip_generated=manifest.get('script_collection')=='gui_inputs')
     if current.problems or current.inputs!=manifest['inputs'] or sources!=manifest['scripts']:
         raise SC2Error('galaxy_build_stale','dependency or script inventory changed')
     result=check_files(manifest['files'],manifest['entry'],manifest['source_map'],
                        declarations=manifest.get('compile_only_files',()))
+    result.update(generation_context=current.generation_context,context_fingerprint=current.context_fingerprint,
+                  capability_fingerprint=manifest['capability_fingerprint'])
     current.refresh()
     for path,record in manifest.get('resources',{}).items():
         if not component_path(path).is_file() or digest(component_path(path).read_bytes())!=record['sha256']:
             raise SC2Error('galaxy_build_stale','resource input changed during check',path=path)
     _,after=controlled_files(current,skip_generated=manifest.get('script_collection')=='gui_inputs')
-    if current.problems or after!=manifest['scripts']:raise SC2Error('galaxy_build_stale','input changed during check')
+    resolved=resolve_context(root,record=service.record(project_id)[0],overrides=manifest.get('context_overrides',{}))
+    if context_fingerprint(resolved)!=manifest['context_fingerprint'] or capability_fingerprint()!=manifest['capability_fingerprint']:
+        raise SC2Error('galaxy_build_stale','context or capability changed during check')
+    if current.problems or current.inputs!=manifest['inputs'] or after!=manifest['scripts']:
+        raise SC2Error('galaxy_build_stale','input changed during check')
+    trigger_runtime_libraries.verify(current,manifest['compiled_libraries'],manifest['library_runtime'])
     write_json(p.parent/'check.json',result)
     return result
 
 
 def check_source(service,project_id,entry,mods_dir=None):
-    _,root=service.record(project_id)
+    record,root=service.record(project_id)
     path=safe_path(root,entry)
     if path.suffix.lower()!='.galaxy' or not path.is_file():raise SC2Error('galaxy_entry_missing','entry must be a project Galaxy file')
-    target=target_for(root,mods_dir)
+    target=target_for(root,mods_dir,record=record)
     if target.problems:raise SC2Error('galaxy_dependencies_incomplete','dependency evidence incomplete',diagnostics=target.problems)
     files,sources=controlled_files(target)
     virtual=path.relative_to(root).as_posix().lower()

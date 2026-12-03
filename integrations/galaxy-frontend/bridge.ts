@@ -1,5 +1,13 @@
-import {Parser, TypeChecker, bindSourceFile, getLineAndCharacterOfPosition, SyntaxKind} from './upstream/index.js';
+import {Parser, TypeChecker, IntrinsicType, LiteralType, TypeFlags, bindSourceFile, getLineAndCharacterOfPosition, SyntaxKind} from './upstream/index.js';
 import fs from 'node:fs';
+// The pinned checker only accepts numeric literals on one side of a comparison.
+// Preserve its assignment rules and all nonnumeric comparisons unchanged.
+const originalComparable = IntrinsicType.prototype.isComparableTo;
+IntrinsicType.prototype.isComparableTo = function(target) {
+  const numeric = TypeFlags.Byte | TypeFlags.Integer | TypeFlags.Fixed;
+  if ((this.flags & numeric) && target instanceof LiteralType && target.value.kind === SyntaxKind.NumericLiteral) return true;
+  return originalComparable.call(this, target);
+};
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
 const documents=new Map(); const qualifiedDocuments=new Map();
 const host={documents,qualifiedDocuments,resolveGlobalSymbol(name:string){

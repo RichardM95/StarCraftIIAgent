@@ -199,13 +199,14 @@ def registered_files(component: Path, *, official_absence=False) -> tuple[list[P
 
 class Target:
     def __init__(self, path: Path, mods: Path, campaigns: Path | None, *, official_cache: Path | None = None,
-                 allow_partial_official_cache=False):
+                 allow_partial_official_cache=False, installation: Path | None = None):
         self.path = path.resolve()
         if not component_exists(self.path):
             raise ValueError(f"Not a Components target: {path}")
         self.graph = build_dependency_graph(self.path, mods, campaigns_dir=campaigns,
                                             allow_unpacked=True, strict_external=True, official_cache=official_cache,
-                                            allow_partial_official_cache=allow_partial_official_cache)
+                                             allow_partial_official_cache=allow_partial_official_cache,
+                                             **({'installation': installation} if installation is not None else {}))
         self.problems = dependency_problems(self.graph)
         self.official_research = official_research_allowed(dependency_state(self.graph))
         self.documents = []

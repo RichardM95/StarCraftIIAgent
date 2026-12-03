@@ -75,3 +75,16 @@ def test_unknown_cutscene_type_is_not_guessed(parameters):
 def test_cutscene_supplement_stays_whitelisted_and_official(name, library):
     source, evidence = native_supplement(official_target(name, [('int',)], library=library), {})
     assert not source.strip() and evidence == []
+
+
+def test_player_select_transmission_uses_official_handle_types():
+    target=official_target('TransmissionSendForPlayerSelect', [
+        'playergroup','transmissionsource','portrait','string','modelanim','soundlink',
+        'text','text','fixed',('int',),('bool',),'int','bool'])
+    definition=target.documents[0].elements[('Ntve','FunctionDef','F0000000')]
+    ET.SubElement(ET.SubElement(definition,'ReturnType'),'Type',Value='transmission')
+    source,evidence=native_supplement(target,{})
+    assert source.strip()==('native int TransmissionSendForPlayerSelect(playergroup p0, transmissionsource p1, '
+                           'int p2, string p3, string p4, soundlink p5, text p6, text p7, fixed p8, '
+                           'int p9, bool p10, int p11, bool p12);')
+    assert evidence[0]['scope']=='GUI-derived static typing only; engine ABI unverified'

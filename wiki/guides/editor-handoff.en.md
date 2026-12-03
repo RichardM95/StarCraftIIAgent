@@ -1,10 +1,10 @@
 # Editor handoff checklist
 
 [中文](editor-handoff.md)
-<!-- translation-source: wiki/guides/editor-handoff.md; sha256: 6eff4fe771b0ad6715b898e76fc7e905f5745d540acc56f86df671e8ca58913d -->
+<!-- translation-source: wiki/guides/editor-handoff.md; sha256: ee528a1d5e5491fff41dfe0e30997046641c068c3279921b49ba76e3bb27f4fd -->
 ## Offline-first validation
 
-Use this checklist for explicit native requests, required native saves, specific Editor acceptance and confirmed offline generation gaps. Record the target and reason before launch. Choose evidence for routine GUI authoring, static checks and map runtime tests through the [offline workflow](offline-testing.en.md).
+Use this checklist for explicit native requests, required native saves, specific Editor acceptance, and steps still blocked after diagnosing and attempting an offline generator extension or requiring a native sample. Start with task-required offline generation, checks and runtime acceptance; native controller fallback is `agent-desktop` → `computer-use`. Record the target, attempted repair or missing evidence, and concrete reason before launch. Return to offline work after obtaining the required evidence. Choose evidence for routine GUI authoring, static checks and map runtime tests through the [offline workflow](offline-testing.en.md).
 
 `Editor accepted` is an optional branch. An offline run may advance from `static validation passed` directly to scoped `packaged runtime passed`, without claiming Editor acceptance. Ledgers with `Validation Route: offline` require `Offline Validation` and runtime evidence; legacy ledgers default to `editor`.
 

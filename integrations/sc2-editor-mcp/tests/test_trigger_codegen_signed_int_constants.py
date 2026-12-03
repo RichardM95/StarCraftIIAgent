@@ -102,6 +102,94 @@ def test_referenced_array_eligible_int_constant_still_supplies_dimension(tmp_pat
     assert 'libA431EF10_gv_Boundaries = ' not in source
 
 
+def test_map_local_constant_supplies_array_bound(tmp_path):
+    root, mods = gui_target(tmp_path)
+    tree = E.parse(root/'Triggers')
+    gui = tree.getroot()
+    gui.find('Root').extend(E.fromstring('''<Root>
+      <Item Type="Variable" Id="CA000002"/><Item Type="Variable" Id="CA000001"/>
+    </Root>'''))
+    gui.extend(E.fromstring('''<Root>
+      <Element Type="Variable" Id="CA000001"><Identifier>CampLimit</Identifier>
+        <VariableType><Type Value="int"/><Constant/></VariableType><Value Type="Param" Id="CA000003"/>
+      </Element>
+      <Element Type="Variable" Id="CA000002"><Identifier>CampGroups</Identifier>
+        <VariableType><Type Value="unitgroup"/><ArraySize Dim="0" Type="Variable" Id="CA000001"/></VariableType>
+      </Element>
+      <Element Type="Param" Id="CA000003"><Value>3</Value><ValueType Type="int"/></Element>
+    </Root>'''))
+    tree.write(root/'Triggers',encoding='utf-8')
+    source = Generator(target_for(root,str(mods))).generate()['source']
+    assert 'unitgroup[4] gv_CampGroups;' in source
+
+
+def test_map_point_grid_uses_local_bound_and_implicit_null(tmp_path):
+    root, mods = gui_target(tmp_path)
+    tree = E.parse(root/'Triggers')
+    gui = tree.getroot()
+    gui.find('Root').extend(E.fromstring('''<Root>
+      <Item Type="Variable" Id="CA000001"/><Item Type="Variable" Id="CA000002"/>
+    </Root>'''))
+    gui.extend(E.fromstring('''<Root>
+      <Element Type="Variable" Id="CA000001"><Identifier>CampLimit</Identifier>
+        <VariableType><Type Value="int"/><Constant/></VariableType><Value Type="Param" Id="CA000003"/>
+      </Element>
+      <Element Type="Variable" Id="CA000002"><Identifier>GatherPoints</Identifier>
+        <VariableType><Type Value="point"/><ArraySize Dim="0" Type="Variable" Id="CA000001"/><ArraySize Dim="1" Value="2"/></VariableType>
+        <Value Type="Param" Id="CA000004"/>
+      </Element>
+      <Element Type="Param" Id="CA000003"><Value>15</Value><ValueType Type="int"/></Element>
+      <Element Type="Param" Id="CA000004"><Preset Type="PresetValue" Library="Ntve" Id="568CBBF1"/></Element>
+    </Root>'''))
+    tree.write(root/'Triggers',encoding='utf-8')
+    path=mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs/NativeLib.TriggerLib'
+    native=E.parse(path)
+    native.getroot().append(E.fromstring('''<Element Type="PresetValue" Id="568CBBF1">
+      <Identifier>NoPoint</Identifier><DefinesDefault/><Value>null</Value>
+    </Element>'''))
+    native.write(path,encoding='utf-8')
+    source=Generator(target_for(root,str(mods))).generate()['source']
+    assert 'point[16][3] gv_GatherPoints;' in source
+    assert 'gv_GatherPoints_InitArray' not in source
+
+
+def test_map_implicit_integer_preset_keeps_item_order(tmp_path):
+    root, mods = gui_target(tmp_path)
+    tree=E.parse(root/'Triggers')
+    gui=tree.getroot()
+    E.SubElement(gui.find('Root'),'Item',Type='Variable',Id='CA000005')
+    gui.extend(E.fromstring('''<Root>
+      <Element Type="Variable" Id="CA000005"><Identifier>FieldState</Identifier>
+        <VariableType><Type Value="int"/></VariableType><Value Type="Param" Id="CA000006"/>
+      </Element>
+      <Element Type="Param" Id="CA000006"><Preset Type="PresetValue" Id="CA000009"/></Element>
+      <Element Type="Preset" Id="CA000010"><PresetInteger/><BaseType Value="int"/>
+        <Item Type="PresetValue" Id="CA000007"/><Item Type="PresetValue" Id="CA000008"/><Item Type="PresetValue" Id="CA000009"/>
+      </Element>
+      <Element Type="PresetValue" Id="CA000007"/><Element Type="PresetValue" Id="CA000008"/><Element Type="PresetValue" Id="CA000009"/>
+    </Root>'''))
+    tree.write(root/'Triggers',encoding='utf-8')
+    source=Generator(target_for(root,str(mods))).generate()['source']
+    assert 'gv_FieldState = 2;' in source
+
+
+@pytest.mark.parametrize('value_category', ['Unit', 'Abil'])
+def test_game_link_constant_uses_matching_catalog_category(tmp_path, value_category):
+    def mutate(lib, node, value):
+        vt = node.find('VariableType')
+        vt.find('Type').set('Value','gamelink')
+        vt.insert(1,E.Element('GameType',Value='Unit'))
+        value.find('ValueType').set('Type','gamelink')
+        E.SubElement(value,'ValueGameType',Type=value_category)
+    gen = Generator(int_target(tmp_path,'PsiDisintegratorPowerLink',mutate=mutate))
+    if value_category!='Unit':
+        with pytest.raises(SC2Error,match='unsupported constant value'):
+            gen.generate()
+        return
+    assert 'const string libA431EF10_gv_NegativeOffset = "PsiDisintegratorPowerLink";' in gen.generate()['source']
+    assert gen.global_constants == {}
+
+
 @pytest.mark.parametrize('case', ['type-mismatch', 'constant-attribute', 'array', 'dynamic'])
 def test_signed_int_constant_keeps_existing_shape_validation(tmp_path, case):
     def mutate(lib, node, value):

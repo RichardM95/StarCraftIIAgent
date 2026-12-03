@@ -80,15 +80,15 @@ Verification: Find `application.change_id` and `application.state` using the ori
 
 `sc2_trigger_author(project_id,spec,mode)` `sc2_validate_run_test(project_id,installation)`
 
-### Save natively after confirming a generation gap
+### Extend the generator first; save natively when still blocked
 
 > **User**: Adjust this existing GUI trigger in `<working-copy-path>`, preserve the existing behavior and save it.
 >
-> **Agent**: Locate the reported file, node and active definition. Once the necessary structure is confirmed to exceed offline support, identify the trigger that needs native editing and confirm the copy's path and save authorization.
+> **Agent**: Locate the file, node and active definition, then attempt to extend the offline generator with a regression. If successful, regenerate, check and complete the required runtime acceptance offline. In this example, a native-save sample is missing: identify that evidence gap and the trigger requiring a save, verify the copy's path and existing save authorization, then enter the Editor branch.
 >
 > **User**: You may edit and save this Components copy in the Editor.
 >
-> **Agent**: Use `agent-desktop` in the verified window. Save, reopen from the original path and inspect the changed components, event registration and official Galaxy. Report `Editor accepted` when those checks are supported.
+> **Agent**: Try `agent-desktop` first, then `computer-use` on the same authorized window if needed. Save, reopen from the original path and inspect components, event registration and official Galaxy. Use the sample to extend the generator and revalidate the offline workflow. Report `Editor accepted` for supported native-save evidence and report runtime results separately from actual observations.
 
 ### Continue with the fallback desktop controller
 
@@ -416,7 +416,7 @@ Agent checks and delivery: Reuse current paths/implementation and run tools/docs
 
 More setup requests: [installation](../../setup.en.md). Trigger-specific conversations: [44 scenarios and two dialogues](../reference/trigger-agent-dialogue-examples.en.md); underlying mechanisms: [in-game cases](../reference/trigger-dialogue-examples.en.md).
 
-<!-- translation-source: wiki/guides/development-conversations.md; sha256: b8a1b68f510fb81d60723064bc8f56dab2052754b0c4ad92cbfaa11ff35ce983 -->
+<!-- translation-source: wiki/guides/development-conversations.md; sha256: ea77f4b88ff0db6dd0f80d3d3b8dee3117a23f20ffe2c2d5ffa2b22379b8b381 -->
 
 ## Download, edit and verify
 

@@ -25,6 +25,7 @@ python tools/sc2-galaxy-frontend.py --node "<node.exe>" --pnpm "<pnpm.cmd>"
 
 - `sc2_trigger_write(project_id, operations, expected_sha256?, locale="zhCN", mods_dir?)`：返回事务候选；通过 `sc2_changes_inspect/apply` 审阅及提交。
 - `sc2_trigger_generate(project_id, mods_dir?, runtime_probe=false)`：生成隔离构建，返回 `build_id`、manifest 路径与覆盖状态；运行验收时启用 runtime_probe，加入本次构建专属消息标记。
+- `sc2_trigger_coverage(project_id, mods_dir?, check_static=false)`：只读扫描活动依赖闭包，汇总各声明的第一个失败点；可在内存中静态编译完整闭包，不写生成脚本或构建产物。
 - `sc2_galaxy_check(project_id, build_id?, entry?, mods_dir?)`：build_id 与项目相对 Galaxy entry 二选一；核对输入指纹和文件清单，运行解析、符号绑定和类型检查，构建诊断附 GUI 来源定位。
 - `sc2_trigger_package(project_id, build_id, installation?)`：静态检查带运行标记的构建，自动装入全新 MPQ，回读验证全部成员；可生成官方启动器命令，不启动游戏。要求明确的 Components 地图外壳。
 
@@ -50,15 +51,42 @@ python tools/sc2-galaxy-frontend.py --node "<node.exe>" --pnpm "<pnpm.cmd>"
 `index` 是 owner XML 子节点中的插入位置。重复 upsert 相同内容不产生差异。
 节点重归属需显式维护原 owner，不隐式删除其他登记；依赖检查拒绝冲突结构。
 
+## 新模组接入与多项目隔离
+
+`sc2_project_open` 接受可选 `generation_context`，字段为绝对目录路径：`mods_dir`、`campaigns_dir`、`official_cache`、`installation`。省略该对象重新打开项目会保留已登记的上下文，传空对象可清除登记值。缺省路径从目标的标准 Mods／Maps／Campaigns 布局推导；只有目标属于旧配置的项目时才使用工作区配置，不借用其他项目的安装位置。无法确定 Mods 路径时明确返回 `generation_context_missing`。
+
+```json
+{
+  "path": "D:/CampaignWork/New.SC2Mod",
+  "generation_context": {
+    "mods_dir": "D:/StarCraft II/Mods",
+    "campaigns_dir": "D:/StarCraft II/Campaigns",
+    "installation": "D:/StarCraft II"
+  }
+}
+```
+
+共享 CLI 的 `call sc2_project_open --arguments-file <文件>` 也接受 `--mods-dir`、`--campaigns-dir`、`--official-cache`、`--installation`。其他操作使用项目记录；原有调用的 `mods_dir` 仍可显式覆盖。独立副本和高层作者候选继承来源上下文，不修改 `agent-config.json`。标准安装的官方缓存按安装构建身份校验；指定缓存不是忽略版本检查的方式。
+
+生成、覆盖诊断、静态检查、候选验证和打包使用同一解析器。构建清单及检查结果返回 `generation_context`、`context_fingerprint`、`capability_fingerprint`；后者覆盖生成器、兼容规则、依赖解析与实际静态前端产物。项目身份、上下文、依赖或工具能力改变后必须重新生成；缺少这些证据的旧构建不会自动升级成有效构建。更新工具后应重启常驻 MCP 服务再生成。
+
+脚本声明解析按内容缓存，各调用持有独立的映射和使用记录。特殊规则集中在 `trigger_compatibility.py`，按依赖身份、源结构与活动声明匹配，并记录源及声明哈希；同名但不同内容的依赖不能沿用错误的映射。当前规则迁移仅涵盖已验证的 SwaC 头像整数枚举，不自动猜测新语义。
+
+新项目处理流程：先打开明确目标并运行覆盖诊断；依赖缺失先恢复依赖读取证据；绑定证据不足核对当前活动声明；确认为生成器缺口后创建最小失败回归，修复通用实现或受约束规则，再重新扫描并检查当前项目和既有项目夹具。项目源码错误按其来源另行修复。生成器不自行改写自身代码，不用空函数、跳过声明或修改编译输出绕过错误。
+
+报告 `diagnostics.category` 区分 `dependency_incomplete`、`binding_evidence_missing`、`generation_unsupported`、`project_source_error` 和 `compile_environment_error`。`gaps` 保留旧 `category`，新增 `diagnosis_category`、输入指纹、依赖路径及可证明的引用调用路径。每个声明只收集首次失败，修复后需要重新扫描。
+
+批量 CLI 的路径参数均可省略并按目标推导；对不同安装的项目不传统一的 `--mods-dir`。加 `--check-static` 才执行内存静态检查，缺口不完整时不会编译残缺脚本。默认扫描的 `complete` 仍只表示声明生成覆盖，不代替游戏验收。
+
 ## 支持范围与失败边界
 
 支持标量变量、GUI 自定义动作/函数、显式参数、常见字面值与已解析预设、原生调用、
 Custom Script、初始化事件、条件、跨库函数、IfThenElse、While、RepeatForever、And/Or、
-SetVariable、Return、Comparison 与基本算术。控制流依据来源样例识别，不执行任意模板。
+SetVariable、Return、Comparison 与基本算术。控制流按活动定义的结构与限定模板宏生成。
 未知控制流、未支持的数组形状/结构体、未支持的字面值、RunOnMapInit 调度和未知可执行字段明确失败。
 官方 `FlagNative` 的声明本身不能证明引擎提供对应函数；静态前端还需解析真实 Galaxy 声明。
 
-文本组合仅支持已核对的 `Ntve/86E40471 CombineText`：两个 `text` 参数、返回类型、标志和来源模板必须匹配，按文本句柄相加，不经字符串转换。中文标签、格式标记和动态数值引用由原文本保留；界面中的最终排版仍需游戏验收。[文本组合回归](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_combine_text.py)覆盖嵌套、参数绑定顺序与变更模板的拒绝。
+文本支持已核对的 `Ntve/86E40471 CombineText`、多个文本参数和本地化 ExpressionType。两个文本句柄相加不经字符串转换；文本表达式保留 `Param/Expression/...` 本地化锚点，字符串表达式则拼接带转义的字面片段与动态参数。界面中的最终排版仍需游戏验收。[文本组合回归](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_combine_text.py)覆盖嵌套、参数绑定顺序与变更模板的拒绝。
 
 依赖必须完整。按实际加载声明选择定义；参考摘录不证明游戏内加载。
 未修改节点字节保留；修改 owner 排序时该 owner 的 XML 会重新序列化。
@@ -74,10 +102,11 @@ SetVariable、Return、Comparison 与基本算术。控制流依据来源样例�
 有一致声明依据的类型别名及未解析定义，`used_mappings` 单独记录本次调用使用的映射、来源哈希和兼容模板。
 未使用的缺口保留在清单中，不阻断其他调用。
 
+B98370 的 `SwaC/2EAA9E83` 通讯头像选项是一个兼容性例外：GUI 预设已声明为整数枚举，成员仍保留旧 `true`／`false` 文本。生成器核对三个成员的身份、顺序和原始形状，再绑定活动 `SwarmCampaignLib_h.galaxy` 中对应的 0／1／2 常量；不按布尔数值强制转换。来源或声明缺失、歧义、改变时明确失败。此修复具备完整闭包静态检查与[专项回归](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_legacy_integer_preset.py)证据，不扩展已有实机验收范围。
+
 预设声明沿 `TypeElement` 解析 `BaseType`，可用于全局/局部变量、函数参数和返回值。
 事件注册显式传入所属触发器句柄，`ParamFlagReference` 的 unit 参数按实际声明转换为 unitref。
-动作语句可丢弃原生返回值，表达式要求返回类型一致。带 GUI 函数体的原生兼容定义优先展开，
-按精确参数引用替换，并复用常量及嵌套调用生成；尚未解释的模板字段明确阻断。
+动作语句可丢弃原生返回值，表达式要求返回类型一致。有兼容 GUI 函数体时，优先匹配活动脚本中的真实声明；旧签名不匹配时按已知兼容体展开，按精确参数引用替换。尚未解释的模板字段明确阻断。
 
 [类型与兼容调用验收脚本](../../integrations/sc2-editor-mcp/tests/acceptance/binding_correctness.py)
 从已验收地图创建新副本，加入布尔预设事件条件、参数/返回/局部变量及旧版 PowerLevel 对照。
@@ -91,10 +120,36 @@ SetVariable、Return、Comparison 与基本算术。控制流依据来源样例�
 unitref 转换和 control 别名当前具备静态回归证据，尚未加入本次游戏场景。
 
 当前构建已登记的官方 CASC GUI 库复用配套 Galaxy，并按组件加载顺序初始化，
-不把整套官方 GUI 定义当作项目手写逻辑重编。对六个已知官方头文件缺口，
+不把整套官方 GUI 定义当作项目手写逻辑重编。对代码中列出的已知官方头文件缺口，
 仅从活动 NativeLib 的 FlagNative 定义补充静态类型上下文，记录源哈希和节点，不将声明装入运行包；
 DataTableInstance 的 int 表示以同构建官方生成包装函数为依据。
 这类签名证据仍不代替编辑器和运行验收。
+
+## B98370 覆盖诊断与扩展边界
+
+批量扫描显式目标，不改变当前项目选择或源文件：
+
+```powershell
+python tools/sc2-trigger-coverage.py --ui-language zh-CN --mods-dir "<Mods目录>" --target "<模组.SC2Mod>" --target "<地图.SC2Map>"
+```
+
+`input_errors` 区分缺失依赖、引用和输入变化，`gaps` 提供组件、声明、失败调用及错误类别。每个声明报告首次失败，修复后重新扫描以定位后续问题。`definition_inventory` 记录加载的定义种类、模板宏和来源哈希。需要静态检查时加 `--check-static`，工具会在生成覆盖完整后检查内存中的闭包。退出码 0 表示所有目标通过本次扫描范围，1 表示出现输入错误、生成缺口或所选静态检查失败。
+
+正式构建遇到活动依赖中的失败会立即停止，不再跳过依赖声明。生成和检查结束时重新核对 GUI、脚本清单与已读取资源；并发改源不能得到有效构建。报告的 `complete` 不等同于 `static validation passed`，更不等同于编辑器或游戏验收。
+
+| 范围 | 已实现行为 | 仍会阻断或需要专项验收 |
+| --- | --- | --- |
+| 控制流 | 整数/字符串 Switch、多个 If/Else、While2、计数/分组循环、Continue、短路条件与多个参数；宏按词法解析，保留字符串/注释 | 未识别的宏、自动变量祖先作用域缺失、未知可执行字段 |
+| 变量 | 编辑器 `lv_` 局部命名、局部常量、单维标量数组、全局数值数组逐元素非零初始化 | 多维数组和未经确认的数组初始化形状 |
+| 结构体 | 受支持的 GUI `Structure` 定义、全局实例与一维实例数组、成员访问与字面值默认值 | 嵌套成员引用、多维结构体数组、整结构体初始化 |
+| 表达式 | 数值占位符、字符串模板、本地化文本、CustomType 表达式、已知字符串身份转换 | 未知占位符、循环引用、数值表达式内语句 |
+| 线程动作 | `FlagCreateThread` 参数缓冲、回调局部复制与异步 TriggerExecute | 非 void、非 action、数组或引用参数；复杂并发语义需场景测试 |
+| 原生绑定 | 活动声明优先、兼容函数局部变量、FlagNoScriptPrefix、目录/资源选择器与类型别名 | 缺失或歧义声明；静态补充签名不证明引擎 ABI |
+| Bank 预载 | 字面名称、玩家 1—16，写入独立归档 BankList，保留并去重已有项 | 动态名称/玩家、损坏 BankList |
+
+隔离的 [B98370 原生保存样例](../../integrations/sc2-editor-mcp/tests/fixtures/trigger-pipeline/editor-98370-coverage.json) 包含来源定义子集、保存后的 Triggers、原生 Galaxy 和 BankList。2026-12-02 已完成保存、关闭后重开与读回，并将离线生成入口打包运行：非零数组、带 Continue 的整数循环、重复 Switch case、带参数线程动作、数值表达式、多分支条件、循环外 StopLooping 与 Bank 预载场景的预期掩码为 127，实际为 127。运行身份、入口和归档哈希见 [验收记录](../../integrations/sc2-editor-mcp/tests/fixtures/trigger-pipeline/editor-98370-coverage-evidence.json)。这些场景达到 `Editor accepted` 与 `packaged runtime passed`，不扩大为完整编辑器等价性。
+
+静态检查器另修正数值字面量在比较左侧时的误报，仍拒绝 bool 到 int 的错误赋值。自定义代码中的过期符号、错误参数类型和语句后的局部声明仍按原文报错，不由生成器静默改写。
 
 ## 验收证据
 

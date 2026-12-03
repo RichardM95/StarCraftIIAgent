@@ -40,6 +40,12 @@
 
 中文对话与工具提示可显式选择 `--ui-language zh-CN`。SC2 数据语言另外用 `--locale`。 [语言选项](wiki/guides/agent-language.md)
 
+## 近期更新
+
+- **GUI 离线生成**扩展了控制流、数组初始化、部分结构体、带参数的线程动作与字面 Bank 预载。新增的只读覆盖扫描可定位目标地图、模组及其活动依赖中各声明的首个失败点。 [触发器工具链](wiki/guides/trigger-pipeline.md)
+- **离线构建**按目标解析并登记 Mods、Campaigns、官方缓存与游戏安装位置。构建会记录输入和工具能力指纹，依赖或工具变化后需要重新生成。 [项目隔离与接入](wiki/guides/trigger-pipeline.md#新模组接入与多项目隔离)
+- **B98370 隔离样例**记录了原生保存、重开及离线打包运行结果。需要在游戏中继续加载或发送已授权指令时，可按指南校验窗口焦点与可见文字。 [样例证据](wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) · [离线测试指南](wiki/guides/offline-testing.md)
+
 ## 验证流程：离线优先
 
 - **查询、文档和静态检查**：不启动编辑器或游戏。
@@ -137,6 +143,7 @@ Git 分发通用规则、技能、源码、测试和参考资料；`projects/`�
 | 官方数据、触发器与素材参考 | [Wiki 路由](wiki/index.md)、[CASC 缓存](wiki/reference/official-casc-cache.md) |
 | 地形操作与单位迁移 | [地形指南](wiki/guides/sc2-terrain-editing.md)、[迁移指南](wiki/guides/unit-migration.md) |
 | 离线构建与自动游戏验收 | [离线测试指南](wiki/guides/offline-testing.md) |
+| GUI 生成覆盖、依赖上下文与失败诊断 | [触发器工具链](wiki/guides/trigger-pipeline.md) |
 | 共享 CLI/MCP 与模型分包 | [本机安装、配置、诊断和注册](wiki/guides/shared-tools.md) |
 | Harness2 实验与技能优化 | [Linux/WSL 安装、基线、复核及恢复](wiki/guides/harness2.md)；实际运行消耗模型额度 |
 

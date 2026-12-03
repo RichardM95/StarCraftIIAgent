@@ -27,7 +27,7 @@ After reading this skill, route to the appropriate deep skill based on the task.
 The supplied map identifies the map task target even when agent-config.json selects a different mod. Resolve paths and preserve Hub task ownership before opening the project.
 
 <!-- eval:offline-route -->
-**Offline first.** Route GUI authoring through editable source and offline Galaxy validation. Use the Editor handoff for an explicit native request or a confirmed gap in offline generation. In the Editor, try `agent-desktop` first, then `computer-use` on the same target. The [validation skill](../sc2-tools-validation/SKILL.md) owns the route decision.
+**Offline first.** Use editable source → offline generation, checks and task-required runtime acceptance. Diagnose unsupported generation and attempt an evidence-backed generator extension before Editor fallback; validate the repair and resume offline work. Enter the Editor for an explicit native request, specific Editor acceptance, missing native evidence or a documented blocker after that attempt. Try `agent-desktop`, then `computer-use` on the same authorized target. Stop once the task's evidence is sufficient. The [validation skill](../sc2-tools-validation/SKILL.md) owns the route decision.
 <!-- /eval:offline-route -->
 
 <!-- eval:map-routing -->
@@ -37,6 +37,7 @@ The supplied map identifies the map task target even when agent-config.json sele
 | Analyze or build a Boss encounter, including its health bar, attack rotation, phases or rewards | [sc2-boss-encounters](../sc2-boss-encounters/SKILL.md) | Identify the encounter entry, Boss unit and resolution on the explicit map |
 | Design or revise optional objectives around each mission's challenge | [sc2-map-triggers](../sc2-map-triggers/SKILL.md) | Inspect what the challenge changes on each target map, then follow [optional objective design](../sc2-map-triggers/references/map-adaptation.md#design-optional-objectives-around-the-challenge) |
 | Query/create/modify GUI events, conditions, actions, variables or objectives | sc2-map-triggers | sc2_trigger_context on the explicit project |
+| Check offline GUI generation support or locate an unsupported declaration | [sc2-tools-validation](../sc2-tools-validation/SKILL.md) | Scan the explicit map or mod and its active dependencies before choosing build or Editor validation |
 | Terrain, expansion, placed units/doodads, create/move regions or pathing | sc2-terrain-editing | capabilities, then inspect/select the actual map |
 | Complete an objective on entry into an existing region | sc2-map-triggers | Query and uniquely bind the existing region |
 | Move a spawn point, create/move a region or place a unit, then implement or check its mission behavior | sc2-terrain-editing then sc2-map-triggers | Hand off the working copy and bound IDs after placement changes, then refresh trigger context on that copy |

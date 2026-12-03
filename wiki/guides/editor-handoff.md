@@ -6,7 +6,7 @@
 
 ## 离线优先验收
 
-用于明确要求的原生操作、必须原生保存、专项编辑器验收和已确认的离线生成缺口。启动前记录目标和原生操作原因。普通 GUI 制作、静态检查和地图运行测试按[离线流程](offline-testing.md)选择证据。
+用于明确要求的原生操作、必须原生保存、专项编辑器验收，以及先诊断并尝试补齐离线生成器后仍受阻、或必须取得原生样本的步骤。默认先完成任务需要的离线生成、检查和运行验收；原生控制按 `agent-desktop` → `computer-use` 回退。启动前记录目标、已尝试的补全或缺失证据，以及具体原生操作原因；取得所需证据后回到离线流程。普通 GUI 制作、静态检查和地图运行测试按[离线流程](offline-testing.md)选择证据。
 
 生命周期的 `Editor accepted` 是按需分支；离线运行可从 `static validation passed` 直接达到有范围的 `packaged runtime passed`，不冒充编辑器验收。账本 `Validation Route: offline` 需要 `Offline Validation` 和实际运行证据；旧账本缺省走 `editor`。
 

@@ -62,7 +62,7 @@ def test_break_remains_inside_counted_loop_and_depth_restores():
     t,key,_=repeat_tree(breaking=True);out=t.body(key);frontend(out)
     assert out.index('while')<out.index('break;')<out.rindex(' + 1;')
     assert t.generator.loop_depth==0
-    with pytest.raises(SC2Error):t.body(t.call(t.stop))
+    assert t.body(t.call(t.stop))==''
 
 def test_nested_repeat_uses_distinct_hoisted_caches():
     t,key,_=repeat_tree();replace_arg(t,key,0,variable(t,'Limit'))

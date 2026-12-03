@@ -81,12 +81,17 @@ def test_nested_while_repeat_breaks_only_inner_loop():
     assert t.body(outer) == 'while (true) {\nwhile (true) {\nbreak;\n}\n}'
 
 
-@pytest.mark.parametrize('statement', [False, True])
-def test_unscoped_break_is_rejected(statement):
+def test_unscoped_break_matches_native_no_operation():
+    t = Tree()
+    key = t.call(t.stop)
+    assert t.generator.call(t.doc, key, t.nodes[key], True) == ''
+
+
+def test_break_as_expression_is_rejected():
     t = Tree()
     key = t.call(t.stop)
     with pytest.raises(SC2Error):
-        t.generator.call(t.doc, key, t.nodes[key], statement)
+        t.generator.call(t.doc, key, t.nodes[key], False)
 
 
 def test_break_in_while_condition_is_rejected_and_scope_recovers():
@@ -123,13 +128,11 @@ def test_exception_inside_action_cleans_depth_and_next_body_is_unscoped():
         t.body(t.call(t.repeat, {'actions': [t.call(t.stop)]}))
     assert getattr(t.generator, 'loop_depth', 0) == 0
     t.nodes[t.stop].find('ScriptCode').text = '#SMARTBREAK'
-    with pytest.raises(SC2Error):
-        t.body(t.call(t.stop))
+    assert t.body(t.call(t.stop)) == ''
 
 
 def test_new_function_body_does_not_inherit_surrounding_loop():
     t = Tree()
     t.generator.loop_depth = 1
-    with pytest.raises(SC2Error):
-        t.body(t.call(t.stop))
+    assert t.body(t.call(t.stop)) == ''
     assert t.generator.loop_depth == 1

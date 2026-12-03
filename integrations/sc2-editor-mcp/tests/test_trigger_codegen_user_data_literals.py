@@ -29,11 +29,10 @@ def test_alias_must_actually_be_string(alias):
     t,key,n=setup(alias=alias)
     with pytest.raises(SC2Error):emit(t,key,n)
 
-@pytest.mark.parametrize('corrupt',['no-context','duplicate-context','context-attribute','context-child','context-text','empty-context','duplicate-type','type-attribute','type-text','duplicate-value','value-attribute','value-child','unknown-child','element-attribute','second-parameter','mixed-value'])
+@pytest.mark.parametrize('corrupt',['duplicate-context','context-attribute','context-child','context-text','empty-context','duplicate-type','type-attribute','type-text','duplicate-value','value-attribute','value-child','unknown-child','element-attribute','second-parameter','mixed-value'])
 def test_uncovered_metadata_is_not_silently_dropped(corrupt):
     t,key,n=setup()
-    if corrupt=='no-context':n.remove(n.find('ValueContext'))
-    elif corrupt=='duplicate-context':n.append(E.fromstring('<ValueContext Value="Other"/>'))
+    if corrupt=='duplicate-context':n.append(E.fromstring('<ValueContext Value="Other"/>'))
     elif corrupt=='context-attribute':n.find('ValueContext').set('Id','surprise')
     elif corrupt=='context-child':E.SubElement(n.find('ValueContext'),'Other')
     elif corrupt=='context-text':n.find('ValueContext').text='UnknownMetadata'

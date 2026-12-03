@@ -487,9 +487,10 @@ class OfficialCache:
         return value
 
 
-def cache_for_mods(mods: Path, explicit: Path | None = None, *, allow_partial=False, research=False) -> OfficialCache | None:
+def cache_for_mods(mods: Path, explicit: Path | None = None, *, allow_partial=False, research=False,
+                   installation: Path | None = None) -> OfficialCache | None:
     # A Mods root identifies its own installation; never borrow configured paths here.
-    install = mods.resolve().parent
+    install = installation.resolve() if installation is not None else mods.resolve().parent
     if allow_partial and explicit is None and not research:
         raise ValueError('Partial official cache requires an explicit --official-cache path')
     if not (install / '.build.info').is_file():

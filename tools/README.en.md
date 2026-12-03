@@ -19,6 +19,7 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 | Ledger | `python tools/audit-issue-lifecycle.py` | --target and --ledger are mutually exclusive; explicit missing fails |
 | Source validation | `python tools/validate-mod.py` | Formal Catalog XSD plus layout/Galaxy static patterns |
 | Dependencies | `python tools/inspect-mod-dependencies.py --json` | Actual component declarations/rules, recursive by default |
+| Offline GUI generation coverage | `python tools/sc2-trigger-coverage.py --ui-language en --target "<map-or-mod>"` | Repeat `--target` to scan multiple components for the first generation failure per declaration. Use `--check-static` to check the complete dependency closure in memory. [Coverage guide (Chinese)](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
 | CASC | `python tools/sc2-official-cache.py probe --casc-dll "<DLL>"` | Explicit probe/sync only; sync preview unless --apply |
 | Unit data-chain migration | `python tools/sc2-migrate.py plan --source "<Source.SC2Mod>" --target "<Target.SC2Mod>"` | [Analysis, selection, packages and transactional import](../wiki/guides/unit-migration.en.md); explicit --apply writes |
 | Catalog | `python tools/sc2-catalog-query.py <cmd>` | Bounded objects/references/chains |
@@ -119,4 +120,4 @@ See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `s
 
 `sc2-optimize --skill <ID>` or `sc2-optimize --batch <JSON-manifest>` validates professional Skills through real Codex calls; no selection options retain the localization flow. The [24-Skill registry](harness2-skills.json) defines group order and acceptance profiles. Candidates use restricted on-demand reference reads, with all selection and solving input tokens included in the benefit measure. After independent cases and primary-agent diff review, use `sc2-apply` to merge a group and `sc2-restore` with its experiment directory for guarded recovery.
 
-<!-- translation-source: tools/README.md; sha256: 7df2c4d161ee5c10218322ca05cca1f6cf0f1726536cb9ff4951c97c8e795f0c -->
+<!-- translation-source: tools/README.md; sha256: d7ea2b5100226afbc889b4f7f4a8ba1561f1c01edb22e6fc0498ad91b724571d -->

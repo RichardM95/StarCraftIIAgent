@@ -36,6 +36,7 @@ def prepared(tmp_path,monkeypatch):
     import sc2_activity
     monkeypatch.setattr(sc2_activity,"activity_dir",lambda:tmp_path/"activity")
     monkeypatch.setattr(sc2_activity,"running_games",lambda:[])
+    monkeypatch.setattr(sc2_activity,"running_editors",lambda:[])
     root=tmp_path/'source.SC2Map';root.mkdir()
     (root/'DocumentInfo').write_bytes(b'<DocInfo><Dependencies/></DocInfo>')
     (root/'MapScript.galaxy').write_bytes(b'void InitMap () { ProductionBankLoad(); }\n')

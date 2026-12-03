@@ -18,6 +18,11 @@
       "default_local_tool": null
     },
     {
+      "operation": "sc2_trigger_coverage",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
       "operation": "sc2_trigger_generate",
       "ownership": "shared",
       "default_local_tool": null

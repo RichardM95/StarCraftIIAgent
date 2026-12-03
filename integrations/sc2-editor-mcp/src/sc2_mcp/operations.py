@@ -40,9 +40,14 @@ def create_operations(service):
 
 
     @register(False)
-    def sc2_project_open(path: str, writable: bool=False, profile: str='auto', search_roots: list[str]|None=None) -> dict:
-        """打开组件地图/模组或隔离解包 MPQ；写操作需显式 writable=true。"""
-        return service.projects.open(path,writable,profile,search_roots)
+    def sc2_project_open(path: str, writable: bool=False, profile: str='auto', search_roots: list[str]|None=None,
+                         generation_context: dict|None=None) -> dict:
+        """打开组件地图/模组或隔离解包 MPQ；写操作需显式 writable=true。
+
+        generation_context 可登记项目专属的绝对目录：mods_dir、campaigns_dir、
+        official_cache、installation；省略保留旧值，空对象清除。生成与验证共用该上下文。
+        """
+        return service.projects.open(path,writable,profile,search_roots,generation_context)
 
 
     @register(True)
@@ -354,6 +359,14 @@ def create_operations(service):
         """离线生成受支持 GUI 闭包，产物仅写项目运行目录。"""
         from .trigger_pipeline import generate
         return generate(service,project_id,mods_dir,runtime_probe)
+
+    @register(True)
+    def sc2_trigger_coverage(project_id: str, mods_dir: str|None=None, check_static: bool=False) -> dict:
+        """只读分析活动 GUI 闭包并分类缺口；check_static 可内存编译完整闭包，不创建构建或运行产物。"""
+        from .trigger_coverage import analyze
+        from .trigger_pipeline import target_for
+        record,root=service.record(project_id)
+        return analyze(target_for(root,mods_dir,record=record),check_static=check_static)
 
     @register(False)
     def sc2_galaxy_check(project_id: str, build_id: str|None=None, entry: str|None=None,

@@ -34,6 +34,7 @@ For project selection, use the [initialization guide](../../wiki/guides/project-
 | **Check GameStrings / localization anchors (read-only)** | `python tools/audit-gamestrings-anchors.py` |
 | **Restore anchors after Editor save (writes files)** | `python tools/audit-gamestrings-anchors.py --fill` |
 | **Check terrain operation coverage** | `python tools/sc2-terrain.py --ui-language <language> capabilities`; load [sc2-terrain-editing](../sc2-terrain-editing/SKILL.md) before map writes |
+| **Check offline GUI generation coverage** | Run `sc2_trigger_coverage` for a registered project or `python tools/sc2-trigger-coverage.py --ui-language <language> --target "<map-or-mod>"` for explicit targets. Read `input_errors` and `gaps`, then use `--check-static` when the task also requires in-memory static checking. Report acceptance only with the corresponding evidence. [Coverage guide](../../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
 | **Audit command cards** | `python tools/audit-actor-and-card-integrity.py` |
 | **Extract playtest errors & logs** | `python tools/extract-playtest-bugreport.py` |
 | **Check documentation links** | `python tools/check-doc-links.py` |
@@ -139,7 +140,7 @@ When resuming a cross-session acceptance task, read the active issue's `Resume C
 ## Offline-first routing
 
 <!-- eval:generation-errors -->
-Follow [offline testing](../../wiki/guides/offline-testing.md) for packaging, runtime evidence and generator failures. For `trigger_generation_unsupported`, confirm the file, node and necessary structure. If it exceeds current offline coverage, record the gap and load the Editor handoff skill for the concrete native step. Diagnose dependency, reference, compiler and environment failures in their reported phase. The Editor handoff owns the desktop controllers.
+Follow [offline testing](../../wiki/guides/offline-testing.md) for packaging, runtime evidence and generator failures. Default to offline generation, checks and task-required runtime acceptance. For `trigger_generation_unsupported`, confirm the file, node and active definition, then attempt an evidence-backed generator extension with a minimal failing regression. Validate the affected project and existing project fixtures before resuming offline generation and acceptance. Keep dependency, reference, source and environment failures in their own diagnostic phase. If evidence is insufficient, the repair remains blocked, or a native sample is required, record the concrete blocker and use the Editor handoff for that step; return to offline work once the gap is resolved. Explicit native requests and specific Editor acceptance may go directly to the handoff. Its controller order is `agent-desktop` → `computer-use`, with no desktop step after sufficient offline acceptance.
 <!-- /eval:generation-errors -->
 
 For a packaged UI scenario, declare its button IDs and expected icons, standalone icons and layouts through `ui_requirements`. Resolve reported members before runtime. Use the [handoff evidence format](../../wiki/guides/offline-testing.md#验收记录) when reporting the exact component tested, observed player action and outcome, and remaining acceptance steps.

@@ -99,11 +99,13 @@ def test_mutated_or_foreign_native_shapes_rejected(mutation):
 
 def test_integer_selector_is_not_guessed_as_string():
     t=SwitchTree();s=t.switch(selector=t.selector('Variable','int'))
-    with pytest.raises(SC2Error):t.body(s)
+    code=t.body(s)
+    assert re.search(r'^int autoTemplate_\w+;',code,re.M)
+    assert not decls(code)
 
 def test_switch_does_not_create_break_scope():
     t=SwitchTree();s=t.switch(cases=[t.case('A',[t.call(t.stop)])])
-    with pytest.raises(SC2Error):t.body(s)
+    assert 'break;' not in t.body(s)
     assert t.generator.loop_depth==0 and getattr(t.generator,'switch_scopes',[])==[]
 
 def test_switch_inside_loop_retains_enclosing_break():

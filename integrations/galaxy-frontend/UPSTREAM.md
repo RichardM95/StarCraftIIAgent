@@ -12,3 +12,7 @@ all source notices when redistributing; the adapter does not claim authorship
 of the upstream compiler. Workspace adapter author: 扯蛋虾米.
 
 This frontend checks syntax and types; it is not the Blizzard compiler or VM.
+
+The adapter in `bridge.ts` corrects numeric literal comparison symmetry in the
+pinned checker (`0 <= value` and `value >= 0`). It leaves assignment conversions
+and nonnumeric comparisons unchanged. The vendored sources remain unmodified.

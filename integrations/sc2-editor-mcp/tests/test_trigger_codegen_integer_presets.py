@@ -16,6 +16,19 @@ class PresetTree(Tree):
 @pytest.mark.parametrize('i',[0,1,2])
 def test_official_header_confirmed_integer_values(i):assert PresetTree().value(i)==str(i)
 
+
+def test_resolved_display_label_does_not_change_ordinal():
+    t=PresetTree();label=t.put('Label','Ntve')
+    t.ref(t.nodes[('SwaC','PresetValue',IDS[1])],'Label',label)
+    assert t.value(1)=='1' and t.value(2)=='2'
+
+
+def test_executable_label_metadata_is_rejected():
+    t=PresetTree();label=t.put('Label','Ntve')
+    ref=t.ref(t.nodes[('SwaC','PresetValue',IDS[1])],'Label',label)
+    E.SubElement(ref,'ScriptCode').text='bad'
+    with pytest.raises(SC2Error):t.value(1)
+
 def test_order_comes_from_source_membership_not_hardcoded_ids():
     t=PresetTree();refs=t.group.findall('Item');t.group.remove(refs[-1]);t.group.insert(list(t.group).index(refs[0]),refs[-1]);assert t.value(2)=='0' and t.value(0)=='1'
 

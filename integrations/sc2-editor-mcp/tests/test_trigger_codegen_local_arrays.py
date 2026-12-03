@@ -54,7 +54,7 @@ def test_empty_default_is_not_an_illegal_whole_array_assignment():
     t, key, _ = setup_array(default='')
     fn = t.put('FunctionDef')
     t.ref(t.nodes[fn], 'Variable', key)
-    assert t.generator.body(t.doc, fn, t.nodes[fn]) == 'string[11] gv_Items;'
+    assert t.generator.body(t.doc, fn, t.nodes[fn]) == 'string[11] lv_Items;'
 
 
 def test_nonempty_default_is_rejected_without_silently_discarding_it():
@@ -71,7 +71,7 @@ def test_actual_official_none_preset_is_natural_array_default():
     preset.find('Value').text = 'null'
     fn = t.put('FunctionDef')
     t.ref(t.nodes[fn], 'Variable', key)
-    assert t.generator.body(t.doc, fn, t.nodes[fn]) == 'string[11] gv_Items;'
+    assert t.generator.body(t.doc, fn, t.nodes[fn]) == 'string[11] lv_Items;'
 
 
 def test_nonvariable_literal_cannot_silently_drop_array_metadata():
@@ -125,7 +125,7 @@ def test_invalid_or_out_of_range_constant_index_is_rejected(value):
         evaluate(t, index_expression(t, key, value))
 
 
-@pytest.mark.parametrize('kwargs', [{'maximum': '-1'}, {'maximum': '8192'}, {'maximum': '1.5'}, {'dimension': '1'}, {'kind': 'int'}])
+@pytest.mark.parametrize('kwargs', [{'maximum': '-1'}, {'maximum': '8192'}, {'maximum': '1.5'}, {'dimension': '1'}])
 def test_unverified_array_declarations_still_fail(kwargs):
     t, key, n = setup_array(**kwargs)
     with pytest.raises(SC2Error):

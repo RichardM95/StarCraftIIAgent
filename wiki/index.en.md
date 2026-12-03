@@ -29,8 +29,8 @@ Read [workspace rules](../AGENTS.en.md). The local agent-config.json identifies 
 - Shared tools and MCP: [setup, ownership and DeepSeek](guides/shared-tools.en.md), [routing skill](../skills/sc2-shared-tools/SKILL.md).
 - Harness2: [project-local installation and recursion demo](guides/harness2.en.md).
 
-- Offline triggers: [GUI writing, Galaxy generation and static compilation](guides/trigger-pipeline.md), [behavior authoring and bounded GUI modifications (Chinese)](guides/trigger-author.md).
+- Offline triggers: [GUI writing, Galaxy generation and static compilation](guides/trigger-pipeline.md), [coverage scans and the B98370 acceptance sample](guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界), [behavior authoring and bounded GUI modifications](guides/trigger-author.md). These guides are in Chinese.
 
-<!-- translation-source: wiki/index.md; sha256: 2960be637620a8e3c0b55bd07cc6b3789f00f5a23a6d967dc8e57550417be36f -->
+<!-- translation-source: wiki/index.md; sha256: 32aabb1410c2ed3a34a73d374e206ce077378668bb7995fe3474d5d40b7dc732 -->
 
 - [Offline-first map smoke tests](guides/offline-testing.en.md): `sc2_validate_run_test` builds new scripts and collects run-bound results without the Editor.

@@ -9,6 +9,13 @@ from sc2_mcp.trigger_pipeline import target_for
 import os
 
 
+def test_frontend_numeric_comparisons_are_symmetric_without_boolean_coercion():
+    source = 'bool F(int value) { return 0 <= value && value >= 0 && 1.5 > value; }'
+    assert check_files({'test.galaxy': source}, 'test.galaxy')['status'] == 'static validation passed'
+    invalid = 'void F() { int value; value = false; }'
+    assert check_files({'test.galaxy': invalid}, 'test.galaxy')['status'] == 'failed'
+
+
 def test_editor_saved_binding_sample_matches_offline_types_and_power_arguments(tmp_path):
     import json
     from xml.etree import ElementTree as ET
@@ -36,7 +43,7 @@ def test_editor_saved_binding_sample_matches_offline_types_and_power_arguments(t
         assert 'bool gv_PresetReady;' in source
         assert 'TriggerAddEventMapInit(gt_BindingCorrectness);' in source
     assert 'bool gf_PresetIdentity(bool lp_Input)' in generated['source']
-    assert 'bool gv_LocalPreset;' in generated['source']
+    assert 'bool lv_LocalPreset;' in generated['source']
     checked=check_files({'test.galaxy':header+generated['source']},'test.galaxy')
     assert checked['status']=='static validation passed',checked
     assert any(m.get('kind')=='GUI compatibility body' for m in generated['used_mappings'])
@@ -313,6 +320,75 @@ def test_pipeline_build_and_stale_guard(tmp_path,monkeypatch):
         pipeline.check_build(Service(),'test',generated['build_id'])
 
 
+@pytest.mark.parametrize('changed', ['Triggers', 'script', 'resource'])
+def test_generation_rejects_concurrent_input_change_before_manifest(tmp_path, monkeypatch, changed):
+    from sc2_mcp import trigger_pipeline as pipeline
+    from test_trigger_coverage import gui_target
+    root, mods = gui_target(tmp_path)
+    class Service:
+        runtime_root = tmp_path / 'runtime'
+        def record(self, pid): return {}, root
+    original = pipeline.Generator.generate
+    def mutate(generator, **kwargs):
+        result = original(generator, **kwargs)
+        if changed == 'Triggers':
+            p = root / 'Triggers'
+            p.write_text(p.read_text() + '\n')
+        elif changed == 'script':
+            (root / 'New.galaxy').write_text('void New() {}')
+        else:
+            p = root / 'Objects'
+            p.write_text('<Objects/>')
+            result['resource_inputs'][str(p)] = {'sha256': 'old'}
+        return result
+    monkeypatch.setattr(pipeline.Generator, 'generate', mutate)
+    with pytest.raises(SC2Error, match='changed'):
+        pipeline.generate(Service(), 'test', str(mods))
+    assert not list(Service.runtime_root.rglob('manifest.json'))
+
+
+def test_supplement_event_keeps_trigger_and_unit_reference_signature(tmp_path):
+    from xml.etree import ElementTree as ET
+    from sc2_mcp.trigger_pipeline import native_supplement
+    root, mods = gui_target(tmp_path)
+    p = mods / 'Core.SC2Mod/Base.SC2Data/TriggerLibs/NativeLib.TriggerLib'
+    tree = ET.parse(p)
+    tree.getroot().extend(ET.fromstring('''<X>
+      <Element Type="FunctionDef" Id="AB000011"><Identifier>TriggerAddEventUnitSpendVital</Identifier><FlagNative/><FlagEvent/><Parameter Type="ParamDef" Library="Ntve" Id="AB000012"/></Element>
+      <Element Type="ParamDef" Id="AB000012"><ParameterType><Type Value="unit"/></ParameterType><ParamFlagReference/></Element>
+      <Element Type="FunctionDef" Id="AB000013"><Identifier>UnknownNative</Identifier><FlagNative/></Element>
+    </X>'''))
+    tree.write(p, encoding='utf-8')
+    text, evidence = native_supplement(target_for(root, str(mods)), {})
+    assert 'native void TriggerAddEventUnitSpendVital(trigger t, unitref p0);' in text
+    assert 'UnknownNative' not in text
+    assert all('engine ABI unverified' in e['scope'] for e in evidence)
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_bank_preload_merge_creates_or_preserves_and_deduplicates(tmp_path, existing):
+    from xml.etree import ElementTree as ET
+    from sc2_mcp.trigger_package import merge_bank_preloads
+    p = tmp_path / 'BankList.xml'
+    if existing:
+        p.write_text('<BankList><Bank Name="Existing" Player="2"/><Bank Name="Requested" Player="1"/></BankList>')
+    merge_bank_preloads(p, [('Requested', '1'), ('Requested', '1'), ('Probe', '1')])
+    banks = [(b.get('Name'), b.get('Player')) for b in ET.parse(p).getroot()]
+    assert banks.count(('Requested', '1')) == 1
+    assert ('Probe', '1') in banks
+    assert (('Existing', '2') in banks) == existing
+
+
+@pytest.mark.parametrize('source', ['<BankList>', '<WrongRoot/>'])
+def test_bank_preload_merge_rejects_corrupt_source(tmp_path, source):
+    from sc2_mcp.trigger_package import merge_bank_preloads
+    p = tmp_path / 'BankList.xml'
+    p.write_text(source)
+    with pytest.raises(SC2Error):
+        merge_bank_preloads(p, [('Requested', '1')])
+    assert p.read_text() == source
+
+
 def test_offline_package_proves_exact_generated_entry_without_reading_editor_outputs(tmp_path,monkeypatch):
     import json
     from sc2_mcp import trigger_pipeline as pipeline,trigger_package as package,archives
@@ -527,7 +603,7 @@ def test_gui_acceptance_matrix_compiles_with_real_native_definitions(tmp_path):
     for relative,raw in plan_write(root,ops,locale='enUS').items():
         p=root/relative;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
     source=Generator(target_for(root,str(mods))).generate()['source']
-    assert 'while ((gv_LoopIndex < 3))' in source
+    assert 'while ((lv_LoopIndex < 3))' in source
     assert 'gv_MatrixScore = -999;' not in source
     assert 'libAC030001_gf_AddFiveAndStore(gv_MatrixScore)' in source
     declarations='''native trigger TriggerCreate(string func);

@@ -19,6 +19,7 @@
 | **检查问题生命周期账本** | `python tools/audit-issue-lifecycle.py` | 校验目标项目的问题状态与阶段证据；可传 --target 或 --ledger，二者互斥 |
 | **校验 GameData XML 与 Galaxy** | `python tools/validate-mod.py` | 使用正式 XSD 校验 GameData XML，并检查 Galaxy 变量提升、非法语法和 include 路径 |
 | **检查递归模组依赖** | `python tools/inspect-mod-dependencies.py` | 从 ComponentList 的 info 组件出发，递归解析本地 `.SC2Mod` 依赖 |
+| **扫描离线 GUI 生成覆盖** | `python tools/sc2-trigger-coverage.py --ui-language zh-CN --target "<地图或模组>"` | 可重复传入目标，按声明定位首个生成失败；`--check-static` 对完整闭包增加内存静态检查。见[覆盖诊断](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
 | **诊断或同步官方 CASC 来源** | `python tools/sc2-official-cache.py probe --casc-dll "<DLL>"` | [只读探测与显式同步](../wiki/reference/official-casc-cache.md)；sync 默认预览，通过校验并加 --apply 才发布共用缓存 |
 | **迁移自定义单位数据链** | `python tools/sc2-migrate.py plan --source "<来源.SC2Mod>" --target "<目标.SC2Mod>"` | [分析、选择、包导出与事务导入](../wiki/guides/unit-migration.md)；真实写入需显式 --apply |
 | **查询单位、技能或数据链** | `python tools/sc2-catalog-query.py <cmd>` | 节省上下文的 catalog 查询：查找对象、解析引用并输出依赖链，无需载入大型 XML |

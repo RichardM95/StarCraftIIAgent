@@ -40,6 +40,12 @@ Use Windows and Python 3.12 for the basic tools. For shared CLI/MCP operations i
 
 For English replies and CLI messages, choose English or pass `--ui-language en`. Use `--locale` separately for SC2 data language. [Language options](wiki/guides/agent-language.en.md)
 
+## Recent updates
+
+- **Offline GUI generation** now handles more control flow, array initializers, supported struct shapes, threaded actions with parameters and literal Bank preloads. The new read-only scanner identifies the first failure in each declaration across a target map or mod and its active dependencies. [Trigger pipeline (Chinese)](wiki/guides/trigger-pipeline.md)
+- **Offline builds** resolve Mods, Campaigns, the official cache and the game installation for each target. Builds record input and tool capability fingerprints and must be regenerated after dependencies or tools change. [Project isolation (Chinese)](wiki/guides/trigger-pipeline.md#新模组接入与多项目隔离)
+- **The isolated B98370 sample** records a native save and reopen, followed by an offline-packaged game run. The offline testing guide covers how to verify window focus and visible text when advancing a loading screen or submitting an authorized game command. [Sample evidence](integrations/sc2-editor-mcp/tests/fixtures/trigger-pipeline/editor-98370-coverage-evidence.json) · [Offline testing](wiki/guides/offline-testing.en.md)
+
 ## Validation: offline first
 
 - **Queries, documentation and static checks:** launch neither the Editor nor the game.
@@ -137,6 +143,7 @@ Before committing, inspect scope with `git status --short` and `git diff --check
 | Official data, triggers and assets | [Wiki routing](wiki/index.en.md), [CASC cache](wiki/reference/official-casc-cache.en.md) |
 | Terrain operations and unit migration | [Terrain guide](wiki/guides/sc2-terrain-editing.en.md), [migration](wiki/guides/unit-migration.en.md) |
 | Offline builds and automated game checks | [Offline testing](wiki/guides/offline-testing.en.md) |
+| GUI generation coverage, dependency context and diagnostics | [Trigger pipeline (Chinese)](wiki/guides/trigger-pipeline.md) |
 | Shared CLI/MCP and model delegation | [Local installation, configuration, diagnosis and registration](wiki/guides/shared-tools.en.md) |
 | Harness2 experiments and skill optimization | [Linux/WSL setup, baselines, review and recovery](wiki/guides/harness2.en.md); actual runs consume model quota |
 
@@ -184,4 +191,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: e746761bd590242ced1844f9901274c2a578a5b7b3ac828cc0c40fb3c47cde3e -->
+<!-- translation-source: README.md; sha256: d4b485bd0bae799aa6660e272a4a02b2683fb249419817a5d17eae03406eae39 -->

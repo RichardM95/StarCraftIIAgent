@@ -85,8 +85,8 @@ def context(service, project_id, selection=None, query=None, topic=None, depth=1
     from sc2_triggers import ref_key, references
     if not 0 <= depth <= 8 or not 1 <= limit <= 200:
         raise SC2Error('trigger_context_bounds', 'depth must be 0..8 and limit 1..200')
-    _, root = service.record(project_id)
-    target = target_for(root, mods_dir)
+    record, root = service.record(project_id)
+    target = target_for(root, mods_dir, record=record)
     if target.problems:
         raise SC2Error('trigger_dependency_incomplete', 'dependency context incomplete', diagnostics=target.problems)
     document = local_document(target)

@@ -25,6 +25,8 @@ def main(argv=None):
     group = call.add_mutually_exclusive_group()
     group.add_argument('--arguments', help='JSON object; use a file for multiline or shell-sensitive values')
     group.add_argument('--arguments-file', type=Path)
+    for name in ('mods-dir', 'campaigns-dir', 'official-cache', 'installation'):
+        call.add_argument('--'+name, type=Path, help='Project generation context path (sc2_project_open only)')
     args = parser.parse_args(argv)
     dispatcher = None
     try:
@@ -42,6 +44,18 @@ def main(argv=None):
             if not isinstance(arguments, dict):
                 raise SC2Error('invalid_request', '参数必须是 JSON 对象')
             operation = 'sc2_capabilities' if args.command == 'capabilities' else args.operation
+            paths = {key: str(getattr(args,key).resolve()) for key in
+                     ('mods_dir','campaigns_dir','official_cache','installation')
+                     if args.command == 'call' and getattr(args,key) is not None}
+            if paths:
+                if operation != 'sc2_project_open':
+                    raise SC2Error('invalid_request', 'Path flags apply to sc2_project_open; other calls use the project context')
+                context = arguments.get('generation_context') or {}
+                if not isinstance(context, dict):
+                    raise SC2Error('invalid_request', 'generation_context must be an object')
+                if any(key in context and context[key] != value for key,value in paths.items()):
+                    raise SC2Error('invalid_request', 'Conflicting generation context in path flags and JSON arguments')
+                arguments['generation_context'] = {**context, **paths}
             # The CLI process owns jobs until completion; callers can run it in an exec session.
             if operation in dispatcher.schemas and 'background' in dispatcher.schemas[operation].model_fields:
                 arguments.setdefault('background', False)

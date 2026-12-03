@@ -158,8 +158,20 @@ class Service:
         from .source_context import prepare_source_context
         path=self.state/'source-selections'/(record['project_id']+'.json')
         selected=json.loads(path.read_text('utf-8')) if path.is_file() else {}
-        if options is not None:selected=options
-        return prepare_source_context(Path(record['root']),[Path(p) for p in record['search_roots']],
+        search=[Path(p) for p in record['search_roots']]
+        if record.get('generation_context'):
+            from .generation_context import resolve_context
+            bound=resolve_context(Path(record['root']),record=record)
+            for key in ('mods_dir','campaigns_dir'):
+                if key in bound:
+                    parent=Path(bound[key]).parent
+                    if parent not in search:search.append(parent)
+            selected.update({k:bound[k] for k in ('installation','official_cache') if k in bound})
+            if ('installation' not in record['generation_context'] and 'installation' in bound
+                    and not (Path(bound['installation'])/'.build.info').is_file()):
+                selected.pop('installation',None)
+        if options is not None:selected={**selected,**options}
+        return prepare_source_context(Path(record['root']),search,
             self._source_cache(record),Path(selected['installation']) if selected.get('installation') else None,
             selected.get('locale','zhCN'),selected.get('product'),selected.get('branch'),dependency_values=dependency_values,
             official_cache=selected.get('official_cache'),_defer_final_check=defer_final_check)
@@ -618,7 +630,7 @@ class Service:
                 result[entry['path']]=data
             if manifest.get('trigger_author'):
                 from .trigger_author import guard_candidate
-                guard_candidate(root,manifest,result)
+                guard_candidate(root,manifest,result,record=self.record(project_id)[0])
             if self._terrain_changes(root,result) and experimental_write:
                 self.projects.require_work_copy(project_id)
             if self._terrain_changes(root,result) and not experimental_write:
@@ -630,7 +642,7 @@ class Service:
             result=self._validate_candidate(record,root,changes,'dependencies' if 'DocumentInfo' in changes else 'general')
             if manifest.get('trigger_author'):
                 from .trigger_author import guard_candidate
-                guard_candidate(root,manifest,changes)
+                guard_candidate(root,manifest,changes,record=self.record(project_id)[0])
             if manifest.get('source_context_id'):self.source_context(project_id,manifest['source_context_id'])
             if self.editor_conflict():raise SC2Error('editor_started_during_plan','检查期间启动了编辑器，候选保持未提交')
             return result

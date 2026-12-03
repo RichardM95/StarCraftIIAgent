@@ -63,8 +63,7 @@ def test_break_is_inside_loop_before_increment_and_scope_does_not_leak():
     generated = t.body(key)
     assert generated.index('while') < generated.index('break;') < generated.rindex('gv_Index =')
     assert getattr(t.generator, 'loop_depth', 0) == 0
-    with pytest.raises(SC2Error):
-        t.body(t.call(t.stop))
+    assert t.body(t.call(t.stop)) == ''
 
 
 @pytest.mark.parametrize('corruption', ['template', 'zero-step', 'shadow', 'not-lvalue', 'missing-allow-break'])

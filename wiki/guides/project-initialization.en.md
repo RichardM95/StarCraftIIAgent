@@ -1,11 +1,13 @@
 # Project initialization
 
 [中文](project-initialization.md)
-<!-- translation-source: wiki/guides/project-initialization.md; sha256: ee77a753eecceb802d9e654c02de17e2d0a300b0f63e44e78cfa73d2f6cf8e22 -->
+<!-- translation-source: wiki/guides/project-initialization.md; sha256: b29a12b6d6ea0f13a686c4252471f4e32b0c66adb449edbffddef9b0bd31464e -->
 
 Provide the primary Components .SC2Mod folder when requesting selection. The agent directly runs `python tools/init-project.py "<primary-mod-components-path>"`; users need not edit JSON or list dependencies. The tool derives SC2/Mods/Maps from standard layout, recursively validates dependencies and atomically writes config only after checks pass. --dry-run is read-only. For nonstandard layouts supply --mods-dir, --sc2-install-dir and/or --campaign-maps-dir only as needed.
 
 Bank, Library ID, hand-written script block and prefixes cannot be inferred from a folder name. Verify actual component/Triggers identity after selection; never carry an old project's assumptions forward. [Workspace rules](../../AGENTS.en.md) remain authoritative.
+
+For concurrent offline Galaxy projects, register an independent `generation_context` with `sc2_project_open` for each target instead of switching the default project. See [multi-project generation](trigger-pipeline.md#新模组接入与多项目隔离) for path resolution, compatibility evidence, gap repair and stale-build handling.
 
 ## Copyable conversation examples
 

@@ -878,13 +878,13 @@ class Author:
                 'impacts':self.creation_reviews()+self.impacts,'operations':ops}
 
 
-def plan_author(root,spec,mods_dir=None):
+def plan_author(root,spec,mods_dir=None,*,generation_context=None):
     fields(spec,'version request_id expected_fingerprint library locale declarations triggers edits acceptance catalog_only', 'spec')
     if spec.get('version')!=1 or not isinstance(spec.get('request_id'),str) or not 1<=len(spec['request_id'])<=128:
         fail('spec','version=1 and a stable request_id are required')
     if not isinstance(spec.get('catalog_only',False),bool):
         fail('catalog_only','catalog_only must be a boolean')
-    target=target_for(root,mods_dir)
+    target=target_for(root,mods_dir,generation_context=generation_context)
     if target.problems:fail('spec','dependency context incomplete',diagnostics=target.problems)
     before=fingerprint(target)
     if spec.get('expected_fingerprint')!=before:fail('expected_fingerprint','输入已变化，请重新读取目标节点',actual=before)
@@ -897,7 +897,7 @@ def plan_author(root,spec,mods_dir=None):
         fail('spec','invalid or unsupported request shape',reason=str(exc))
     target.refresh()
     if target.problems or fingerprint(target)!=before:fail('expected_fingerprint','规划期间输入变化，请重新读取目标节点')
-    result.update(inputs=inputs(target),fingerprint=before)
+    result.update(inputs=inputs(target),fingerprint=before,generation_context=target.generation_context)
     if spec.get('catalog_only'):
         result['catalog_only']=True
     return result
@@ -925,7 +925,10 @@ def validate_candidate(service,project_id,root,planned,mods_dir):
     if any(safe_path(folder,k).read_bytes()!=v for k,v in planned['changes'].items()):fail('spec','candidate copy bytes differ')
     class CopyService:
         runtime_root=folder.parent/'runtime'
-        def record(self,pid):return {},folder
+        def record(self,pid):return {'generation_context':inherited},folder
+    from .generation_context import resolve_context
+    inherited=planned.get('generation_context') or resolve_context(root,mods_dir,
+        record=service.record(project_id)[0] if hasattr(service,'record') else None)
     try:
         options={'catalog_only':True} if planned.get('catalog_only') else {}
         build=generate(CopyService(),project_id,mods_dir,**options)
@@ -951,7 +954,9 @@ def validate_candidate(service,project_id,root,planned,mods_dir):
 def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=False):
     from .storage import file_lock
     if mode not in {'preview','candidate'}:fail('mode','mode must be preview or candidate')
-    _,root=service.record(project_id,write=mode=='candidate')
+    record,root=service.record(project_id,write=mode=='candidate')
+    from .generation_context import resolve_context
+    resolved=resolve_context(root,mods_dir,record=record)
     request_hash=digest(json.dumps(spec,sort_keys=True,allow_nan=False).encode())
     receipt=service.state/'trigger-author-requests'/digest((project_id+'\0'+str(spec.get('request_id'))).encode())
     with file_lock(receipt.with_suffix('.lock')):
@@ -962,13 +967,13 @@ def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=Fal
             application=service.transactions.completed_application(manifest)
             if application:
                 return {**previous['result'],'application':application,'reused':True}
-            if fingerprint(target_for(root,mods_dir))!=spec.get('expected_fingerprint'):fail('expected_fingerprint','输入已变化，请重新读取目标节点')
+            if fingerprint(target_for(root,generation_context=resolved))!=spec.get('expected_fingerprint'):fail('expected_fingerprint','输入已变化，请重新读取目标节点')
             result={**previous['result'],'reused':True}
             if include_diff and result.get('diff_file'):result['diff_text']=Path(result['diff_file']).read_text('utf-8')
             return result
-        planned=plan_author(root,spec,mods_dir)
+        planned=plan_author(root,spec,mods_dir,generation_context=resolved)
         validation=validate_candidate(service,project_id,root,planned,mods_dir)
-        if fingerprint(target_for(root,mods_dir))!=planned['fingerprint']:fail('expected_fingerprint','验证期间输入变化，请重新读取目标节点')
+        if fingerprint(target_for(root,generation_context=resolved))!=planned['fingerprint']:fail('expected_fingerprint','验证期间输入变化，请重新读取目标节点')
         diff=''.join(line for k,raw in planned['changes'].items() for line in difflib.unified_diff(
             (safe_path(root,k).read_text('utf-8-sig') if safe_path(root,k).is_file() else '').splitlines(True),
             raw.decode('utf-8-sig').splitlines(True),fromfile='before/'+k,tofile='after/'+k))
@@ -985,24 +990,30 @@ def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=Fal
         if include_diff:result['diff_text']=diff
         if mode=='candidate':
             def planner(root,roots,context):
-                if fingerprint(target_for(root,mods_dir))!=planned['fingerprint']:fail('expected_fingerprint','提交候选期间输入变化，请重新读取目标节点')
+                if fingerprint(target_for(root,generation_context=resolved))!=planned['fingerprint']:fail('expected_fingerprint','提交候选期间输入变化，请重新读取目标节点')
                 return planned['changes']
             transaction=service.prepare_domain(project_id,'trigger_author',planner)
             result.update(transaction)
             result['validation']=validation
             if transaction.get('change_id'):
                 manifest=service.transactions.read(transaction['change_id'])
-                manifest['trigger_author']={'mods_dir':mods_dir,'input_fingerprint':planned['fingerprint'],
+                manifest['trigger_author']={'mods_dir':mods_dir,'generation_context':resolved,'input_fingerprint':planned['fingerprint'],
                                            'candidate_fingerprint':result['candidate_fingerprint'],'validation':validation}
                 service.transactions._save(manifest)
                 write_json(receipt.with_suffix('.json'),{'request_hash':request_hash,'result':result})
         return result
 
 
-def guard_candidate(root,manifest,changes=None):
+def guard_candidate(root,manifest,changes=None,*,record=None):
     evidence=manifest.get('trigger_author')
     if not evidence:return
-    if fingerprint(target_for(root,evidence['mods_dir']))!=evidence['input_fingerprint']:
+    from .generation_context import resolve_context
+    if record is not None and evidence.get('generation_context') != resolve_context(root,evidence['mods_dir'],record=record):
+        fail('spec','project generation context changed; regenerate candidate validation')
+    if fingerprint(target_for(root,evidence['mods_dir'],generation_context=evidence.get('generation_context')))!=evidence['input_fingerprint']:
         fail('expected_fingerprint','已验证候选的输入发生变化，请重新读取目标节点')
+    from .generation_context import capability_fingerprint
+    if evidence.get('validation',{}).get('capability_fingerprint')!=capability_fingerprint():
+        fail('spec','generator capability changed; regenerate candidate validation')
     if changes is not None and candidate_fingerprint(changes)!=evidence['candidate_fingerprint']:
         fail('spec','candidate differs from the exact bytes that passed static validation')

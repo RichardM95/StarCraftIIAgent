@@ -97,10 +97,10 @@ def test_editor_uninitialized_global_string_array(tmp_path):
 
 @pytest.mark.parametrize(('array_type', 'initializer_type', 'literal', 'accepted'), [
     ('fixed', 'fixed', '0', True),
-    ('fixed', 'fixed', '1', False),
+    ('fixed', 'fixed', '1', True),
     ('fixed', 'int', '0', False),
     ('bool', 'bool', 'false', True),
-    ('bool', 'bool', 'true', False),
+    ('bool', 'bool', 'true', True),
     ('bool', 'fixed', '0', False),
 ])
 def test_editor_scalar_array_default(tmp_path, array_type, initializer_type, literal, accepted):
@@ -127,15 +127,18 @@ def test_editor_scalar_array_default(tmp_path, array_type, initializer_type, lit
     symbol = 'libA431EF10_gv_offsets_default'
     assert source.count(f'{array_type}[5] {symbol};') == 1
     assert f'{symbol} =' not in source
-    assert f'{symbol}[' not in source
+    if literal in {'0','false'}:
+        assert f'{symbol}[' not in source
+    else:
+        assert f'] = {literal};' in source
 
 
-def unitgroup_factory_fixture(tmp_path, factory_id):
+def handle_factory_fixture(tmp_path, factory_id, scalar_type='unitgroup'):
     def add_array(lib):
-        lib.append(E.fromstring('''
+        lib.append(E.fromstring(f'''
             <Element Type="Variable" Id="D9C85FC3">
                 <Identifier>WorkersUnitType2</Identifier>
-                <VariableType><Type Value="unitgroup"/><ArraySize Dim="0" Value="15"/></VariableType>
+                <VariableType><Type Value="{scalar_type}"/><ArraySize Dim="0" Value="15"/></VariableType>
                 <Value Type="Param" Library="A431EF10" Id="7444C6AE"/>
             </Element>'''))
         lib.append(E.fromstring('''
@@ -168,27 +171,29 @@ def unitgroup_factory_fixture(tmp_path, factory_id):
     native_lib = core/'NativeLib.TriggerLib'
     tree = E.parse(native_lib)
     function = E.SubElement(tree.getroot(), 'Element', Type='FunctionDef', Id=factory_id)
-    name = 'UnitGroupEmpty' if factory_id == '00000104' else 'OtherUnitGroup'
+    name = {'00000104':'UnitGroupEmpty','00000193':'TimerCreate'}.get(factory_id,'OtherUnitGroup')
     E.SubElement(function, 'Identifier').text = name
     E.SubElement(function, 'FlagCall')
     E.SubElement(function, 'FlagNative')
-    E.SubElement(E.SubElement(function, 'ReturnType'), 'Type', Value='unitgroup')
+    E.SubElement(E.SubElement(function, 'ReturnType'), 'Type', Value=scalar_type)
     tree.write(native_lib, encoding='utf-8')
     natives = core/'natives.galaxy'
     with natives.open('a', encoding='utf-8') as header:
-        header.write(f'native unitgroup {name}();\n')
+        header.write(f'native {scalar_type} {name}();\n')
     return root, mods, natives
 
 
-def test_unitgroup_array_allocates_each_slot_before_triggers(tmp_path):
-    root, mods, natives = unitgroup_factory_fixture(tmp_path, '00000104')
+@pytest.mark.parametrize('scalar_type,factory_id,factory_name', [
+    ('unitgroup','00000104','UnitGroupEmpty'),('timer','00000193','TimerCreate')])
+def test_handle_array_allocates_each_slot_before_triggers(tmp_path,scalar_type,factory_id,factory_name):
+    root, mods, natives = handle_factory_fixture(tmp_path,factory_id,scalar_type)
     source = Generator(target_for(root, str(mods))).generate()['source']
     symbol = 'libA431EF10_gv_WorkersUnitType2'
-    assert source.count(f'unitgroup[16] {symbol};') == 1
+    assert source.count(f'{scalar_type}[16] {symbol};') == 1
     helper = f'{symbol}_InitArray'
     body = source.split(f'void {helper}() {{', 1)[1].split('void InitMap()', 1)[0]
     assert 'while (initIndex <= 15)' in body
-    assert body.count(f'{symbol}[initIndex] = UnitGroupEmpty();') == 1
+    assert body.count(f'{symbol}[initIndex] = {factory_name}();') == 1
     assert 'initIndex = initIndex + 1;' in body
     init = source.split('void InitMap()', 1)[1]
     assert init.count(f'{helper}();') == 1
@@ -198,7 +203,7 @@ def test_unitgroup_array_allocates_each_slot_before_triggers(tmp_path):
 
 
 def test_unitgroup_array_rejects_other_factories(tmp_path):
-    root, mods, _ = unitgroup_factory_fixture(tmp_path, '0000FA01')
+    root, mods, _ = handle_factory_fixture(tmp_path, '0000FA01')
     with pytest.raises(SC2Error, match='unsupported unitgroup array initializer'):
         Generator(target_for(root, str(mods))).generate()
 
@@ -368,15 +373,14 @@ def test_registered_arrays_keep_literal_and_dynamic_index_and_registration(tmp_p
     gen.target.providers[('',*ik)]=[(d,d.elements[ik])]
     assert gen.expr(d,('A431EF10','Param','E0509022'),p)=='libA431EF10_gv_Offered[libA431EF10_gv_LoopIndex]'
 
-@pytest.mark.parametrize('corruption',['nonzero','expression','dynamic-bound','negative','oversize','dimension','global-string','const-nonliteral'])
+@pytest.mark.parametrize('corruption',['expression','dynamic-bound','negative','oversize','dimension','global-string','const-nonliteral'])
 def test_actual_global_array_unsupported_shapes_fail(tmp_path,corruption):
     def corrupt(lib):
         first=lib.find("Element[@Id='35A83956']")
         second=lib.find("Element[@Id='7959C8A9']")
         param=lib.find("Element[@Id='7B6C6E32']")
         bound=second.find('VariableType/ArraySize')
-        if corruption=='nonzero':param.find('Value').text='1'
-        elif corruption=='expression':
+        if corruption=='expression':
             param.remove(param.find('Value'))
             E.SubElement(param,'Variable',Type='Variable',Library='A431EF10',Id='03F18ABA')
         elif corruption=='dynamic-bound':

@@ -2,11 +2,19 @@
 
 [中文](offline-testing.md)
 
+Default order: **offline generation, checks and task-required runtime acceptance → agent-desktop → computer-use**. The desktop controllers are fallbacks for required native steps, not mandatory acceptance stages. Finish when offline evidence satisfies the task. Explicit native requests and specific Editor acceptance may enter the corresponding branch directly.
+
 Tool, documentation and static-check tasks do not launch the Editor or game. For map runtime verification, prefer `sc2_validate_run_test(project_id, installation, product="s2_cn", sample_seconds=5, startup_timeout=120, probe_timeout=120)`. It returns a background job ID. Query `sc2_job_status`, then use the returned `probe_id` with `sc2_probe_result` for recovery.
 
 The operation checks the explicit map and dependencies, generates Galaxy from GUI sources, checks types, packages and reads back an independent MPQ, then starts the game directly. Source and generated source files remain read-only. Mods support offline checking; runtime tests require an explicit map that uses the Mod. Never select a production map implicitly. Legacy `sc2_validate_launch_test` exports existing files and launches them; it does not rebuild scripts.
 
 For isolated Catalog gameplay probes, set `catalog_only: true` on `sc2_validate_run_test` or the GUI authoring request. The map loads its declared data dependencies and compiles its own GUI with engine-native definitions. Evidence reports `script_scope: catalog_only`.
+
+This option does not regenerate dependency GUI and does not guarantee that the game will skip published dependency triggers. For an explicit GUI reference to a dependency trigger handle, the generator checks its GUI identity against the published `Lib*_h.galaxy` declaration and supplies that declaration only to static checking. It does not duplicate the declaration or initialization in the runtime package. Missing headers or mismatched names fail closed; the header hash participates in freshness checks. This support is limited to trigger handles, not arbitrary dependency GUI function calls. Runtime evidence must still establish the actual enabled state and event behavior.
+
+Full GUI generation records the libraries it regenerates and checks the effective `CGame/Dflt/TriggerLibs` registry. Packaging removes the autoload entries for those libraries from `Base.SC2Data/GameData/GameData.xml` in the isolated runtime copy, preventing duplicate definitions from existing `Lib*.galaxy` files. Official external libraries, libraries outside the regenerated set and Catalog-only dependencies retain their entries. The registry and relevant Catalog files participate in build freshness checks. The original mod and its initialization order are preserved. In the B98370 comparison, adding a separate manifest Catalog still caused duplicate definitions when typed GameData existed. Applying the removal entries to the existing typed GameData passed that case. [Library packaging regression](../../integrations/sc2-editor-mcp/tests/test_trigger_runtime_libraries.py)
+
+The generator initializes GUI callback locals before evaluating conditions and `runActions` checks, matching the native order. Assignments made by loops or caches inside actions stay at their original position. If a condition reads an empty unit, compare the initialization order with the native callback first. [Local initializer order regression](../../integrations/sc2-editor-mcp/tests/test_trigger_local_initializer_order.py)
 
 Each smoke test uses a unique Bank recording run identity, the map initialization event and a heartbeat after the specified game time, while retaining the offline execution message. Evidence binds source fingerprints, build and archive hashes, Bank and incremental logs. Existing clients or Editors block tests. Cancellation, timeout, old Banks, unknown identity and changed inputs cannot pass. Stop only verified test-owned processes.
 
@@ -74,11 +82,17 @@ Collection first verifies all source content, inventories and dependency resolut
 
 ## Editor fallback
 
+Offline generation supports the GUI record shape verified against native output for patrols. It handles global instances and one-dimensional arrays of records, `int/fixed/bool/unit/point` members, one-dimensional member arrays with literal bounds, member defaults and member access. Array lengths use the maximum index plus one. Nested records, struct parameters and executable member initializers are rejected. This coverage applies to generation and static checking. [Struct regression](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_structures.py)
+
+Some newer engine natives have a GUI definition without a matching Galaxy header declaration. Narrow supplements such as `TransmissionSendForPlayerSelect` provide static signatures and preserve the definition source and fingerprint. The generated game entry omits inferred declarations. Verify the client ABI through a scoped game run.
+
 The offline generator supports a bounded global catalog-link array shape: `gamelink` with a `Unit` or `Weapon` selector, one literal maximum index from 0 to 8191, and the actual `Ntve/C9DCA6C0` None/null initializer. Editor maximum index 20 becomes `string[21]`, preserving the null default without a whole-array assignment. Dynamic dimensions, other catalog selectors, non-null or absent initializers remain rejected. This does not establish that the entire dependency closure compiles. See the [independent regression](../../integrations/sc2-editor-mcp/tests/test_trigger_codegen_global_gamelink_arrays.py) for the verified shapes and rejection boundaries.
 
 For an explicit native request, a required native save or acceptance that needs Editor observations, state the reason and use the [Editor handoff](editor-handoff.en.md#open-maps-and-mods).
 
-For `trigger_generation_unsupported`, follow `next_action=diagnose_offline_generation` and check the working copy, active definitions, reported file and node. `editor_required=false` leaves the routing decision to the agent. Once the needed structure is confirmed to exceed current offline coverage, record the gap and required native action, then continue on the verified working copy. Record generator gaps separately for maintenance.
+For `trigger_generation_unsupported`, follow `next_action=diagnose_offline_generation` and check the working copy, active dependencies, reported file, node and definition. `editor_required=false` leaves the routing decision to the agent. Separate dependency, reference, project-source and environment errors first. For a confirmed generator gap, attempt an extension first: create a minimal failing regression, implement general support or a constrained compatibility rule using active definitions, templates or matching official scripts, validate the current project and existing project fixtures, then regenerate, check and perform task-required runtime acceptance. Follow [project isolation and gap repair](trigger-pipeline.md#新模组接入与多项目隔离) to preserve other projects' mappings and source boundaries.
+
+When semantic evidence is missing, record the unknown structure and required sample. When a repair remains blocked, record the specific failure and remaining step. Use `agent-desktop` → `computer-use` only for a native sample, save or observation needed to proceed, then return to offline extension and validation. A generator gap alone does not trigger immediate Editor fallback. Executable artifacts must retain complete logic, and generated files remain read-only evidence.
 
 Diagnose missing dependencies, invalid references, Galaxy compiler errors and environment failures in their reported phase. Preserve existing sessions when the shared lock or another session is busy. Resume the original `probe_id` after a launch-only block when the source, active dependencies, build manifest and archive still match. After fixing a candidate or dependency, regenerate and validate against the new input fingerprints. Collect evidence from an already-started run using its original probe.
 
@@ -96,4 +110,4 @@ In the handoff, identify the component or archive, the entry point used, the obs
 | Isolated candidate tested in game | Clicking the target from the burrowed form's original command card spent one of two charges and spawned two units. This cast scenario reached `packaged runtime passed`. Deployment is pending. |
 | Release archive matches the tested candidate | The candidate passed the cast test. Relevant release members match the tested candidate by hash. The candidate Bank records the action and observed result. |
 
-<!-- translation-source: wiki/guides/offline-testing.md; sha256: c8ab8cd076842a1d15e523115646d2919372092f65635c311356dd6a934a1628 -->
+<!-- translation-source: wiki/guides/offline-testing.md; sha256: 1790b3abcabf393fc86271d63457de48d8990f3382503bf222794dae6f297f48 -->

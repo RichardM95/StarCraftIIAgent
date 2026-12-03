@@ -1,10 +1,10 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: c11af3d630973a5cbbffaf499d4a46e23d067c64a14793609b08349810dd0f71 -->
+<!-- translation-source: AGENTS.md; sha256: e5308d2efbc8a7f3cff3670c061f0ea0fb347fa965d38908823e041888ee5dc0 -->
 ## Offline-first authoring and validation
 
-Start GUI trigger work with editable source, offline Galaxy generation and static checks. Use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. Use the Editor handoff when a necessary structure exceeds offline generation support, the user requests a native operation, or acceptance requires an observation in the Editor. State the reason before launch. [Offline workflow](wiki/guides/offline-testing.en.md)
+Default order: offline generation, checks and task-required runtime acceptance → `agent-desktop` → `computer-use`. Start GUI trigger work with editable source; use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. When generation is unsupported, diagnose and attempt to extend the generator first, add regressions and validate the current project, then resume the offline workflow. If evidence is insufficient, the extension remains blocked, or native samples are needed, state the reason and perform the necessary Editor step through the handoff. Explicit native requests and specific Editor acceptance may enter that branch directly. Stop when offline evidence satisfies the task; desktop controllers are fallbacks. [Offline workflow](wiki/guides/offline-testing.en.md)
 
 `Editor accepted` is an optional branch. An offline run may advance from `static validation passed` directly to scoped `packaged runtime passed`, without claiming Editor acceptance. Ledgers with `Validation Route: offline` require `Offline Validation` and runtime evidence; legacy ledgers default to `editor`.
 
