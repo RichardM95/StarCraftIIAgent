@@ -30,6 +30,8 @@
 
 - 单位迁移：[数据链分析、来源选择与安全导入](guides/unit-migration.md)。
 
+- 自由之翼 mod 制作：[五条硬规则、依赖顺序与改名解耦](guides/wol-mod.md)、[开发坑记录与实测数据](reference/devkit-pitfalls.md)。
+
 - 共享工具与 MCP：[接入、能力归属与 DeepSeek](guides/shared-tools.md)、[统一路由技能](../skills/sc2-shared-tools/SKILL.md)。
 - Harness2：[项目内安装与本地递归 demo](guides/harness2.md)。
 

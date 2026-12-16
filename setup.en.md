@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 16c0ab2980bbf436837b15f4d24aa72ae4f819ede3497afc4efcc993d00e3598 -->
+<!-- translation-source: setup.md; sha256: a6ded7e1717d4a02240f07b0c72539ee56436733b0d7f69e80af9baf747d7d8b -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -20,7 +20,7 @@ See [skill conversations](wiki/guides/skill-conversations.en.md) for new capabil
 
 ## Validate a source download before release
 
-Export the candidate commit with `git archive --format=zip --output=<zip-path> <candidate-commit>`. Create a separate clone with `git clone --no-local <candidate-repository> <clone-directory>` and verify it points to the same commit. Extract the ZIP to a path with spaces and Chinese characters. Run both checks in each directory using a clean Python 3.12 environment.
+Export the candidate commit with `git archive --format=zip --output=<zip-path> <candidate-commit>`. Create a separate clone with `git clone --no-local <candidate-repository> <clone-directory>` and verify it points to the same commit; `python tools/release.py --ui-language en --apply` builds the equivalent source ZIP directly, writing into the git-ignored `publish/release/<tag>/`, and `--verify` runs the release check from the extracted archive. Extract the ZIP to a path with spaces and Chinese characters. Run both checks in each directory using a clean Python 3.12 environment.
 
 ```powershell
 python tools/check-source-download.py --ui-language en

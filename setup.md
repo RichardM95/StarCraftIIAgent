@@ -40,7 +40,7 @@
 
 ## 发布前验证源码下载
 
-从同一候选 Git 提交创建 ZIP 和独立克隆。用 `git archive --format=zip --output=<ZIP路径> <候选提交>` 导出源码，用 `git clone --no-local <候选仓库> <克隆目录>` 创建独立克隆并核对提交。至少一份解压目录包含空格和中文。用干净的 Python 3.12 环境，在两份目录分别执行：
+从同一候选 Git 提交创建 ZIP 和独立克隆。用 `git archive --format=zip --output=<ZIP路径> <候选提交>` 导出源码，用 `git clone --no-local <候选仓库> <克隆目录>` 创建独立克隆并核对提交；也可以运行 `python tools/release.py --ui-language zh-CN --apply` 直接生成等价的源码 ZIP，默认写入被 `.gitignore` 忽略的 `publish/release/<tag>/`，加 `--verify` 会解压后运行发布检查。至少一份解压目录包含空格和中文。用干净的 Python 3.12 环境，在两份目录分别执行：
 
 ```powershell
 python tools/check-source-download.py --ui-language zh-CN

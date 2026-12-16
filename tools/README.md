@@ -34,6 +34,8 @@
 | **定位项目资料和运行目录** | `python tools/project-paths.py` | 只读输出路径，不创建目录 |
 | **提取游戏测试错误与日志** | `python tools/extract-playtest-bugreport.py` | 从 SC2 `GameLogs` 中提取警告和脚本错误，生成便于分诊的 `bugreport.txt` |
 | **检查文档链接** | `python tools/check-doc-links.py` | 检查本地 Markdown 文件、章节锚点和工具引用；跳过生成及临时目录 |
+| **地图打包、依赖冲突与改名解耦** | `python tools/sc2cat.py <子命令>` | 24 个子命令的地图/交付 CLI；先读[下文 sc2cat 一节](#sc2cat地图依赖与交付-cli) |
+| **生成源码发布包** | `python tools/release.py --ui-language zh-CN --apply` | 把 git 可分发文件打包到被 `.gitignore` 忽略的 `publish/release/<tag>/`；默认只预览，`--verify` 解压后跑发布检查 |
 
 ---
 
@@ -120,6 +122,48 @@ python tools/sc2-archive.py restore "<backup path from result>" --apply
 
 StormLib 固定二进制及许可位于 [vendor/stormlib](vendor/stormlib/)。ABI 核对和原生调用在子进程中进行，不搜索系统 PATH；普通请求默认 60 秒，转换默认 1800 秒，可用 `--timeout` 调整。资源上限为 20 万成员、单文件 2 GiB、累计读取 16 GiB；超限明确失败。CASC 官方缓存仍通过原有 CascLib 显式同步，普通查询不提取 CASC、不联网。转换内容校验不代表 `Editor accepted` 或 `packaged runtime passed`。
 
+## sc2cat：地图、依赖与交付 CLI
+
+`python tools/sc2cat.py <子命令>` 是围绕**地图/模组目录**的离线命令行族：按内容扫 catalog、拆依赖闭包的同名 id 冲突、按标识符边界改名并验证引用守恒、把目录打成单文件 MPQ 与可导入的 zip，并在交付前自检。实测记录与边界见 [开发坑记录](../wiki/reference/devkit-pitfalls.md)，流程见 [自由之翼 mod 制作指导](../wiki/guides/wol-mod.md)。
+
+### 子命令（24 个）
+
+| 分组 | 子命令 | 用途 |
+|---|---|---|
+| **Catalog 扫描** | `find <目录> <query> [--type CUnit] [--limit 40]` | 按 id 找 catalog 行，不假设文件名；`--type` 的 `C` 前缀可有可无 |
+| | `types <目录> [--limit 40]` | 列出目录树里出现过的 catalog 类型及计数 |
+| | `find-unit <地图> <单位id>` | 在 Triggers 里找某个单位的引用（只列，不改） |
+| **地图内容** | `layout <目录>` | 看一个 `.SC2Map` / `.SC2Mod` 里有什么 |
+| | `spawns <地图>` | 列出单位生成点（读生成的 `MapScript.galaxy`） |
+| | `set-placed-unit <地图> --from <id> --to <id>` | 换掉地图**预置单位**的类型（Objects，不是触发器） |
+| | `set-unit <地图> --from <id> --to <id> [--dry-run] [--in-trigger <Id>] [--galaxy-fn <函数名>]` | 精确替换单位引用；`--in-trigger` 管 Triggers，`--galaxy-fn` 管 `MapScript.galaxy` |
+| | `inject <地图> --fn <函数名>` 或 `--after <行文本>` `--code <代码>`… | 往触发器函数的动作段插 Galaxy 代码（**只写 galaxy**） |
+| **依赖与冲突** | `dep-conflicts <地图> --search <依赖根>… [--kind C]` | 展开整条依赖闭包，列出同名 id 冲突与赢家 |
+| | `unit-closure <地图> --search <依赖根>… --unit <id>… [--within <相对路径>]` | 只看一个单位能走到的引用链，以及链上哪些 id 被别人也定义 |
+| | `set-deps <地图> [--dep <依赖串>…]` | 不给 `--dep` 只打印现有顺序；给了就按给定顺序重写 |
+| | `add-dep <目录> <依赖串>` | 往 `DocumentHeader` 追加一条依赖 |
+| | `diff-dep <原始依赖> <我们的拷贝>` | 依赖漂移报告：丢了 / 加了 / 改了哪些文件 |
+| **改名与守恒** | `rename-map [--map <表>] [--add 旧id=新id --table <表名> --why <依赖>]` | 列出或增补 `sc2cat-rename-map.tsv` |
+| | `rename-id <目录>… --pair 旧id=新id…` | 按**标识符边界**改名，连同引用一起改 |
+| | `ref-check --baseline <改动前>… --current <改动后>… [--map <表>]` | 引用守恒检查 |
+| **打包与交付** | `pack <目录> [--out <文件>]` | 把展开目录打成单文件 MPQ |
+| | `unpack <文件> --out <目录>` | 把单文件 MPQ 解回目录（交付形态也要能被验） |
+| | `package <目录> [--out <zip>] --name <包名> [--campaign wol] [--mod <模组>]…` | 补 `metadata.json` 并装成启动器可导入的 zip |
+| | `doctor <包目录或 zip>` | 交付物自检：触发同步、语系结构、依赖解析、metadata 形状 |
+| | `normalize <目录>` | CASC 源形态转分发形态：语系目录驼峰化 + 补齐 12 语系 + 重写 `ComponentList` |
+| **本地化** | `localize <目录> [--locale zhCN] --set 键=值…` | 就地设置本地化字符串，命中已有键就替换 |
+| | `prune-locale <目录> --drop-prefix <前缀>…` | 按前缀裁掉本地化键（所有语系） |
+| | `prune-shadowing <目录> --reference <参考文件>` | 只删参考文件里也有的键（影子裁） |
+
+### 硬规则
+
+- **依赖顺序：后面的盖前面的。** 地图依赖表是有序的，排最后的优先。加外部 mod 会把它整条依赖链拉进来，其中某个 mod 可能用**同名 id** 盖掉自己的数据 —— 文件一个字节没改，外观/技能/菜单却变了。先 `dep-conflicts` 看谁赢，再决定「调顺序」还是「改名」。
+- **改名映射表是 `sc2cat-rename-map.tsv`，就在当前工作目录**（跟着项目提交），一行一个 id：`old_id / new_id / table / dependency / status`。用 `rename-map` 维护，不要手工编辑；`dependency` 列是审计线索，`status` 列的 `todo` 行可批量重跑。
+- **引用守恒判据**：`after_old == 0` 且 `after_new >= before`。改名后旧 id 往往仍然被别人定义着，所以「悬空引用」检查报不出来；守恒判据不依赖闭包是否完整，是唯一实测管用的硬判据，`ref-check` 直接按它判。
+- **拒绝全局替换**：改动的影响面必须等于需求的影响面。覆盖游戏自带的全局 id、全量字符串替换、整类覆盖都不允许；允许改具体创建点、造新 id、只动本包内的文件。
+- **`set-unit` 的两个作用域参数必须一起给**（只给 `--galaxy-fn` 会全图替换 Triggers）；**`inject` 只写 `MapScript.galaxy`**，编辑器打开并保存这张图时会覆盖。
+- **交付前必跑 `diff-dep` 与 `doctor`**：`diff-dep` 丢了 ≥1 个文件直接拒收；`doctor` 只查结构，不核对改动处数是否符合预期 —— 验收目标要在需求里写清、可数。
+
 ## 索引与部署发布
 
 索引SQLite与JSON各自嵌入build_id，并与各自manifest绑定。所有路径的索引都按记录的工作区、主组件、依赖根和递归范围检查输入增删、信息文件及可选哈希；显式主组件构建不要求把它登记成活动项目。查询显示实际范围。build_id不一致、缺失或当前版本身份损坏不能由`--allow-stale`放行。旧版索引仅能显式历史检查，原部分状态仍独立要求`--allow-incomplete-dependencies`。
@@ -135,6 +179,14 @@ Catalog 构建遇到 XML 解析失败会中止发布并保留旧索引；`--allo
 本地化节点保留各来源的完整文本、文件、来源分类及 CASC/MPQ 证据。主模组文本优先于活动依赖，活动依赖优先于参考来源；同级来源文本不同则标为 `ambiguous`，不输出单一当前值。`show loc:<键>` 和 `providers loc:<键>` 可查看候选与来源；纯参考结果标为 `reference_only`。输入清单版本 8 纳入原归档身份和成员证据；默认项目按需重建旧索引，显式索引保持只读，`--allow-stale` 仅用于明确的历史调查。归档 SHA-256 即使在大小、时间戳相同时也参与新鲜度检查。建索引期间源变化会中止发布并保留旧索引。
 
 部署先暂存与逐文件核验，再切换。`--clean`生成纯源副本，普通部署先复制现有目标再覆盖源，保留目标额外文件；源在复制过程中变化则停止。成功后保留一份同级工具拥有上一版，轮换只清理带正确所有权标记的工具备份，拒绝人工碰撞与symlink/junction。切换失败回退；恢复失败保留暂存、目标、上一版等相关路径并逐项报告，禁止自动清理这些取证目录。锁清理问题不会掩盖主错误。
+
+## 发布打包
+
+`python tools/release.py` 按 git 可分发文件集生成源码发布包：默认只预览，加 `--apply` 才写入，加 `--verify` 在写入后解压产物并运行 `check-source-download.py --release`。
+
+- 文件来源是 `git ls-files -c -o --exclude-standard`（已跟踪文件加未跟踪但未被忽略的文件），`.gitignore` 中的本机配置与运行产物不会进入发布包；`agent-config.json`、`.env` 等本机专属文件会被直接拒绝。
+- 输出目录必须位于仓库内且被 git 忽略，默认 `publish/release/<tag>/`。`--tag` 指定标签（默认 `git describe --tags --always --dirty`，`-dirty` 后缀表示工作区有未提交改动），`--out` 可换目录。
+- 产物：`StarCraftIIAgent-<tag>.zip`（内含 `sc2agent-release.json`，记录标签、提交、脏状态与技能清单）和 `StarCraftIIAgent-<tag>-manifest.json`（产物 SHA-256、逐文件哈希、提交与技能清单）。
 
 ## 界面语言
 
