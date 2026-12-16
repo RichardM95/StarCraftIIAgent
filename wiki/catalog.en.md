@@ -1,7 +1,7 @@
 # Wiki page inventory
 
 [中文](catalog.md)
-<!-- translation-source: wiki/catalog.md; sha256: e94869b872d2152ed84963701c879368d80dac5fae0a89f8436efa698a6766fb -->
+<!-- translation-source: wiki/catalog.md; sha256: 0a3b0ed88ffdf0c0d9e5b786690121eacdbb695e7b9612afcd8e1d620a04942f -->
 
 Usage pages have separate Chinese/English versions. Deep API, raw data and third-party material keep their original language; the agent explains them in the chosen language.
 
@@ -12,6 +12,7 @@ Usage pages have separate Chinese/English versions. Deep API, raw data and third
 - [guides/development-conversations.md](guides/development-conversations.en.md) — English usage page
 - [guides/skill-conversations.md](guides/skill-conversations.en.md) — English usage page
 - [guides/terrain-conversations.md](guides/terrain-conversations.en.md) — English usage page
+- [guides/wol-mod.md (Chinese original)](guides/wol-mod.md) — Chinese original
 - [guides/README.md (English original)](guides/README.md) — English technical original
 - [guides/simulated-bank-playtests.md (Chinese original)](guides/simulated-bank-playtests.md) — Chinese original
 - [implementation/agent-context-efficiency.md (English original)](implementation/agent-context-efficiency.md) — English technical original
@@ -35,6 +36,7 @@ Usage pages have separate Chinese/English versions. Deep API, raw data and third
 - [reference/attack-waves.md (English original)](reference/attack-waves.md) — English technical original
 - [reference/button-images.md (English original)](reference/button-images.md) — English technical original
 - [reference/data-editor-xml.md (English original)](reference/data-editor-xml.md) — English technical original
+- [reference/devkit-pitfalls.md (Chinese original)](reference/devkit-pitfalls.md) — Chinese original
 - [reference/editor-guide.md (Chinese original)](reference/editor-guide.md) — Chinese original
 - [reference/external-paths.md (Chinese original)](reference/external-paths.md) — Chinese original
 - [reference/external-sc2-resources.md (English original)](reference/external-sc2-resources.md) — English technical original

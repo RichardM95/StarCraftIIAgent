@@ -36,6 +36,8 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 | Playtest report | `python tools/extract-playtest-bugreport.py` | Authorized log extraction into project runtime/reports |
 | Documentation | `python tools/check-doc-links.py` | Local links/anchors/tool references, no network |
 | Translations | `python tools/audit-doc-translations.py` | Required pairs/source fingerprints/scenario counts |
+| Map packaging, dependency conflicts, renames | `python tools/sc2cat.py <subcommand>` | 24-subcommand map/delivery CLI; read the [sc2cat section](#sc2cat-map-dependency-and-delivery-cli) first |
+| Release packaging | `python tools/release.py --ui-language en --apply` | Build source release into git-ignored `publish/release/<tag>/`; preview by default, `--verify` runs the release check from the extracted archive |
 
 Add --ui-language en or zh-CN to examples as desired. Tool --help/source owns exact interfaces; do not invent flags for historical scripts.
 
@@ -98,6 +100,48 @@ Keep all ordinary binary/assets; exclude root MPQ indexes/attributes/signature a
 
 Fixed DLL/license/provenance: [vendor/stormlib](vendor/stormlib/). No PATH search. Native ABI/calls isolated in children: 60-second read default, 1800-second conversion, --timeout override. Limits: 200,000 members, 2 GiB/file, 16 GiB total reads; exceedance fails. CASC remains separate explicit CascLib extraction. Content equivalence is static evidence only.
 
+## sc2cat: map, dependency and delivery CLI
+
+`python tools/sc2cat.py <subcommand>` is an offline CLI family around **map/mod directories**: scan catalog rows by content, expand the dependency closure for same-named id conflicts, rename ids on identifier boundaries and verify reference conservation, pack a directory into a single-file MPQ or an importable zip, and self-check before delivery. Measurements and boundaries: [PITFALLS record](../wiki/reference/devkit-pitfalls.md) (Chinese original); workflow: [Wings of Liberty mod guide](../wiki/guides/wol-mod.md) (Chinese original).
+
+### Subcommands (24)
+
+| Group | Subcommand | Purpose |
+|---|---|---|
+| **Catalog scan** | `find <dir> <query> [--type CUnit] [--limit 40]` | Find catalog rows by id without assuming file names; the `C` prefix on `--type` is optional |
+| | `types <dir> [--limit 40]` | List catalog kinds and counts found in the tree |
+| | `find-unit <map> <unit-id>` | List a unit's references inside Triggers (read-only) |
+| **Map contents** | `layout <dir>` | Show what a `.SC2Map` / `.SC2Mod` directory contains |
+| | `spawns <map>` | List unit spawn points (reads the generated `MapScript.galaxy`) |
+| | `set-placed-unit <map> --from <id> --to <id>` | Replace the type of **pre-placed** units (Objects, not triggers) |
+| | `set-unit <map> --from <id> --to <id> [--dry-run] [--in-trigger <Id>] [--galaxy-fn <fn>]` | Replace unit references precisely; `--in-trigger` covers Triggers, `--galaxy-fn` covers `MapScript.galaxy` |
+| | `inject <map> --fn <fn>` or `--after <line-text>` `--code <code>`... | Insert Galaxy code into a trigger function's action block (**galaxy only**) |
+| **Dependencies and conflicts** | `dep-conflicts <map> --search <root>... [--kind C]` | Expand the whole dependency closure and list same-named id conflicts and the winner |
+| | `unit-closure <map> --search <root>... --unit <id>... [--within <relative-path>]` | One unit's reachable reference chain and which ids on it others also define |
+| | `set-deps <map> [--dep <dep>...]` | Print the current order, or rewrite it in the given order |
+| | `add-dep <dir> <dep>` | Append a dependency to `DocumentHeader` |
+| | `diff-dep <original-dep> <our-copy>` | Dependency drift report: lost / added / changed files |
+| **Rename and conservation** | `rename-map [--map <tsv>] [--add old=new --table <table> --why <dep>]` | List or add rows to `sc2cat-rename-map.tsv` |
+| | `rename-id <dir>... --pair old=new...` | Rename on **identifier boundaries**, references included |
+| | `ref-check --baseline <before>... --current <after>... [--map <tsv>]` | Reference conservation check |
+| **Packaging and delivery** | `pack <dir> [--out <file>]` | Pack an unpacked directory into a single-file MPQ |
+| | `unpack <file> --out <dir>` | Unpack a single-file MPQ back to a directory (delivery form stays verifiable) |
+| | `package <dir> [--out <zip>] --name <name> [--campaign wol] [--mod <mod>]...` | Add `metadata.json` and build a launcher-importable zip |
+| | `doctor <package-dir-or-zip>` | Delivery self-check: trigger sync, locale structure, dependency resolution, metadata shape |
+| | `normalize <dir>` | Convert the CASC source form to the distribution form: camel-case locales, fill 12 locales, rewrite `ComponentList` |
+| **Localization** | `localize <dir> [--locale zhCN] --set key=value...` | Set localized strings in place; replace when the key already exists |
+| | `prune-locale <dir> --drop-prefix <prefix>...` | Drop localized keys by prefix, in every locale |
+| | `prune-shadowing <dir> --reference <file>` | Drop only keys the reference file also has |
+
+### Hard rules
+
+- **Dependency order: later entries win.** A map's dependency table is ordered and the last entry has priority. Adding an external mod pulls in its whole dependency chain, and some mod in that chain may override our data with a **same-named id** - not one byte of the files changes, yet look, abilities or menus do. Run `dep-conflicts` to see who wins before choosing between reordering and renaming.
+- **The rename map is `sc2cat-rename-map.tsv` in the current working directory** (committed with the project), one id per row: `old_id / new_id / table / dependency / status`. Maintain it with `rename-map`, do not hand-edit; the `dependency` column is the audit trail and `todo` rows can be re-run in bulk.
+- **Reference conservation criterion**: `after_old == 0` and `after_new >= before`. After a rename the old id is often still defined by someone else, so a dangling-reference check cannot see it; conservation does not depend on a complete closure and is the only criterion that tested well. `ref-check` applies it directly.
+- **No global replacement**: the blast radius must equal the requirement's blast radius. Overriding globally shared game ids, whole-string replacement and whole-class replacement are out; editing concrete creation points, creating new ids and touching only files in this package are allowed.
+- **Both `set-unit` scope flags must be given together** (passing only `--galaxy-fn` replaces across the whole Triggers); **`inject` writes `MapScript.galaxy` only**, and an Editor open+save overwrites it.
+- **Run `diff-dep` and `doctor` before delivery**: `diff-dep` rejects outright when ≥1 file is lost; `doctor` checks structure only and **cannot detect "14 sites expected, 1 changed"** - state the expected change count in the requirement so it is countable.
+
 ## Indexes and publication
 
 SQLite/JSON each embed build_id bound to their own manifest. Every index checks recorded workspace/primary/roots/recursion; explicit targets need not be selected projects. Missing/mismatched current build identity cannot be bypassed with --allow-stale. Old histories keep independent partial permissions.
@@ -110,6 +154,14 @@ Deployment verifies direction/containment even in dry-run. Equal in-place source
 
 Extract playtest logs only when authorized, using project reports or explicit --output without a project. Raw logs stay read-only. Static tools justify only static validation passed, never Editor accepted or packaged runtime passed without their respective evidence.
 
+## Release packaging
+
+`python tools/release.py` builds a source release from the files git would distribute: preview by default, `--apply` writes, `--verify` extracts the written archive and runs `check-source-download.py --release`.
+
+- The file set is `git ls-files -c -o --exclude-standard` (tracked plus untracked non-ignored files), so machine-local configuration and runtime output covered by `.gitignore` never ship; machine-specific files such as `agent-config.json` and `.env` are refused outright.
+- The output directory must stay inside the repository and be git-ignored; the default is `publish/release/<tag>/`. `--tag` sets the label (default `git describe --tags --always --dirty`; a `-dirty` suffix marks uncommitted changes) and `--out` changes the directory.
+- Artifacts: `StarCraftIIAgent-<tag>.zip` (with an embedded `sc2agent-release.json` holding tag, commit, dirty flag and skills) and `StarCraftIIAgent-<tag>-manifest.json` (artifact SHA-256, per-file hashes, commit and skills).
+
 ## Shared local tools and MCP
 
 See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `sc2-local.py` and `deepseek-task.py` use isolated environments; MCP and CLI share business code and project state. Use `sc2-integration.py` for installation, diagnosis and global registration.
@@ -120,4 +172,4 @@ See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `s
 
 `sc2-optimize --skill <ID>` or `sc2-optimize --batch <JSON-manifest>` validates professional Skills through real Codex calls; no selection options retain the localization flow. The [24-Skill registry](harness2-skills.json) defines group order and acceptance profiles. Candidates use restricted on-demand reference reads, with all selection and solving input tokens included in the benefit measure. After independent cases and primary-agent diff review, use `sc2-apply` to merge a group and `sc2-restore` with its experiment directory for guarded recovery.
 
-<!-- translation-source: tools/README.md; sha256: d7ea2b5100226afbc889b4f7f4a8ba1561f1c01edb22e6fc0498ad91b724571d -->
+<!-- translation-source: tools/README.md; sha256: c2161e094d4745ef0023cda1b2b8ef542d882ad66100bd8176e5ff69384d6050 -->

@@ -1,7 +1,7 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: e5308d2efbc8a7f3cff3670c061f0ea0fb347fa965d38908823e041888ee5dc0 -->
+<!-- translation-source: AGENTS.md; sha256: 7d9af80b81b4a91b97c0ccd3fbbb0632ab7c5a0656ace3b4a53ecd9d91bb6d55 -->
 ## Offline-first authoring and validation
 
 Default order: offline generation, checks and task-required runtime acceptance → `agent-desktop` → `computer-use`. Start GUI trigger work with editable source; use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. When generation is unsupported, diagnose and attempt to extend the generator first, add regressions and validate the current project, then resume the offline workflow. If evidence is insufficient, the extension remains blocked, or native samples are needed, state the reason and perform the necessary Editor step through the handoff. Explicit native requests and specific Editor acceptance may enter that branch directly. Stop when offline evidence satisfies the task; desktop controllers are fallbacks. [Offline workflow](wiki/guides/offline-testing.en.md)
@@ -80,6 +80,45 @@ Follow the [data naming and player text skill](skills/sc2-data-naming-and-text/S
 XML comments/attributes use ASCII. AbilAutoCmd is not a valid SC2 button type; CBehaviorBuff does not support InitEffect. Pure-comment Catalog files are rejected. Check existing dependencies for validators/entities before adding duplicates.
 
 Galaxy locals belong at the start of the function, before executable statements. Conservatively use while and explicit assignment (i = i + 1); this is a workspace policy, not proof all other syntax is invalid. Query target language/API/generated evidence. Include relative paths without extensions, such as include "Scripts/MyScript". Write in mod source blocks or Base.SC2Data/Scripts/, not MapScript.galaxy.
+
+## Dependency conflicts and rename decoupling
+
+**A map's dependency table is ordered: later entries win.** Adding an external mod to a map usually pulls in its whole dependency chain, and some mod in that chain may define a **same-named id** that overrides our data. Not one byte of our files changes, yet the unit's look, abilities or menus do.
+
+```bash
+python tools/sc2cat.py dep-conflicts <map-dir> --search <dependency-root>        # same-named id conflicts across the whole closure, and who wins
+python tools/sc2cat.py unit-closure <map> --search <root> --unit <id> --within <own-mod>   # one unit's chain only
+```
+
+### The rename map lives in the **working directory**
+
+```text
+./sc2cat-rename-map.tsv          ← in the current working directory, committed with the project
+old_id  new_id  table  dependency  status
+```
+
+**Maintain it through the CLI; do not hand-edit it** (hand edits miss rows and drift in format):
+
+```bash
+python tools/sc2cat.py rename-map --add <old-id>=<new-id> --table CUnit --why StarCoop.SC2Mod   # add a row (working directory)
+python tools/sc2cat.py rename-map                                                               # list everything
+python tools/sc2cat.py rename-id <own-mod> <maps…> --pair <old-id>=<new-id>                     # perform the rename
+python tools/sc2cat.py ref-check --baseline <original> --current <after>                        # reference conservation check
+```
+
+The **`dependency` column is the audit trail** (which dependency this rename avoids); the **`status` column** (`done`/`todo`) can be re-run in bulk. **A new dependency = add rows + apply + check**, without re-deriving the chain.
+
+### Hard criterion: reference conservation
+
+```text
+after_old == 0        not a single old id left
+after_new >= before   at least as many new ids as before
+```
+
+**Why not "dangling references"**: after a rename the old id is often **still defined** by someone else, so a dangling check cannot see it. The conservation criterion **does not depend on a complete closure** and is the only one that tested well.
+
+> A rename must cover **six** reference forms: `AbilCmd="ID,Cmd"` · `Terms="Kind.ID.Event"` · trigger `<Value>ID</Value>` · `Reference="Table,ID,Field"` · localized `<d ref="Table,ID,Field"/>` · `PreloadAssetDB.txt` `id=` keys.
+> Measurements and boundaries: [PITFALLS record](wiki/reference/devkit-pitfalls.md) section V (Chinese original); full workflow: [Wings of Liberty mod guide](wiki/guides/wol-mod.md) (Chinese original); subcommand list: [tools guide](tools/README.en.md).
 
 ## Editor operations and precautions
 
