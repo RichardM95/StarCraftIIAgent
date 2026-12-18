@@ -539,7 +539,9 @@ class Service:
         if operation=='script_guarded_replace':
             from .script_guard import plan_guarded_replace
             return plan_guarded_replace(root,p['old'],p['new'],p['expected_sha256'],p.get('review'))
-        if operation=='localization_set': return localization.plan_localization_set(root,p['updates'],p.get('locale','zhCN'))
+        if operation=='localization_set':
+            return localization.plan_localization_set(root,p['updates'],p.get('locale','zhCN'),
+                                                      table=p.get('table'),move_from=p.get('move_from'))
         if operation=='asset_import': return assets.plan_asset_import(root,Path(p['source']),p['destination'],p.get('overwrite',False))
         if operation=='layout_replace':
             rel=p['path'];path=safe_path(root,rel)
@@ -574,6 +576,12 @@ class Service:
                 raise SC2Error('invalid_batch','批量修改需要 1 至 100 项操作')
             stage=self.state/'planning'/uuid.uuid4().hex/'map.SC2Map'
             stage.mkdir(parents=True)
+            from runtime_storage import discard_stage
+            try:
+                return batch_changes(stage, edits)
+            finally:
+                discard_stage(stage.parent)
+        def batch_changes(stage, edits):
             original=snapshot(root)
             for rel,path in map_files(root):
                 target=safe_path(stage,rel);target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(path,target)

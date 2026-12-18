@@ -67,6 +67,18 @@ class DependencyValidationTests(unittest.TestCase):
             self.assertEqual(SUITE.main(), 0)
         return commands
 
+    def test_gui_policy_options_reach_primary_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.fixture(root, 'Mods/Main.SC2Mod')
+            config = {'paths': {'mods_dir': str(target.parent)}, 'project': {'primary_mod': target.name}}
+            commands = self.commands(root, target, config, '--gui-mode', 'pure', '--locale', 'zhCN',
+                                     '--gui-baseline', 'before/Triggers', '--gui-owner', '/Trigger/01234567')
+            audit, = [c for c in commands if 'tools/sc2_gui_audit.py' in c]
+            for flag, expected in [('--gui-mode', 'pure'), ('--locale', 'zhCN'),
+                                   ('--baseline', 'before/Triggers'), ('--gui-owner', '/Trigger/01234567')]:
+                self.assertEqual(audit[audit.index(flag)+1], expected)
+
     def test_foreign_target_checks_its_own_roots_and_does_not_inherit_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

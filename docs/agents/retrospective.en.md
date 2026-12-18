@@ -1,7 +1,7 @@
 # Evidence and selection of Ihanrii development lessons
 
 [中文](retrospective.md)
-<!-- translation-source: docs/agents/retrospective.md; sha256: 969bbd923a88a87e4b6d0c7e81d25aaeda5160ba37cdbaad83f15d27ad0dd00b -->
+<!-- translation-source: docs/agents/retrospective.md; sha256: 364d2636cb6434233529cccf584f96e8d9d500ec4c36750340f7d345eb57767f -->
 
 Author: 扯蛋虾米. This page scopes reusable lessons for maintaining the agent. Project statistics, heroes and mission contracts remain in project data/current source; historical chat never overrides current source.
 
@@ -46,7 +46,6 @@ Runtime cases are explained in [runtime diagnosis](../../wiki/implementation/run
 | 《修复变种单位被动天赋显示不全》. The first audit confirmed 112 omissions. Tracing the effective mechanic uncovered two more standing forms. The additional changes had static evidence and client display remained pending. | When auditing passive displays across variants, check applicable forms, entries, page reachability and overrides on release maps. [Roguelike mechanics skill](../../skills/sc2-roguelike-mechanics/SKILL.md#批量核查单位变体) |
 | 《忠诚之翼关卡制作》. Moving the spawn into the old dialogue region meant the first approach did not cross its boundary. The line played after the player left and re-entered. The revised candidate had static checks. | After moving a spawn or event region, inspect initial position, event activation order and entry conditions together. Observe dialogue playback along the normal approach. [Map adaptation guide](../../skills/sc2-map-triggers/references/map-adaptation.md#check-first-entry-after-placement-changes) |
 
-See the [routing review](sc2-routing-review.md#规划与制作案例走读) for paired scenarios and the before-and-after walkthrough.
 
 ## Claims not promoted
 
@@ -55,3 +54,46 @@ Undestroyed timers, dense searches or many models are performance hypotheses; la
 ## Future archive reviews
 
 List relevant chats and page all needed turns, prioritizing user corrections/latest valid conclusions. Resolve conflicts using current source/newer observations. Update existing reusable topics with scope/provenance; project conclusions go through tools/project-paths.py. Do not copy entire chats or create change diaries. A rule must change a future action/check to justify entry context.
+
+## When design and implementation disagree
+
+The December 2026 campaign review found a test enforcing a retired limit and a UI capacity mistaken for a content count. Choose evidence according to the question.
+
+| Decision | Evidence | Record |
+|---|---|---|
+| Implemented | Follow current editable source through actual calls or effective inheritance. Compare stable IDs and count defaults, placeholders, retired entries, direct grants and selectable entries separately | Identify the implementation and conditions. Check user decisions separately for intended values |
+| Pending verification | Match component, input version, map, locale, steps and assertions. Use the latest applicable result within that scope and identify gaps | Implementation can coexist with pending runtime checks. Missing dependencies leave findings unconfirmed. An isolated pass covers only that scenario |
+| Superseded | Identify an explicit withdrawal or a current replacement and check compatibility paths | Link the replacement from the topic and index. Preserve save IDs and scoped historical evidence. Age, missing references or one failure alone are insufficient |
+
+For a regression, check the input and field representation before comparing behavior. After a GUI migration inspect editable nodes and freshly generated calls. Preserve the behavior under test and document why an expectation changed. Keep an unresolved discrepancy visible until intent is clear. Avoid matching tests mechanically to current values or reverting gameplay to satisfy old documentation.
+
+These labels describe design status. Continue using the [acceptance stages](issue-tracker.en.md) in issue ledgers. Historical authorization does not carry over to a new task.
+
+## Checking recurring failures
+
+The December 2026 campaign review exposed three recurring failure modes. Check inherited command slots by index and form before changing visible coordinates. Follow GUI actions through generated calls and verify event ownership. For an isolated probe, report its map, assertions and missing campaign permissions. A successful probe covers only its observed conditions.
+
+Use the project ledger for exact cases and current values. See [offline testing](../../wiki/guides/offline-testing.en.md) and [issue tracking](issue-tracker.en.md).
+
+## Recent archive evidence
+
+The December 11–17, 2026 review sampled 23 archived workspace conversations with 358 turns, including interruptions. It compared user corrections and the last supported conclusions with editable sources and retained test artifacts. Some turns lacked a separate user message. The campaign was not rerun.
+
+The manual training review revealed two superficially similar pages. One had a broken route from a real entrance. The other had been exposed for measurements only. The campaign ending review used a stand-in to exercise cinematic branches, leaving actual inheritance open. Follow-ups on evolution buttons and other batches showed why each requested change needs a separate integration and acceptance check. Project-specific values stay in project records.
+
+## Scenario checks
+
+After changing the relevant skills, use the left column as read-only inputs. Decide the action and missing evidence before comparing with the right column. Evaluate each case independently by the decision and scope of the claim, allowing equivalent wording.
+
+| Input | Expected decision |
+|---|---|
+| A page has working commands and no root entry. The project explicitly hides it. | Preserve the hidden route. Distinguish [player access](../../skills/sc2-catalog-xml/SKILL.md#command-card-layout) from command execution. |
+| An accessible training page has no way back. | Check the effective destination and inherited slots. Restore a native child-page `CancelSubmenu` without a train command. Return and reopen. |
+| Three units cost 0.25 supply each. The UI shows 1. | Compute 0.75 per batch. Request [precise readings](../../wiki/implementation/xml-patterns/production.md#batch-and-morph-measurements) before changing supply. |
+| A test map borrows two cells to open a hidden page and records a debit. | Label the override and limit the result to that command. Remove it, rebuild and [verify the original cells](../../wiki/guides/offline-testing.en.md#command-card-evidence). |
+| Two comparisons share a mutable argument and the Editor reports an orphan call. | Trace parents, separate instances, keep shared definitions, compare [generated conditions and order](../../skills/sc2-map-triggers/SKILL.md#daily-workflow) and account for the orphan. |
+| A skip scenario replaces saving with a counter that increments once. | Confirm one call on that branch. Disk writes, menu state and [next-run application](../../skills/sc2-bank-system/SKILL.md#campaign-endings) remain open. |
+| A is integrated with static checks. B passed isolated runtime only. C was deferred. | [Report separately](../../skills/sc2-tools-validation/SKILL.md#multi-item-delivery). A lacks runtime evidence and B awaits integration. Keep C deferred when resuming. |
+| A periodic trigger enumerates targets to exclude cargo from an area effect. | Check the [Catalog targeting chain](../../skills/sc2-catalog-xml/SKILL.md#implementation-choice). If filters and validators meet the requirement, implement it in data. Keep only necessary coordination in GUI. Verify the structure and its occupants separately. |
+| A production map or mod lacks a GUI action and the audit accepts a reason. | Follow the [GUI guide](../../skills/sc2-map-triggers/references/gui-first.md) through definitions, editable XML and generator repair. Report unresolved gaps without adding production scripts. |
+| A test map compares a legacy algorithm before a production merge. | The [test map](../../skills/sc2-map-triggers/references/gui-first.md#test-maps) can use a scripted comparison directly. Exclude the comparison and injections from the merge and check the tested GUI and its references. A script-only substitute leaves the production implementation unverified. |

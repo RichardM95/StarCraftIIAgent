@@ -416,7 +416,7 @@ Agent checks and delivery: Reuse current paths/implementation and run tools/docs
 
 More setup requests: [installation](../../setup.en.md). Trigger-specific conversations: [44 scenarios and two dialogues](../reference/trigger-agent-dialogue-examples.en.md); underlying mechanisms: [in-game cases](../reference/trigger-dialogue-examples.en.md).
 
-<!-- translation-source: wiki/guides/development-conversations.md; sha256: ea77f4b88ff0db6dd0f80d3d3b8dee3117a23f20ffe2c2d5ffa2b22379b8b381 -->
+<!-- translation-source: wiki/guides/development-conversations.md; sha256: bf43550d37ad2633784f6d0e0c61a0f8f2b517fb156c7e77114ec8b0a9edfc7c -->
 
 ## Download, edit and verify
 
@@ -492,13 +492,6 @@ More setup requests: [installation](../../setup.en.md). Trigger-specific convers
 - **Agent**　Run inspect first to confirm the mapping. If export needs openpyxl, show the install command for this Python environment.
 - **Stop and report**　Read back the workbook, columns and row count before confirming the export.
 
-<a id="workflow-harness"></a>
-
-### W10 Use English Harness2 tickets
-
-- **User**　Show the English judgment packet locally without calling a model.
-- **Agent**　Run `python tools/harness2.py --ui-language en sc2-judgment` and check case IDs, requests and answer instructions.
-- **Stop and report**　Report the local packet results. A model run requires separate authorization.
 
 ## Follow-up turns
 

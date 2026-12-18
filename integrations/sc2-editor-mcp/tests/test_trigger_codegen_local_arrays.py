@@ -50,6 +50,24 @@ def test_editor_maximum_index_declares_maximum_plus_one_slots(maximum, length):
     assert t.generator.typ(n, t.doc, key, 'VariableType') == f'string[{length}]'
 
 
+@pytest.mark.parametrize('kind, initial', [('int', '1'), ('bool', 'true'), ('timer', 'TimerCreate()')])
+def test_local_array_initializes_every_slot_before_conditions(kind, initial, monkeypatch):
+    t, key, var = setup_array(maximum='5', kind=kind)
+    param = t.put('Param')
+    if kind == 'timer':
+        monkeypatch.setattr(t.generator, 'param', lambda *args: initial)
+    else:
+        E.SubElement(t.nodes[param], 'Value').text = initial
+        E.SubElement(t.nodes[param], 'ValueType', Type=kind)
+    t.ref(var, 'Value', param)
+    fn = t.put('FunctionDef')
+    t.ref(t.nodes[fn], 'Variable', key)
+    body = t.generator.body(t.doc, fn, t.nodes[fn])
+    assert f'{kind}[6] lv_Items;' in body
+    assert 'init_i <= 5' in body
+    assert f'lv_Items[init_i] = {initial};' in body
+
+
 def test_empty_default_is_not_an_illegal_whole_array_assignment():
     t, key, _ = setup_array(default='')
     fn = t.put('FunctionDef')

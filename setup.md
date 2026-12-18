@@ -19,7 +19,7 @@
 
 源码 ZIP 或 Git 克隆提供通用技能、工具和参考资料。安装 Python 3.12 后，从仓库根目录运行 `python tools/check-source-download.py --ui-language zh-CN`。基础自检使用随附的只读样本，随后可按需初始化你自己的项目。项目配置、虚拟环境、凭据和运行记录由各用户在本机建立。
 
-新增能力的调用和预期结果见[技能对话示例](wiki/guides/skill-conversations.md)。共享 CLI/MCP 按[接入指南](wiki/guides/shared-tools.md)重建独立 Python 环境并注册本机入口；模型分包需要本机 Harness/provider 配置。可选 Harness2 按[安装指南](wiki/guides/harness2.md)重建 Linux/WSL 环境。全局注册、模型实际连接、执行完成、静态检查、编辑器验收和游戏验收分别报告。
+[SC2 CLI/MCP](wiki/guides/shared-tools.md) · [Skills](wiki/guides/skill-conversations.md)
 
 1. 将本模板文件夹**复制或克隆**到项目位置。
 2. 如果已有 Components 格式的主模组，运行：
@@ -47,7 +47,7 @@ python tools/check-source-download.py --ui-language zh-CN
 python tools/check-source-download.py --ui-language zh-CN --release
 ```
 
-发布检查会运行文档检查、样本预览、Harness2 本地工单入口和有效命令卡审计。完整工具回归按需运行 `python tools/test-suite.py --ui-language zh-CN --scope tools`。真实编辑器、游戏和可选插件按各自的安装说明验证。记录 Python 版本、候选提交、运行结果，以及验证环境是否为独立机器。
+发布检查覆盖文档、样本预览和有效命令卡审计。
 
 
 ## 💬 与智能体对话示例

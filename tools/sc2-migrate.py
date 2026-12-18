@@ -32,7 +32,7 @@ def main(argv=None):
     parser.add_argument('--output',type=Path,help='Report directory or new package directory')
     parser.add_argument('--apply',action='store_true',help='Write the verified import transaction')
     parser.add_argument('--read-casc-assets',action='store_true',help='Explicitly read required official assets from local CASC')
-    parser.add_argument('--casc-dll',type=Path,help='Explicit CascLib DLL for asset reads')
+    parser.add_argument('--casc-dll',type=Path,help='Override the bundled native x64 CascLib.dll')
     parser.add_argument('--sc2-install-dir',type=Path,help='SC2 installation for explicit asset reads')
     parser.add_argument('--json',action='store_true',help='Print machine-readable JSON')
     args=parser.parse_args(argv)
@@ -42,10 +42,11 @@ def main(argv=None):
         with ExitStack() as stack:
             casc=None
             if args.read_casc_assets:
-                if args.command not in {'analyze','plan','export'} or not args.casc_dll or not args.sc2_install_dir:
-                    raise ValueError('Explicit asset reads require analyze/plan/export, --casc-dll and --sc2-install-dir')
+                if args.command not in {'analyze','plan','export'} or not args.sc2_install_dir:
+                    raise ValueError('Explicit asset reads require analyze/plan/export and --sc2-install-dir')
                 from sc2_official import probe, identity, cache_for_mods
-                from sc2_casc import CascProcess
+                from sc2_casc import CascProcess, native_dll
+                args.casc_dll=native_dll(args.casc_dll)
                 verified=probe(args.sc2_install_dir,args.casc_dll,60)
                 if verified['status']!='read_verified':
                     raise ValueError('CASC probe did not verify local reads')

@@ -98,6 +98,56 @@ def test_plan_set_appends_to_file_without_trailing_newline(tmp_path):
     assert changes[rel] == b"A=1\nC=3\n"
 
 
+def test_button_name_tooltip_and_binding_target_separate_tables(tmp_path):
+    path = "zhCN.SC2Data/LocalizedData/"
+    _write(tmp_path, "ComponentList.SC2Components",
+           b'<Components><DataComponent Type="text" Locale="zhCN">GameText</DataComponent></Components>')
+    original = b"Button/Name/ActivateStasisWard=Stasis\r\n"
+    _write(tmp_path, path + "ObjectStrings.txt", BOM + original)
+    _write(tmp_path, path + "GameStrings.txt", b"")
+    name = "Button/Name/ActivateStasisWard"
+    tooltip = "Button/Tooltip/ActivateStasisWard"
+    hotkey = "Button/Hotkey/ActivateStasisWard"
+    with pytest.raises(SC2Error) as err:
+        localization.plan_localization_set(tmp_path, {name: "Stasis"})
+    assert err.value.code == "LOCALIZATION_WRONG_TABLE"
+    moved = localization.plan_localization_set(tmp_path, {name: "Stasis"}, table="GameStrings", move_from="ObjectStrings")
+    assert moved[path + "ObjectStrings.txt"] == BOM
+    assert moved[path + "GameStrings.txt"] == name.encode() + b"=Stasis\n"
+    with pytest.raises(SC2Error) as err:
+        localization.plan_localization_set(tmp_path, {"CustomKey": "y"})
+    assert err.value.code == "LOCALIZATION_TABLE_REQUIRED"
+    _write(tmp_path, path + "GameStrings.txt", b"CustomKey=before\n")
+    changes = localization.plan_localization_set(tmp_path, {tooltip: "x=2", hotkey: "T /// T", "CustomKey": "y"})
+    assert changes[path + "GameHotkeys.txt"] == hotkey.encode() + b"=T /// T\n"
+    assert changes[path + "GameStrings.txt"] == b"CustomKey=y\n" + tooltip.encode() + b"=x=2\n"
+    assert localization.conventional_table("Conversation/Name/X") is None
+    assert localization.conventional_table("VoiceOver/Adept/Attack00") == "ConversationStrings"
+    assert localization.conventional_table("FunctionDef/Hint/ABC") == "TriggerStrings"
+
+
+def test_gui_param_value_writes_game_text_and_preserves_blank(tmp_path):
+    directory = "zhCN.SC2Data/LocalizedData/"
+    _write(tmp_path, directory + "GameStrings.txt", b"")
+    _write(tmp_path, directory + "TriggerStrings.txt", b"ParamDef/Name/lib_ABC_DEF=Label\n")
+    key = "Param/Value/lib_ABC_DEF"
+    assert localization.plan_localization_set(tmp_path, {key: ""}) == {
+        directory + "GameStrings.txt": key.encode() + b"=\n",
+    }
+
+
+def test_cross_table_audit_distinguishes_duplicates_and_conflicting_values():
+    local = {"ObjectStrings": {"Button/Name/A": "A", "Button/Tooltip/A": "Old",
+                               "Button/Hotkey/A": "T", "Conversation/Name/C": "Editor"},
+             "ConversationStrings": {"Conversation/Name/C": "Speaker"}}
+    effective = {"GameStrings": {"Button/Name/A": "A", "Button/Tooltip/A": "New"}}
+    problems = localization.table_findings(local, effective, {"Button/Name/A": {"unit slot 4"}})
+    assert {row["key"]: row["status"] for row in problems} == {
+        "Button/Name/A": "same-value", "Button/Tooltip/A": "different-values",
+        "Button/Hotkey/A": "wrong-table-only",
+    }
+
+
 def test_plan_set_rejects_duplicate_key(tmp_path):
     _fixture(tmp_path)
 

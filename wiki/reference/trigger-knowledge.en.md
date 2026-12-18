@@ -1,7 +1,7 @@
 # Trigger queries, dependencies and examples
 
 [中文](trigger-knowledge.md)
-<!-- translation-source: wiki/reference/trigger-knowledge.md; sha256: add8f51100b0818241dfffd8a61bca6486ed71b59c18011919b40b09e7271731 -->
+<!-- translation-source: wiki/reference/trigger-knowledge.md; sha256: c024c36e810711084469bd483aa5443fd53072908148691470d679d3afd9d338 -->
 
 This is the GUI-trigger query entry. Keep raw definitions, official cases and target availability separate: a reference hit does not prove loading. See [in-game dialogue cases](trigger-dialogue-examples.en.md) and [44 user scenarios](trigger-agent-dialogue-examples.en.md). There are 27 curated entries across 11 mechanisms; the seven original templates retain their own acceptance scope.
 
@@ -64,6 +64,8 @@ Global Variable declarations need Root/reachable Category Item registration. Loc
 
 Preserve an existing declaration's directory membership when updating it. In the observed B98370 case, registering the same library Trigger in both its Root and a Category's Item list generated duplicate globals and `e_expectedUnusedGlobalName`. Without an explicit `owner`, `sc2_trigger_write` preserves existing Category membership; a new top-level object still defaults to Root, and an existing Root reference missing its Library qualifier is still repaired. An explicit `owner` does not automatically move the object out of another directory. Layout validation rejects duplicate ownership rather than silently deleting user registrations. This check covers direct Root/Category Items within a library and does not replace full Editor compilation. See [writer and layout rules](../../integrations/sc2-editor-mcp/src/sc2_mcp/trigger_writer.py) and [membership regressions](../../integrations/sc2-editor-mcp/tests/test_trigger_membership_regression.py).
 
+Category Items inside a library also require an explicit `Library` attribute; they must not rely on inheriting the enclosing library. In the local B98370 load experiment, nine unqualified references were resolved as library zero and removed, affecting the parent category, globals, and triggers. Layout validation therefore rejects these references. Map-local categories may still omit Library. This rule is supported by load warnings, not by native save or runtime acceptance of the corrected source.
+
 When tool source changes after a long-lived MCP service starts, the on-disk version does not prove its imported functions were refreshed. Reload that service before using its write operations; use a fresh CLI process with the verified implementation in the meantime. Preserve the original transaction, source checks and Editor protection rather than creating another patch merely to change entry points.
 
 Target check adds these structural checks independently of missing external libraries, without exempting dependencies or deleting/copying nodes automatically. Rootless reference fragments do not imply global registration; ParamDef defaults are not owned execution instances. Inspect orphan calls/parameters before cleanup.
@@ -81,6 +83,8 @@ References remain reference_only; library closure does not migrate map objects, 
 Static tools justify only static validation passed. Editor reload/save and game scenario evidence are required for Editor accepted and packaged runtime passed.
 
 ## Editor behavior evidence boundary
+
+Local B98370 comparisons of multiline Custom Script nodes require preserving the native sample's opening newline, indentation relative to the XML nesting, and closing indentation. One script placed directly after the `ScriptCode` opening tag loaded but lost the start of its first function name during native generation. A popup script crashed during load; restoring native whitespace alone allowed it to load without changing its Galaxy statements. Offline generation does not prove the Editor will recover this XML formatting correctly. Two root-placement scripts subsequently showed the same line-prefix truncation. The source audit applies the repair to the four new nodes without claiming every inline ScriptCode node is invalid.
 
 Earlier claims that only GUI calls preserve mod libraries or event declarations must be adjacent lacked versioned minimal before/after evidence. Treat these as conservative handoff practices rather than universal linker/generator facts. GUI structures and references come from official Triggers/NativeLib.
 

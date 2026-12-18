@@ -1,11 +1,11 @@
 ---
 name: sc2-shared-tools
-description: Route SC2 tasks between existing workspace tools and the shared CLI/MCP for official assets, editor warnings, map shells, candidate transactions and bounded DeepSeek work.
+description: Choose local SC2 tools or the shared CLI and MCP for assets, maps and editor diagnostics.
 ---
 
 # Shared SC2 tools
 
-- Resource discovery, reverse references, impact and static Galaxy calls: use [sc2-graph](../sc2-graph/SKILL.md). CLI shortcut: `python tools/sc2-local.py --ui-language zh-CN graph --help`.
+For M3/M3A creation, assembly and visual verification, use [SC2 model workflows](../sc2-m3-modeling/SKILL.md). Combine sc2_assets_model_inspect with sc2_assets_resolve for referenced resources. Check appearance and runtime behavior separately.
 
 Load [project entry](../sc2-project-entry/SKILL.md). Read the [integration guide](../../wiki/guides/shared-tools.md) or its English link for setup, exact commands, JSON arguments and state ownership.
 
@@ -17,7 +17,7 @@ Open an explicit target with `writable=false` for investigation; the returned pr
 
 - Terrain, map expansion and scene composition: load [sc2-terrain-editing](../sc2-terrain-editing/SKILL.md) and use its current local tool contract for the explicit map. Mission-object wiring and GUI organization also load [sc2-map-triggers](../sc2-map-triggers/SKILL.md).
 - Official resources: load [sc2-official-assets](../sc2-official-assets/SKILL.md).
-- DeepSeek sub-tasks: load [sc2-deepseek-tasks](../sc2-deepseek-tasks/SKILL.md).
+- Resource discovery, reverse references, impact and static Galaxy calls: use [sc2-graph](../sc2-graph/SKILL.md). CLI shortcut: `python tools/sc2-local.py --ui-language zh-CN graph --help`.
 - Review candidates and source hashes before applying; use the existing domain validators on the actual output. Report the exact applicable lifecycle status; a connected tool, completed worker, static pass, Editor acceptance and packaged runtime result are separate evidence.
 
 For MPQ capability discrepancies, long candidate jobs, source identity diagnostics or interrupted submissions, follow [long-operation recovery](../../wiki/guides/shared-tools.md#长任务与来源诊断). Check the actual backend before reporting a missing capability.

@@ -5,6 +5,8 @@ description: Choose and verify StarCraft II validation for an explicit component
 
 # SC2 Tools & Validation
 
+Use `python tools/sc2.py rules --json` to discover checkers and required inputs. Run `check --rule ID` with the indicated inputs. Review results require interpretation and manual rules require external evidence. Keep scope checks for cross-cutting changes.
+
 ## User language
 
 Follow [the shared language policy](../../wiki/guides/agent-language.en.md). Read the personal preference only when needed; explicit user language wins, then a fixed preference, the user's natural language, and system language. Pass the chosen `--ui-language en` or `--ui-language zh-CN` to public tools. Keep skill IDs, commands, object IDs and lifecycle labels unchanged. UI language is independent of SC2 `--locale`; explain original technical references in the user's language. Do not create duplicate translated skills.
@@ -23,6 +25,8 @@ For project selection, use the [initialization guide](../../wiki/guides/project-
 
 ## Quick Decision Guide
 
+Compare Components or MPQ files with `diff-dep --semantic --baseline A --current B`. Review ordered changes, parse warnings and truncated results. After a rename, run `ref-check` against the backup before marking the mapping done. See [SC2 CLI](../../tools/README.en.md#dependency-conflicts-and-renames).
+
 | If you need to... | Run this command |
 |---|---|
 | **Verify target mod edits** | `python tools/test-suite.py [--mod-dir <path>] [--primary-only]` |
@@ -38,7 +42,7 @@ For project selection, use the [initialization guide](../../wiki/guides/project-
 | **Audit command cards** | `python tools/audit-actor-and-card-integrity.py` |
 | **Extract playtest errors & logs** | `python tools/extract-playtest-bugreport.py` |
 | **Check documentation links** | `python tools/check-doc-links.py` |
-| **Audit issue lifecycle labels/evidence** | `python tools/audit-issue-lifecycle.py` |
+| **Audit issue lifecycle labels/evidence** | `python tools/sc2.py issues` |
 
 ## Focused readback
 
@@ -77,7 +81,11 @@ Starts from the actual target and recursively follows registered dependency meta
 Queries and read-only checks accept MPQ components and Components directories through the shared reader. Preserve original archive/member provenance; ordinary queries do not convert the source. Editing, deployment and string `--fill` require a Components directory. Use explicit conversion commands from the [archive guide](../../tools/README.md#打包组件与格式转换): preview first, add `--apply` for writes; `--in-place` retains a verified backup, and `restore` retains the displaced version. Test conversions on disposable copies.
 
 ### `audit-actor-and-card-integrity.py`
-Use `--mode quick` for local XML checks on slot collisions and attack button displacement. Use `--mode effective` for inherited cards and dependency-backed observations. Add `--json` to either mode for structured output. Follow [sc2-catalog-xml](../sc2-catalog-xml/SKILL.md#production--command-card-workflow) for a focused command-card diagnosis.
+Use `--mode quick` for local XML checks on empty pages, coordinate-only additions, cleared Undefined buttons, slot collisions and attack button displacement. Malformed entries fail the default audit. Use `--mode effective` for inherited cards and dependency-backed observations. Add `--json` to either mode for structured output.
+
+In effective mode, check component errors, dependency coverage and each collision's reason. `confirmed_conflict` means distinct mounted, declared commands with no resolved Show gate or recognized state distinction. Check native slot reasons before editing. Attack/search and queue/construction cancel are shared layouts. Progress rally during merge, competing spell cancels and cancel/burrow priority need runtime evidence. Verify the active command, cancellation and restoration on the same slot. It returns exit code 1 even without `--strict`. Native state can still determine the displayed command. `needs_runtime` also fails under `--strict`. `intentional_overlap` identifies a recognized pattern, without proving the reverse transition works. Keep the audit result and the observed client outcome separate.
+
+Follow [the Catalog workflow](../sc2-catalog-xml/SKILL.md#production--command-card-workflow) and [command-card evidence requirements](../../wiki/guides/offline-testing.en.md#command-card-evidence).
 
 ### `audit-gamestrings-anchors.py`
 Checks active catalog `Name`/`Tooltip`/`Description` string references against `GameStrings.txt`. Use `--fill` to restore missing keys from `ObjectStrings.txt` after an Editor save.
@@ -110,6 +118,23 @@ If a patch helper or tool reports `os error 206` or string replacement errors:
 
 ## Target selection and evidence
 
+For commands and transformations, separate order acceptance, resulting state and visible UI. Use the [runtime evidence checklist](../../wiki/guides/offline-testing.md#实机证据边界). Leave a user-controlled test window untouched until the user hands it back.
+
+For [isolated test maps](../sc2-map-triggers/references/gui-first.md#test-maps), Custom Script may drive inputs and collect results without separate approval. Identify which calls belong to the test, which production GUI or data path actually ran, and what was observed. Before delivery, verify that the clean candidate excludes the driver and still matches the tested implementation. A scripted simulation alone cannot validate its production replacement.
+
+### Multi-item delivery
+
+Keep a short working list keyed to the user's requests. Apply corrections to the relevant item. On “continue”, recover pending work and the last valid evidence, then finish authorized steps. Recheck only evidence invalidated by changed inputs. A new finding can justify reassessment of a deferred item. It does not reinstate permission to perform a cancelled action.
+
+For each item, distinguish these facts. Group identical outcomes in the reply.
+
+- **Candidate** — identify the isolated copy and what changed there.
+- **Source** — read back the requested change in the configured editable component. A passing candidate alone leaves integration open.
+- **Deployment** — for a workspace copy, verify the deployed target against the intended members. For in-place edits, report the actual edited source and mark any separate deployment as inapplicable unless required.
+- **Acceptance** — match observations to the requested scenario and artifact. Keep the existing [issue stages](../../docs/agents/issue-tracker.en.md) and report gaps or blockers alongside the affected item. A focused source readback can satisfy a source-only request.
+
+For injected navigation or setup, apply [command card evidence](../../wiki/guides/offline-testing.en.md#command-card-evidence). Use the [archived scenario checks](../../docs/agents/retrospective.en.md#scenario-checks) when revising these workflows.
+
 ### Targeted Static Checks (PowerShell)
 ```powershell
 python tools/test-suite.py
@@ -124,14 +149,14 @@ These commands use the configured source. For a one-off component, add `--mod-di
 - `test-suite.py` accepts `--mod-dir` and otherwise resolves the configured `project.primary_mod`; `SC2_MODS_PATH` and sibling-layout discovery only supply candidate roots. With no configured project name it fails closed instead of guessing an AeonOfIhanrii target. It passes the resolved absolute target to every mod-aware subtool.
 - Dependency content validation follows `validation.include_dependencies` and `validation.exclude_mods` in `agent-config.json`, with the documented command-line overrides. Read the printed target and selected scope; do not assume all dependencies are scanned. Localization and command-card audits remain primary-Mod scoped because naive per-dependency localization checks do not model inherited strings.
 - The suite now fails when no target mod exists, and `validate-mod.py` reports scanned file counts. Still confirm the printed target is the intended component directory.
-- Command-card slot collisions that may be gated by dependency requirements are non-fatal candidates by default; inspect them with `audit-actor-and-card-integrity.py --strict` before a focused command-card handoff.
+- Use [the command-card audit](#audit-actor-and-card-integritypy) for affected forms. Classify findings by mode and reason before deciding whether to change a layout.
 - Do not present a zero-exit run as Editor or packaged-runtime acceptance — the suite remains a static rule set.
 
 ### Issue Lifecycle & Feedback
 
 Follow the [feedback workflow](../../wiki/implementation/testing-feedback-workflow.md) for gates and evidence, and the [handoff checklist](../../wiki/guides/editor-handoff.md) for Editor/game steps. Ledger checks take `--target` for the actual component, or explicit `--ledger` (mutually exclusive). Missing project ledgers skip; explicit missing ledger files fail. Verify the log source path before extraction.
 
-When resuming a cross-session acceptance task, read the active issue's `Resume Checkpoint` before rebuilding or launching. Compare the candidate's relevant members and dependencies with the saved evidence. Carry forward matching scenarios, recheck affected ones, and record the next required test or exact launch blocker. Use the [issue tracking workflow](../../docs/agents/issue-tracker.en.md) for the optional field.
+Use `python tools/sc2.py record --query KEY` for source lines and `python tools/sc2.py issues --issue ISSUE-056` for one exact ID. Keep full ledger checks for project-wide acceptance. When resuming a cross-session acceptance task, read the active issue's `Resume Checkpoint` before rebuilding or launching. Compare the candidate's relevant members and dependencies with the saved evidence. Carry forward matching scenarios, recheck affected ones, and record the next required test or exact launch blocker. Use the [issue tracking workflow](../../docs/agents/issue-tracker.en.md) for the optional field.
 
 ### Source Caveats (from `source-caveats.md`)
 - **Localization tool:** Use the existing `audit-gamestrings-anchors.py`; documentation tool references are checked automatically by `check-doc-links.py` so removed legacy commands do not reappear unnoticed.
@@ -139,16 +164,12 @@ When resuming a cross-session acceptance task, read the active issue's `Resume C
 
 ## Offline-first routing
 
-<!-- eval:generation-errors -->
 Follow [offline testing](../../wiki/guides/offline-testing.md) for packaging, runtime evidence and generator failures. Default to offline generation, checks and task-required runtime acceptance. For `trigger_generation_unsupported`, confirm the file, node and active definition, then attempt an evidence-backed generator extension with a minimal failing regression. Validate the affected project and existing project fixtures before resuming offline generation and acceptance. Keep dependency, reference, source and environment failures in their own diagnostic phase. If evidence is insufficient, the repair remains blocked, or a native sample is required, record the concrete blocker and use the Editor handoff for that step; return to offline work once the gap is resolved. Explicit native requests and specific Editor acceptance may go directly to the handoff. Its controller order is `agent-desktop` → `computer-use`, with no desktop step after sufficient offline acceptance.
-<!-- /eval:generation-errors -->
 
 For a packaged UI scenario, declare its button IDs and expected icons, standalone icons and layouts through `ui_requirements`. Resolve reported members before runtime. Use the [handoff evidence format](../../wiki/guides/offline-testing.md#验收记录) when reporting the exact component tested, observed player action and outcome, and remaining acceptance steps.
 
-<!-- eval:probe-recovery -->
 - After fixing a dependency or editable source for a failed build, regenerate and validate the affected candidate against the new input fingerprints.
 - If only launch was blocked and `resume_available` is true, use `sc2_probe_run` with the original `probe_id` once the launch environment is ready and the source, active dependencies, build manifest and archive still match. If any identity changed or the tool reports stale inputs, prepare and validate a fresh candidate.
 - When the run has already started, collect its evidence with `sc2_probe_result` using the original `probe_id`. Read the reported phase, error code and reason before selecting a recovery action.
-<!-- /eval:probe-recovery -->
 
 For reward grants or command effects, record actual counts with the [gameplay probe](../../wiki/guides/offline-testing.md#玩法断言) and report the resulting assertion scope.

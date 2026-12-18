@@ -54,6 +54,8 @@
 
 ## 近期更新
 
+- **智能体任务入口**：选择项目后，运行 `python tools/sc2.py start --query GUI --limit 2 --json --ui-language zh-CN` 核对当前源码、问题记录和检查建议。用 `python tools/sc2.py rules --json --ui-language zh-CN` 查看可执行的检查规则。[命令指南](tools/README.md)
+- **触发器与物编**：正式地图和模组优先使用物编，其余逻辑通过可编辑的 GUI 触发器实现。[GUI 审计](wiki/guides/trigger-author.md)覆盖源码和生成结果。[临时副本管理](docs/agents/project-data.md)提供任务目录、保留和回收流程。
 - **GUI 离线生成**扩展了控制流、数组初始化、部分结构体、带参数的线程动作与字面 Bank 预载。新增的只读覆盖扫描可定位目标地图、模组及其活动依赖中各声明的首个失败点。 [触发器工具链](wiki/guides/trigger-pipeline.md)
 - **离线构建**按目标解析并登记 Mods、Campaigns、官方缓存与游戏安装位置。构建会记录输入和工具能力指纹，依赖或工具变化后需要重新生成。 [项目隔离与接入](wiki/guides/trigger-pipeline.md#新模组接入与多项目隔离)
 - **B98370 隔离样例**记录了原生保存、重开及离线打包运行结果。需要在游戏中继续加载或发送已授权指令时，可按指南校验窗口焦点与可见文字。 [样例证据](wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) · [离线测试指南](wiki/guides/offline-testing.md)
@@ -89,7 +91,7 @@
 | 天赋清单导出 | 探测 UserData 与静态 GUI 注册，按项目映射导出双语 Excel，解析说明基础数值 | 模组路径、字段与品质映射；Excel 导出需要 openpyxl | 回读工作簿并报告缺失、歧义和未解析项；运行时加成另验 |
 | 检查、部署与项目资料 | 静态校验、日志排错、部署预览及授权部署，维护设计与问题账本 | 明确目标、检查范围或复现材料 | 分别记录静态检查、按需编辑器验收与实际游戏结果 |
 
-基础工作流使用本地规则、技能和 Python 工具。共享 CLI/MCP、模型分包及 Harness2 是可选扩展，分别需要本机环境和连接配置；未安装时仍可使用不依赖它们的功能。
+本地 Python 工具可独立运行。需要共享能力时见 [SC2 CLI/MCP](wiki/guides/shared-tools.md)。
 
 数据查询会说明本地覆盖、继承和依赖来源；静态解析无法确定的合并规则或缺失依赖会单独列出。升级、行为和触发器还可能在运行时改变数值，游戏内最终表现需要实际验证。预览图用于检查布局和数据，实际画面与寻路以编辑器和游戏观察为准。
 
@@ -108,7 +110,7 @@
 | 开发文字与锚点 | `sc2-localization` |
 | 校验部署／编辑器交接 | `sc2-tools-validation`／`sc2-editor-handoff` |
 | 地形／单位迁移／官方素材 | `sc2-terrain-editing`／`sc2-unit-migration`／`sc2-official-assets` |
-| 共享工具／受限模型分包 | `sc2-shared-tools`／`sc2-deepseek-tasks` |
+| CLI/MCP | `sc2-shared-tools` |
 | 图标制作与小图审查 | [sc2-icon-art](skills/sc2-icon-art/SKILL.md) |
 | 肉鸽机制与恢复审计 | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) |
 | 双语天赋 Excel 导出 | [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
@@ -156,8 +158,7 @@ Git 分发通用规则、技能、源码、测试和参考资料；`projects/`�
 | 地形操作与单位迁移 | [地形指南](wiki/guides/sc2-terrain-editing.md)、[迁移指南](wiki/guides/unit-migration.md) |
 | 离线构建与自动游戏验收 | [离线测试指南](wiki/guides/offline-testing.md) |
 | GUI 生成覆盖、依赖上下文与失败诊断 | [触发器工具链](wiki/guides/trigger-pipeline.md) |
-| 共享 CLI/MCP 与模型分包 | [本机安装、配置、诊断和注册](wiki/guides/shared-tools.md) |
-| Harness2 实验与技能优化 | [Linux/WSL 安装、基线、复核及恢复](wiki/guides/harness2.md)；实际运行消耗模型额度 |
+| CLI/MCP | [SC2 CLI/MCP](wiki/guides/shared-tools.md) |
 
 按修改范围选择检查，命令均从工作区根目录运行：
 

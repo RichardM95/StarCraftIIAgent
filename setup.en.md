@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 16c0ab2980bbf436837b15f4d24aa72ae4f819ede3497afc4efcc993d00e3598 -->
+<!-- translation-source: setup.md; sha256: f9c3f6b105a26cbe71add80a66d7d778733358e12e3fcf50f1af35d9a83f5f77 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -9,7 +9,7 @@
 
 The source ZIP and Git clone include the skills, tools and reference data. With Python 3.12 installed, run `python tools/check-source-download.py --ui-language en` from the workspace root. The basic check uses a bundled read-only sample. Create project configuration, environments and credentials locally when you need them.
 
-See [skill conversations](wiki/guides/skill-conversations.en.md) for new capabilities and expected evidence. Rebuild shared CLI/MCP environments and register local entries using [shared-tool setup](wiki/guides/shared-tools.en.md); delegation additionally needs your local Harness/provider configuration. Optional [Harness2 setup](wiki/guides/harness2.en.md) rebuilds Linux/WSL dependencies. Registration, actual model connectivity, execution, static checks, Editor acceptance and runtime acceptance are separate results.
+[SC2 CLI/MCP](wiki/guides/shared-tools.en.md) · [Skills](wiki/guides/skill-conversations.en.md)
 
 1. Make Python and the installed SC2 Editor available for their respective operations; use a host with local workspace/tool access. Read AGENTS.md, wiki/index.md and skills/sc2-project-entry/SKILL.md.
 2. Choose [UI language](wiki/guides/agent-language.en.md). `python tools/agent-language.py --set en` saves English; --set zh-CN fixes Chinese; --set auto restores automatic selection. UI language never changes SC2 --locale.
@@ -27,7 +27,7 @@ python tools/check-source-download.py --ui-language en
 python tools/check-source-download.py --ui-language en --release
 ```
 
-The release check exercises documentation, sample preview, local Harness2 ticket handling and effective command-card inspection. For the full tool suite, run `python tools/test-suite.py --ui-language en --scope tools` when applicable. Use the relevant installation guide to test the Editor, game and optional integrations. Record the Python version, candidate commit, results and whether the test ran on a separate machine.
+Release checks cover documentation, sample previews and effective command cards.
 
 ## Copyable conversations
 

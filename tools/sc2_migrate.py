@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
 from collections import Counter, defaultdict, deque
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
@@ -16,9 +17,14 @@ from sc2_migrate_catalog import (Catalog, encode_node, render_node, digest, fami
                                 tokens_from, default_types)
 from sc2_migrate_links import actor_reference_tokens, links, TEXT_REF, text_data_links, ASSET
 
+_INTEGRATION_SOURCE = str(Path(__file__).resolve().parents[1] / 'integrations/sc2-editor-mcp/src')
+if _INTEGRATION_SOURCE not in sys.path:
+    sys.path.insert(0, _INTEGRATION_SOURCE)
+from sc2_mcp.localization import TABLE_NAMES, conventional_table
+
 VERSION = 1
-TEXT_FILES = ('GameStrings.txt', 'ObjectStrings.txt', 'GameHotkeys.txt')
-TEXT_PARTS = ('Name', 'Tooltip', 'EditorPrefix', 'EditorSuffix', 'Hotkey')
+TEXT_FILES = tuple(f'{table}.txt' for table in TABLE_NAMES)
+TEXT_PARTS = ('Name', 'Tooltip', 'EditorPrefix', 'EditorSuffix', 'EditorDescription', 'Hotkey')
 PRESERVE_IDS = 'preserve-unless-conflict'
 ACTOR_EVENT_SOURCES = {'Unit','Abil','Effect','Behavior','Weapon'}
 GLOBAL_FAMILIES = {'Race','Campaign','Commander','GameUI','Config','ScoreValue','ScoreResult'}
@@ -498,8 +504,14 @@ class Context:
             if tag=='BehaviorArray' and link in omitted['behaviors']:
                 continue
             if tag=='CardLayouts':
-                child['children'] = [button for button in child.get('children',())
+                original_entries = child.get('children', [])
+                child['children'] = [button for button in original_entries
                                      if not self._omitted_layout_button(button)]
+                # Later pages already carry their resolved array indices.
+                if original_entries and not child['children'] and (
+                    not attrs or (child.get('_implicit_page_index') and set(attrs) == {'index'})
+                ):
+                    continue
             children.append(child)
         node['children'] = children
         if node!=original:
@@ -957,11 +969,24 @@ def closure(context, root, target, prefix, *, casc=None, max_objects=2000, prese
             continue
         seen.add(key)
         found = False
-        for locale,name,value in context.text_index.get(key,[]):
-            found = True
+        records = context.text_index.get(key, [])
+        purpose = conventional_table(key)
+        destination = purpose + '.txt' if purpose else None
+        correct = {locale for locale, name, _ in records if name == destination}
+        routed = {}
+        for locale, name, value in records:
             if value.get('conflicting_values'):
                 issues.append({'code':'ambiguous_text_value','key':key,'locale':locale,
                                'file':value['file'],'values':value['conflicting_values']})
+            if locale in correct and name != destination:
+                continue
+            slot = (locale, destination or name)
+            if slot in routed and routed[slot]['value'] != value['value']:
+                issues.append({'code': 'ambiguous_text_table_value', 'key': key, 'locale': locale, 'file': slot[1]})
+                continue
+            routed[slot] = value
+        for (locale, name), value in routed.items():
+            found = True
             texts[locale + ':' + name + ':' + key] = {**value,'origin_file':value['file'],
                                                      'locale':locale,'file':name,'key':key}
             text_pending.extend(TEXT_REF.findall(value['value']))

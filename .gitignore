@@ -3,6 +3,7 @@ publish/
 .runtime/
 .workspace-recovery/
 /pytest-of-*/
+/integrations/sc2-editor-mcp/pytest-of-*/
 /.codegraph/
 
 # 本地缓存与临时文件
@@ -65,6 +66,9 @@ _temp/
 
 # 本机地图、模组副本与运行日志；通用 tests/fixtures/ 仍正常跟踪
 /editor-tests/
+# Project-specific builds, diagnostics and acceptance evidence stay local.
+/artifacts/
+/build/
 /.SC2Mod/
 /casc.log
 
@@ -98,10 +102,11 @@ pip-install-*/
 pip-modern-metadata-*/
 pip-unpack-*/
 
-# Harness2 local Linux environment, credentials and experiment output
-integrations/harness2/.venv-linux/
-integrations/harness2/runs/
-integrations/harness2/dependencies/*/
+# Keep legacy local credentials and run data private across upgrades.
+/integrations/harness2/.venv-linux/
+/integrations/harness2/runs/
+/integrations/harness2/dependencies/*/
+
 # Node dependencies at any depth; keep manifests and lockfiles tracked
 node_modules/
 integrations/galaxy-frontend/dist/

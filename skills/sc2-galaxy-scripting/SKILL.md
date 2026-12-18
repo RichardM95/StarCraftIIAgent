@@ -7,10 +7,12 @@ description: StarCraft II Galaxy scripting rules and gotchas for the selected pr
 
 Use [sc2-graph](../sc2-graph/SKILL.md) for definitions, reads, writes and static callers. Follow generated evidence back to editable GUI or handwritten source.
 
+[Isolated test maps](../sc2-map-triggers/references/gui-first.md#test-maps) may use Custom Script directly without separate user instructions. Keep it in test-map source. For production maps, mods and their candidates, inspect scripts for diagnosis and implement changes using [Catalog data and editable GUI](../sc2-map-triggers/references/gui-first.md).
+
 ## When to Use
 
 Load this skill when the task involves Galaxy script (`.galaxy` files): writing trigger actions, bank persistence, dialog/UI code, unit events, or any custom script block. Also load when debugging "function not found", parse errors, or linker drops.
-Do not select standalone Galaxy for a new trigger merely because SC2 compiles GUI triggers to Galaxy. Follow `sc2-map-triggers` for GUI-first authoring; use this skill for an explicitly requested Galaxy implementation, existing script maintenance, or a necessary embedded Custom Script block.
+SC2 compiles GUI to Galaxy. Trace that output as read-only evidence and edit the owning data or GUI source by default.
 
 This skill is the **Galaxy router**. It owns project compatibility policy, source-of-truth rules, modular script boundaries, and deployment. For deep Galaxy API work (specific native calls, subsystem APIs, struct/enum references), route to the appropriate `galaxy-*` sub-skill under `skills/galaxy/` after loading this skill.
 
@@ -52,11 +54,11 @@ For embedded ScriptCode, copy the structure/indentation of an Editor-saved block
 
 ## Existing Script Includes
 
-For maintenance of existing Galaxy, inspect the target library and its saved Custom Script/include declarations first. Preserve include order and verify generated output after an Editor save; edit the hand-authored entry, not the generated wrapper. If a feature has migrated to GUI, maintain that GUI source rather than recreating its old external script. New standalone scripts require the implementation choice described above.
+When diagnosing existing Galaxy or editing test-map scripts, inspect the target library and its saved Custom Script/include declarations first. Preserve include order and verify generated output after an Editor save; edit the hand-authored entry, not the generated wrapper. If a feature has migrated to GUI, maintain that GUI source rather than recreating its old external script. New standalone scripts require the implementation choice described above.
 
-## Map-to-Mod Calls Must Use GUI Actions
+## Production maps call mod GUI actions
 
-Define exported GUI actions in the mod and call them from map triggers. This is the conservative workspace wiring practice; verify actual generated output. The universal linker claim lacks a versioned reproduction; see [evidence scope](../../wiki/reference/trigger-knowledge.md#编辑器行为的证据范围).
+Define exported GUI actions in the mod and call them from production map triggers. This is the conservative workspace wiring practice; verify actual generated output. The universal linker claim lacks a versioned reproduction; see [evidence scope](../../wiki/reference/trigger-knowledge.md#编辑器行为的证据范围).
 
 ## Project identity and error triage
 

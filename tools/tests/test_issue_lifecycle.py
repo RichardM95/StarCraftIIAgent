@@ -45,6 +45,17 @@ class LifecycleTests(unittest.TestCase):
         fields.update(overrides)
         self.ledger.write_text('### ISSUE-001: Probe\n' + ''.join(f'- **{k}:** {v}\n' for k, v in fields.items()), encoding='utf-8')
 
+    def test_named_issues_are_separate_even_with_fullwidth_colon(self):
+        self.issue("reported")
+        with self.ledger.open("a", encoding="utf-8") as out:
+            out.write("### ISSUE-KRG-TEST：测试\n- **Status:** reported\n")
+        result, output = self.run_audit("--ledger", self.ledger)
+        self.assertEqual(result, 1)
+        self.assertIn("ISSUE-KRG-TEST", output)
+        self.assertNotIn("ISSUE-001", output)
+        self.assertEqual(self.run_audit("--ledger", self.ledger, "--issue", "ISSUE-001")[0], 0)
+        self.assertEqual(self.run_audit("--ledger", self.ledger, "--issue", "ISSUE-00")[0], 1)
+
     def test_six_gates_and_each_required_evidence_field(self):
         for stage in AUDIT.STAGES:
             with self.subTest(stage=stage):

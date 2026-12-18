@@ -1,18 +1,28 @@
 # Official CASC dependency cache
 
 [中文](official-casc-cache.md)
-<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: ba98f94aa0ee29829fff18141283d67707a0985af4d36c5239536fa049ab7185 -->
+<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: 74fb966318f0a261588765e0213db95df69392ac55d81791662ffb7d9e2f1a3b -->
 
-[sc2-official-cache.py](../../tools/sc2-official-cache.py) opens CASC only for explicit probe/sync. Dependencies, GUI, Catalog and preflight consume published caches without loading CascLib, extracting or networking. Local MPQ components use StormLib; see [archives](../../tools/README.en.md#packed-components-and-conversion). No command implicitly rewrites project configuration, game or mod.
+[sc2-official-cache.py](../../tools/sc2-official-cache.py) opens CASC only for explicit probe, extract or sync. Dependencies, GUI, Catalog and preflight consume published caches without loading CascLib, extracting or networking. Local MPQ components use StormLib; see [archives](../../tools/README.en.md#packed-components-and-conversion). No command implicitly rewrites project configuration, game or mod.
+
+## Extract one official asset
+
+Resolve the provider and virtual path from a Button or other asset reference. Choose a new file in an existing local directory outside the installation.
+
+```powershell
+python tools/sc2-official-cache.py extract --asset mods/liberty.sc2mod/base.sc2assets/assets/textures/btn-ability-protoss-shieldbattery-color.dds --output GuardianShield.dds --ui-language en
+```
+
+After probing, extract reads the exact virtual file, rechecks build identity and reports the output, build and DLL and asset hashes. It does not overwrite files or populate the dependency cache. For batches, `sc2_assets_casc_extract` uses a separate managed backend. Its DLL is incompatible with this native adapter. For sandbox error 2, check paths, access and build before an authorized retry.
 
 ## Probe and synchronization
 
-Installation defaults to config; explicitly supply the DLL. Other installations need --sc2-install-dir and target-appropriate --mods-dir.
+Use the configured installation and bundled native x64 `tools/vendor/casclib/CascLib.dll` by default. Verify its pinned hash before loading. Use `--casc-dll` only for an explicit compatible override. Other installations need --sc2-install-dir and target-appropriate --mods-dir.
 
 ```text
-python tools/sc2-official-cache.py --ui-language en probe --casc-dll "<CascLib.dll>"
-python tools/sc2-official-cache.py --ui-language en sync --target "<Components>" --casc-dll "<CascLib.dll>"
-python tools/sc2-official-cache.py --ui-language en sync --target "<Components>" --casc-dll "<CascLib.dll>" --apply
+python tools/sc2-official-cache.py --ui-language en probe
+python tools/sc2-official-cache.py --ui-language en sync --target "<Components>"
+python tools/sc2-official-cache.py --ui-language en sync --target "<Components>" --apply
 ```
 
 probe returns diagnostic JSON for layout, unique active build, DLL architecture/hash/exports/charset and parsed XML samples. read_verified requires storage opening and complete metadata/definition reads/parsing, not complete dependencies. Native calls run in isolated children (60-second default, --timeout override); crash/timeout become diagnostics and child handles are released/reclaimed. Error code 2 alone does not prove game corruption.
@@ -30,7 +40,7 @@ Verify paths/build/hashes/XML/registration/GameData closure before staged public
 `unresolved dependency` or `[engine/network]` means the tool has not resolved a declaration; it does not establish that the game installation lacks the component. Built-in campaign components may reside in CASC without unpacked directories. For example, the locally verified SC2 `5.0.17.98370` engine registers `campaigns/swarmstory.sc2campaign` → `campaigns/swarm.sc2campaign`; a cache that omits the former also blocks strict initialization.
 
 1. Preserve the raw declaration and inspect the target installation/build, engine registration and matching cache inventory. A `bnet:` prefix alone does not establish a custom network dependency, and a `Campaigns/` path alone does not establish an official component. Distinguish cache coverage, read failures and genuinely missing custom dependencies.
-2. For confirmed official sources, explicitly run the probe and sync preview above with the user's current `--target`, `--sc2-install-dir` and a compatible `--casc-dll`. A failed initialization may leave the previous project selected; default config must not substitute for this target. DLL bitness must match the Python running the tool.
+2. For confirmed official sources, explicitly run the probe and sync preview above with the user's current `--target` and `--sc2-install-dir`. A failed initialization may leave the previous project selected; default config must not substitute for this target. DLL bitness must match the Python running the tool.
 3. For native read failures, check bitness, interfaces and access permissions first. Sandboxed `CascOpenStorage ... failed: 2` does not prove missing game files. With evidence of restricted access, use the permission workflow to retry the same read-only probe and explain the actual restriction. Use an available compatible local DLL rather than another machine's absolute path as a default.
 4. Once the preview confirms sources, paths and completeness, publish with `sync --apply`, then rerun the original strict initialization and `validate-agent-config.py`. This restores tool cache coverage without asking the user to unpack, copy or reinstall official components.
 5. If gaps remain, report the evidence still unconfirmed and whether configuration was written. Use `--allow-incomplete` only after the user explicitly accepts that state. Cache coverage gaps alone do not justify recommending a validation bypass or declaring game dependencies missing.

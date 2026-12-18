@@ -8,7 +8,8 @@ from . import archives
 from .agent_bridge import project_runtime
 from .errors import SC2Error
 from .storage import digest, guard_absolute_path, write_json
-from .trigger_pipeline import check_build, controlled_files, target_for
+from .trigger_pipeline import _check_manifest, controlled_files, target_for
+from runtime_storage import discard_stage, output_directory, use_build
 
 
 def merge_bank_preloads(path, requested):
@@ -38,18 +39,35 @@ def package_build(service,project_id,build_id,installation=None,product="s2_cn")
     if not re.fullmatch('[0-9a-f]{32}',build_id):raise SC2Error('galaxy_build_invalid','invalid build ID')
     runtime=getattr(service,'runtime_root',None) or project_runtime(root)
     folder=guard_absolute_path(runtime/'galaxy-builds'/build_id)
+    with use_build(root, folder):
+        return _package(service, project_id, build_id, installation, product, record, root, folder)
+
+
+def _package(service, project_id, build_id, installation, product, record, root, folder):
+    runtime = folder.parent.parent
     manifest=json.loads((folder/'manifest.json').read_text('utf-8'))
     marker=manifest.get('runtime_marker')
     if not marker or not re.fullmatch('GUI_OFFLINE_EXEC_[0-9a-f]{12}',marker):
         raise SC2Error('offline_runtime_proof_required','generate with runtime_probe=true before packaging')
     if manifest.get('native_supplements') and not manifest.get('compile_only_files'):
         raise SC2Error('offline_legacy_native_context','regenerate: legacy build emits GUI-derived native declarations at runtime')
-    checked=check_build(service,project_id,build_id)
+    checked=_check_manifest(service, project_id, record, root, folder/'manifest.json')
     if checked['status']!='static validation passed':
         raise SC2Error('offline_compile_failed','build has compiler errors',diagnostics=checked['diagnostics'])
     if root.suffix.lower()!='.sc2map':raise SC2Error('offline_map_required','runtime artifact requires an explicit map shell')
     output=guard_absolute_path(runtime/'galaxy-runtime'/uuid.uuid4().hex[:12])
     if output.is_relative_to(root):raise SC2Error('unsafe_build_root','runtime package must be outside source')
+    deferred = bool(manifest.get('runtime_smoke'))
+    with output_directory(root, output, build_id=build_id, defer=deferred):
+        result = _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker)
+        if not deferred:
+            discard_stage(output/'assembly')
+        return result
+
+
+def _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker):
+    from .dependencies import decode_declarations
+    from .shell import header_dependencies
     assembly=output/'assembly';assembly.mkdir(parents=True,exist_ok=False)
     entries,_=archives._collect_export_members(root)
     source_hashes={};excluded=[]

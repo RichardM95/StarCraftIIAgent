@@ -17,17 +17,13 @@ RELEASE_FILES = {
     "Attack-wave skill": (
         f"{WAVE_SCRIPTS}/wrap_attack_wave_counts.py",
         f"{WAVE_SCRIPTS}/scale_attack_wave_modifier_inputs.py",
+        "tools/verify_attack_wave_modifier_scaling.py",
+        "tools/repair_duplicate_trigger_ids.py",
+        "tools/sc2.py",
+        "tools/sc2_diagnostics.py",
+        "tools/sc2_ledger.py",
         f"{WAVE_SCRIPTS}/convert_custom_ai_to_gui.py",
         WAVE_SAMPLE,
-    ),
-    "Harness2 sc2-judgment": (
-        "tools/harness2_sc2_judgment.py",
-        "docs/agents/sc2-routing-cases.json",
-        "docs/agents/sc2-planning-blind-cases.json",
-        "docs/agents/sc2-planning-transfer-cases.json",
-        "docs/agents/sc2-recovery-cases.json",
-        "docs/agents/sc2-judgment.en.json",
-        "tools/tests/test_harness2_sc2_judgment.py",
     ),
     "Effective command-card audit": (
         "tools/sc2_command_cards.py",
@@ -47,25 +43,8 @@ def invoke(*args, language="en"):
 
 
 def check_release_commands(language):
-    for path in RELEASE_FILES["Harness2 sc2-judgment"]:
-        if path.endswith(".json"):
-            fixture = json.loads((ROOT / path).read_text(encoding="utf-8-sig"))
-            if not fixture:
-                raise ValueError(f"Harness2 fixture is empty: {path}")
-    for name in ("scale_attack_wave_modifier_inputs.py", "convert_custom_ai_to_gui.py"):
-        invoke(f"{WAVE_SCRIPTS}/{name}", "--help")
-    judgment = ("tools/harness2.py", "sc2-judgment")
-    packet = json.loads(invoke(*judgment, language=language))
-    if not any(case.startswith("planning_") for case in packet["cases"]):
-        raise ValueError("Harness2 did not load the bundled planning cases.")
     with TemporaryDirectory(prefix="sc2-release-") as scratch:
         directory = Path(scratch)
-        for mode in ("route", "recovery"):
-            baseline = directory / f"{mode}.json"
-            invoke(*judgment, f"--{mode}-baseline", str(baseline), language=language)
-            if not all(json.loads(baseline.read_text(encoding="utf-8")).values()):
-                raise ValueError(f"Harness2 did not load the {mode} rules.")
-
         component = directory / "Example.SC2Mod"
         data = component / "Base.SC2Data" / "GameData"
         data.mkdir(parents=True)
@@ -112,7 +91,7 @@ def main():
         print(preview, end="")
         if args.release:
             check_release_commands(language)
-            print(tr("Harness2 and effective command-card release checks passed."))
+            print(tr("Effective command-card release checks passed."))
     except (OSError, ValueError, KeyError, IndexError) as error:
         print(error, file=sys.stderr)
         return 1

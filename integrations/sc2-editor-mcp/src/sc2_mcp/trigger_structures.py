@@ -19,9 +19,15 @@ def prepare(gen):
             md, mk, member = gen.resolve(ref, d, key)
             vt = member.find('VariableType')
             kind = vt.find('Type').get('Value') if vt is not None and vt.find('Type') is not None else None
-            if (mk[1] != 'Variable' or kind not in {'int', 'fixed', 'bool', 'unit', 'point'}
+            if kind == 'preset' and vt.find('TypeElement') is not None:
+                _, pk, preset = gen.resolve(vt.find('TypeElement'), md, mk)
+                if (pk[1] == 'Preset' and preset.find('PresetInteger') is not None
+                        and preset.find('BaseType') is not None and preset.find('BaseType').get('Value') == 'int'
+                        and gen.typ(member, md, mk, 'VariableType') == 'int'):
+                    kind = 'int_preset'
+            if (mk[1] != 'Variable' or kind not in {'int', 'fixed', 'bool', 'unit', 'point', 'unitgroup', 'int_preset'}
                     or set(c.tag for c in member) - {'Identifier', 'VariableType', 'Value', 'Comment'}
-                    or set(c.tag for c in vt) - {'Type', 'ArraySize'}
+                    or set(c.tag for c in vt) - ({'Type', 'TypeElement'} if kind == 'int_preset' else {'Type', 'ArraySize'})
                     or (str(md.path), mk) in gen.global_variables
                     or (str(md.path), mk) in gen.structure_members):
                 gen.error('unsupported structure member', md, mk)
@@ -32,8 +38,9 @@ def prepare(gen):
             values = member.findall('Value')
             if len(values) > 1: gen.error('duplicate structure member default', md, mk)
             value = gen.param(values[0], md, mk) if values else None
-            pattern = {'int': r'-?\d+', 'fixed': r'-?\d+(?:\.\d+)?',
-                       'bool': r'true|false', 'unit': r'null', 'point': r'null'}[kind]
+            pattern = {'int_preset': r'ge_[A-Za-z0-9_]+|-?\d+', 'int': r'-?\d+', 'fixed': r'-?\d+(?:\.\d+)?',
+                       'bool': r'true|false', 'unit': r'null', 'point': r'null',
+                       'unitgroup': r'null|UnitGroupEmpty\(\)'}[kind]
             if value is not None and not re.fullmatch(pattern, value):
                 gen.error('unsupported structure member initializer', md, mk)
             gen.structure_members[(str(md.path), mk)] = {'owner': identity, 'symbol': symbol}

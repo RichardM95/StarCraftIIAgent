@@ -21,11 +21,19 @@ SKIP_PARTS = {".git", "publish", "sc2-catalog-graph-out", ".workspace-recovery",
 
 
 def documentation_files(root: Path):
+    # Ignore local snapshots and explicitly excluded, machine-specific notes.
+    ignore = root / ".gitignore"
+    local_notes = {line[1:] for line in ignore.read_text(encoding="utf-8").splitlines()
+                   if line.startswith("/docs/") and line.endswith(".md")} if ignore.exists() else set()
     for directory, dirs, files in os.walk(root):
+        if Path(directory) == root and "artifacts" in dirs:
+            dirs.remove("artifacts")
         dirs[:] = sorted(d for d in dirs if d.casefold() not in SKIP_PARTS
                          and not d.casefold().startswith(('tmp', '.sc2-reference-stage-', '.sc2-reference-backup-')))
         for name in sorted(files):
             p = Path(directory) / name
+            if p.relative_to(root).as_posix() in local_notes:
+                continue
             if p.suffix.lower() in {'.md', '.yaml', '.yml'}:
                 yield p
 

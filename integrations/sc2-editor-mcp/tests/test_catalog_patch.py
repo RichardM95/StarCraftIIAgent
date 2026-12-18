@@ -20,6 +20,21 @@ def ops(action, **kwargs):
     return {"operation": action, "catalog": "Unit", "object_id": "A", **kwargs}
 
 
+def test_button_candidate_separates_text_and_shortcut(tmp_path):
+    put(tmp_path, '<Components><DataComponent Type="text" Locale="enUS">GameText</DataComponent>'
+                  '</Components>', filename="ComponentList.SC2Components")
+    changes = plan_catalog_patch(tmp_path, [tmp_path], [ops(
+        "create", **{"class": "CButton"}, catalog="Button", object_id="ActivateStasisWard",
+        fields={"Name": "Button/Name/ActivateStasisWard", "Tooltip": "Button/Tooltip/ActivateStasisWard",
+                "Hotkey": "Button/Hotkey/ActivateStasisWard"},
+        game_strings={"Name": {"enUS": "Stasis"}, "Tooltip": {"enUS": "Apply stasis"}},
+        game_hotkeys={"Hotkey": {"enUS": "T /// T"}},
+    )])
+    assert changes['enUS.SC2Data/LocalizedData/GameHotkeys.txt'] == b'Button/Hotkey/ActivateStasisWard=T /// T\n'
+    assert b'Button/Name/ActivateStasisWard=Stasis' in changes['enUS.SC2Data/LocalizedData/GameStrings.txt']
+    assert b'Button/Hotkey/' not in changes['enUS.SC2Data/LocalizedData/GameStrings.txt']
+
+
 def apply(root, changes):
     for relative, raw in changes.items():
         path = root / relative

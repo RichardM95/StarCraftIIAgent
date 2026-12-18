@@ -28,6 +28,12 @@ SPEC.loader.exec_module(AUDIT)
 
 
 class StringReferenceTests(unittest.TestCase):
+    def test_unconfirmed_consumer_labels_do_not_claim_missing_strings(self):
+        for surface in ("weapon name", "status text", "command-card tooltip"):
+            self.assertTrue(AUDIT.unconfirmed_issue(f"[Example.SC2Mod] Unconfirmed {surface}: key"))
+        self.assertFalse(AUDIT.unconfirmed_issue("[Example.SC2Mod] Missing GameStrings.txt weapon name: key"))
+        self.assertFalse(AUDIT.unconfirmed_issue("[Example.SC2Mod] Missing localization anchor: Unconfirmed X"))
+
     def test_optional_map_catalogs_at_cli_entry_points(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -235,6 +241,24 @@ class CardConsumerNameTests(unittest.TestCase):
         self.strings(root, "Object", MENU + "=Editor label\n" + OWNED + "=Editor marker\n")
         return game
 
+    def test_mounted_weapon_name_requires_game_table_but_hidden_and_unmounted_do_not(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.put(root, "UnitData.xml", '<CUnit id="Defender"><WeaponArray Link="Spines"/>'
+                     '<WeaponArray Link="Hidden"/></CUnit>')
+            self.put(root, "WeaponData.xml", '<CWeaponLegacy id="Spines"><Name value="Weapon/Name/EditorOnly"/>'
+                     '<DisplayName value="Weapon/Name/Spines"/></CWeaponLegacy>'
+                     '<CWeaponLegacy id="Hidden"><Options index="Hidden" value="1"/></CWeaponLegacy>'
+                     '<CWeaponLegacy id="Unused"/>')
+            self.strings(root, "Object", 'Weapon/Name/Spines=Spines\nWeapon/Name/Hidden=Hidden\nWeapon/Name/Unused=Unused\nWeapon/Name/EditorOnly=Editor\n')
+            game = self.strings(root, "Game", '')
+            issues = AUDIT.audit_mod_localization(root, locale="zhCN")
+            self.assertEqual(len(issues), 1, issues)
+            self.assertIn('Weapon/Name/Spines', issues[0])
+            self.assertIn('Unit/Defender', issues[0])
+            game.write_text('Weapon/Name/Spines=Spines\n', encoding='utf-8')
+            self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN"), [])
+
     def test_implicit_names_are_audited_and_editor_values_do_not_satisfy_them(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -246,6 +270,30 @@ class CardConsumerNameTests(unittest.TestCase):
             self.assertTrue(any(OWNED in item and "OwnedCount" in item and "Talent" in item for item in issues), issues)
             self.assertEqual(game.read_bytes(), before)
 
+    def test_use_names_include_hidden_behaviors_and_units_but_not_show_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root, dependency = base / "Target.SC2Mod", base / "Names.SC2Mod"
+            game = self.fixture(root)
+            self.put(root, "RequirementNodeData.xml",
+                     '<CRequirementAnd id="Nested"><OperandArray value="Known"/><OperandArray value="Built"/></CRequirementAnd>'
+                     '<CRequirementCountBehavior id="Known"><Count Link="Route" State="CompleteOnlyAtUnit"/></CRequirementCountBehavior>'
+                     '<CRequirementCountUnit id="Built"><Count Link="Drone" State="CompleteOnly"/></CRequirementCountUnit>'
+                     '<CRequirementCountBehavior id="ShowOnly"><Count Link="Internal"/></CRequirementCountBehavior>')
+            self.put(root, "BehaviorData.xml",
+                     '<CBehaviorBuff id="Route"><InfoFlags index="Hidden" value="1"/><Name value="Behavior/Name/Eligible"/></CBehaviorBuff>'
+                     '<CBehaviorBuff id="Internal"><InfoFlags index="Hidden" value="1"/></CBehaviorBuff>')
+            self.strings(root, "Object", "Behavior/Name/Eligible=Editor label\n")
+            self.strings(dependency, "Game", MENU + "=Menu\n")
+            before = game.read_bytes()
+            with patch.object(AUDIT, "localization_sources", return_value=[(dependency, None), (root, None)]):
+                issues = AUDIT.audit_mod_localization(root, fill=True, locale="zhCN")
+                self.assertTrue(any("Behavior/Name/Eligible" in i and "Known" in i for i in issues), issues)
+                self.assertTrue(any("Unit/Name/Drone" in i and "Built" in i for i in issues), issues)
+                self.assertEqual(game.read_bytes(), before)
+                self.strings(dependency, "Game", MENU + "=Menu\nBehavior/Name/Eligible=Eligible\nUnit/Name/Drone=Drone\n")
+                self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN"), [])
+
     def test_same_locale_dependency_names_and_intentional_editor_names(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -255,6 +303,22 @@ class CardConsumerNameTests(unittest.TestCase):
             self.strings(dependency, "Game", MENU + "=Menu\n" + OWNED + "=Owned\n")
             with patch.object(AUDIT, "localization_sources", return_value=[(dependency, None), (root, None)]):
                 self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN"), [])
+
+    def test_generic_status_icon_and_implicit_name_still_require_game_text(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.put(root, "BehaviorData.xml", '<CBehaviorBuff id="Incubating"/>'
+                     '<CBehaviorBuff id="Hidden"><InfoFlags index="Hidden" value="1"/></CBehaviorBuff>')
+            game = self.strings(root, "Game", "Behavior/Tooltip/Incubating=Can spawn locusts\n")
+            self.strings(root, "Object", "Behavior/Name/Incubating=Incubation\nBehavior/Name/Hidden=Internal\n")
+            before = game.read_bytes()
+            issues = AUDIT.audit_mod_localization(root, fill=True, locale="zhCN")
+            self.assertEqual(len(issues), 1, issues)
+            self.assertIn("status text: Behavior/Name/Incubating", issues[0])
+            self.assertEqual(game.read_bytes(), before)
+            with game.open('a', encoding='utf-8') as output:
+                output.write("Behavior/Name/Incubating=Incubation\n")
+            self.assertEqual(AUDIT.audit_mod_localization(root, locale="zhCN"), [])
 
     def test_player_tooltip_and_visible_status_need_game_strings(self):
         with tempfile.TemporaryDirectory() as temporary:

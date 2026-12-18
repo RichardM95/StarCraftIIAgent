@@ -38,6 +38,10 @@ def test_layout_frame_is_a_literal_string_alias(tmp_path):
     param=E.fromstring('<Element Type="Param" Id="30000001"><Value>HotS_SwarmTemplates/HotS_LargeOrangeButtonTemplate</Value><ValueType Type="layoutframe"/></Element>')
     gen.mapping().aliases['layoutframe']='string'
     assert gen.expr(d,('','Param','30000001'),param)=='"HotS_SwarmTemplates/HotS_LargeOrangeButtonTemplate"'
+    gen.mapping().aliases['layoutframerel']='string'
+    param.find('ValueType').set('Type','layoutframerel')
+    param.find('Value').text='HotS_GameUnitFrame/LabGreenButtonTemplate/TerranSelectButton'
+    assert gen.expr(d,('','Param','30000001'),param)=='"TerranSelectButton"'
 
 
 @pytest.mark.parametrize('base',['fixed','int'])

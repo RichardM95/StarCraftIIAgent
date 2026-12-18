@@ -34,7 +34,7 @@ Run all examples from the StarCraftIIAgent workspace root. Quoted paths show whe
    ```
 
 6. Run with `--check`; it fails if any supported quantity remains unwrapped. Also parse the XML, check duplicate element IDs, and run the available SC2 static validator against the actual map directory.
-7. Tell the user to open and save the map once in the SC2 Editor so `MapScript.galaxy` is regenerated, then check the generated calls and test at least two difficulty settings.
+7. Follow the workspace offline-first route. Check generated calls and two difficulty settings when runtime acceptance is needed.
 
 ## Default AeonOfIhanrii Profile
 
@@ -46,6 +46,8 @@ Run all examples from the StarCraftIIAgent workspace root. Quoted paths show whe
 The transformation wraps both literal values and existing expressions such as a difficulty-value function. It is idempotent: an existing call to the configured modifier is retained and never nested again.
 
 ## Existing Modifier Input Scaling
+
+After scaling, run `python tools/sc2.py wave-verify BEFORE AFTER --details` on the original wrapped Triggers backup and scaled candidate. The bundled AeonOfIhanrii profile checks native slots by ParameterDef, flexible counts, Lotv difficulty inputs and supported script literals. A different library profile requires separate verification. Use `check --rule wave.scaling --baseline BEFORE --target AFTER` for the same static gate.
 
 Scale only integer leaves inside an existing `AttackWaveModifier` input tree, including nested difficulty-value expressions and migrated trigger-script calls. Preview first, then apply with a distinct backup:
 

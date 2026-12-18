@@ -1,7 +1,7 @@
 # Editor handoff checklist
 
 [中文](editor-handoff.md)
-<!-- translation-source: wiki/guides/editor-handoff.md; sha256: ee528a1d5e5491fff41dfe0e30997046641c068c3279921b49ba76e3bb27f4fd -->
+<!-- translation-source: wiki/guides/editor-handoff.md; sha256: 1c3febf4d95636b24d842b86f20c037c7e82ad868692701e62d31f50f88520bb -->
 ## Offline-first validation
 
 Use this checklist for explicit native requests, required native saves, specific Editor acceptance, and steps still blocked after diagnosing and attempting an offline generator extension or requiring a native sample. Start with task-required offline generation, checks and runtime acceptance; native controller fallback is `agent-desktop` → `computer-use`. Record the target, attempted repair or missing evidence, and concrete reason before launch. Return to offline work after obtaining the required evidence. Choose evidence for routine GUI authoring, static checks and map runtime tests through the [offline workflow](offline-testing.en.md).

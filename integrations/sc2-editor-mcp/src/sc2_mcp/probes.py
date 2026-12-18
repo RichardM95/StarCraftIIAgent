@@ -305,6 +305,9 @@ class Probes:
             raise SC2Error('probe_archive_changed','探针归档改变，拒收结果')
         if not manifest.get('launch') or manifest.get('launched_at') is None:
             result['evidence_status']='not_launched'
+            if offline and manifest['state'] in {'failed','cancelled','timed_out','interrupted'}:
+                from runtime_storage import finish_package
+                finish_package(Path(manifest['source']), manifest['archive'], False)
             return result
         owner=manifest.get('worker');owner_alive=None
         if owner:
@@ -358,6 +361,12 @@ class Probes:
         enriched = enrich_result(manifest, result, context_verified=context_verified)
         if offline:
             self.save(manifest, enriched, raw)
+            if manifest['state'] in {'finished','recovered_finished','failed','cancelled','timed_out','interrupted'}:
+                from runtime_storage import finish_package
+                assembly = Path(manifest['archive']).parent/'assembly'
+                if assembly.is_dir() and snapshot(assembly) == manifest['copy_snapshot']:
+                    finish_package(Path(manifest['source']), manifest['archive'],
+                                   enriched.get('packaged_runtime_passed', False), snapshot_matches=True)
         return enriched
 
     def preflight(self, probe_id=None):
@@ -487,6 +496,9 @@ class Probes:
                             target.parent.mkdir(exist_ok=True);target.write_bytes(raw)
                             deltas.append({'source':str(path),'offset':offset,'file':str(target),'sha256':digest(raw)})
                     manifest['log_deltas']=deltas;manifest['logs_collected']=True;self.save(manifest)
+                    if manifest.get('template') == 'offline_map_smoke' and manifest['state'] in {'failed','interrupted'}:
+                        from runtime_storage import finish_package
+                        finish_package(Path(manifest['source']), manifest['archive'], False)
             result=self.collect(probe_id)
             result['run_state']=manifest['state'];result['manifest']=str(self.folder(probe_id)/'manifest.json')
             return result

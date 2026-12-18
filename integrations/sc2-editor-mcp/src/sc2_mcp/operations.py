@@ -334,10 +334,11 @@ def create_operations(service):
 
     @register(False)
     def sc2_trigger_write(project_id: str, operations: list[dict], expected_sha256: str|None=None,
-                          locale: str='zhCN', mods_dir: str|None=None) -> dict:
+                          locale: str='zhCN', mods_dir: str|None=None,
+                          gui_mode: str='prefer', gui_reason: str|None=None) -> dict:
         """结构化 GUI upsert，返回统一事务候选；不直接改源。"""
         from .trigger_pipeline import write
-        return write(service,project_id,operations,expected_sha256,locale,mods_dir)
+        return write(service,project_id,operations,expected_sha256,locale,mods_dir,gui_mode,gui_reason)
 
     @register(True)
     def sc2_trigger_context(project_id: str, selection: list[str]|None=None, query: str|None=None,
@@ -349,10 +350,10 @@ def create_operations(service):
 
     @register(False)
     def sc2_trigger_author(project_id: str, spec: dict, mode: str='preview', mods_dir: str|None=None,
-                           include_diff: bool=False) -> dict:
+                           include_diff: bool=False, gui_mode: str='prefer', gui_reason: str|None=None) -> dict:
         """版本化行为树与精确局部改造；验证隔离副本实际字节，preview 或统一事务 candidate。"""
         from .trigger_author import author
-        return author(service,project_id,spec,mode,mods_dir,include_diff)
+        return author(service,project_id,spec,mode,mods_dir,include_diff,gui_mode,gui_reason)
 
     @register(False)
     def sc2_trigger_generate(project_id: str, mods_dir: str|None=None, runtime_probe: bool=False) -> dict:
@@ -390,9 +391,11 @@ def create_operations(service):
 
 
     @register(False)
-    def sc2_text_set(project_id: str, updates: dict[str,str], locale: str='zhCN', preview_only: bool=False) -> dict:
+    def sc2_text_set(project_id: str, updates: dict[str,str], locale: str='zhCN', preview_only: bool=False,
+                     table: str | None = None, move_from: str | None = None) -> dict:
         """精确修改或追加本地化键值，保留原编码与换行。"""
-        return service.edit(project_id,'localization_set',{'updates':updates,'locale':locale},preview_only)
+        return service.edit(project_id,'localization_set',{'updates':updates,'locale':locale,
+                            'table':table,'move_from':move_from},preview_only)
 
 
     @register(False)
@@ -500,10 +503,11 @@ def create_operations(service):
         from .agent_bridge import sc2_activity
         try:
             with sc2_activity.heavy_activity("归档并启动测试地图"):
+                from runtime_storage import output_directory
                 destination=service.state/'test-runs'/uuid.uuid4().hex/'test.SC2Map'
-                destination.parent.mkdir(parents=True)
-                exported=service.export(project_id,str(destination))
-                return {'export':exported,'launch':editor.launch_test(destination,Path(installation),product),'runtime':'not_verified'}
+                with output_directory(service.record(project_id)[1], destination.parent):
+                    exported=service.export(project_id,str(destination))
+                    return {'export':exported,'launch':editor.launch_test(destination,Path(installation),product),'runtime':'not_verified'}
         except sc2_activity.ActivityBusy as exc:
             raise SC2Error("heavy_activity_busy",str(exc)) from exc
 

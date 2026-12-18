@@ -8,11 +8,18 @@ from xml.etree import ElementTree as ET
 from .errors import SC2Error
 from .storage import digest, safe_path, write_json
 from .trigger_context import definition, fingerprint, inputs, local_document
-from .trigger_pipeline import target_for
+from .trigger_pipeline import target_for, audit_candidate
 from .trigger_writer import plan_write, _matches, _replace_container
 
 
 def fail(path, message, **details):
+    if message in {'unsupported expression', 'unsupported operator', 'unsupported branch role',
+                   'unsupported edit operation'}:
+        details['gui_fallback'] = {
+            'tool': 'sc2_trigger_write',
+            'guide': 'skills/sc2-map-triggers/references/gui-first.md',
+            'action': 'Verify native GUI definitions and saved XML. Repair generator gaps before considering scripts.',
+        }
     raise SC2Error('trigger_author_invalid', message, spec_path=path, **details)
 
 
@@ -908,12 +915,18 @@ def candidate_fingerprint(changes):
 
 
 def validate_candidate(service,project_id,root,planned,mods_dir):
-    from .archives import _collect_export_members
-    from .trigger_pipeline import generate,check_build
+    from runtime_storage import output_directory
     from .storage import guard_absolute_path
-    import shutil
     import uuid
     folder=guard_absolute_path(service.state/'trigger-author'/uuid.uuid4().hex/'Candidate.SC2Map')
+    with output_directory(root, folder.parent):
+        return _validate_copy(service,project_id,root,planned,mods_dir,folder)
+
+
+def _validate_copy(service,project_id,root,planned,mods_dir,folder):
+    from .archives import _collect_export_members
+    from .trigger_pipeline import generate,check_build
+    import shutil
     folder.mkdir(parents=True)
     members,_=_collect_export_members(root)
     for relative,source in members:
@@ -951,13 +964,14 @@ def validate_candidate(service,project_id,root,planned,mods_dir):
     return {**checked,'copy':str(folder),'build':build,'candidate_fingerprint':candidate_fingerprint(planned['changes'])}
 
 
-def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=False):
+def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=False,
+           gui_mode='prefer',gui_reason=None):
     from .storage import file_lock
     if mode not in {'preview','candidate'}:fail('mode','mode must be preview or candidate')
     record,root=service.record(project_id,write=mode=='candidate')
     from .generation_context import resolve_context
     resolved=resolve_context(root,mods_dir,record=record)
-    request_hash=digest(json.dumps(spec,sort_keys=True,allow_nan=False).encode())
+    request_hash=digest(json.dumps([spec,gui_mode,gui_reason],sort_keys=True,allow_nan=False).encode())
     receipt=service.state/'trigger-author-requests'/digest((project_id+'\0'+str(spec.get('request_id'))).encode())
     with file_lock(receipt.with_suffix('.lock')):
         if mode=='candidate' and receipt.with_suffix('.json').is_file():
@@ -972,6 +986,7 @@ def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=Fal
             if include_diff and result.get('diff_file'):result['diff_text']=Path(result['diff_file']).read_text('utf-8')
             return result
         planned=plan_author(root,spec,mods_dir,generation_context=resolved)
+        gui_audit=audit_candidate(root,planned['changes'],spec.get('locale','zhCN'),gui_mode,gui_reason)
         validation=validate_candidate(service,project_id,root,planned,mods_dir)
         if fingerprint(target_for(root,generation_context=resolved))!=planned['fingerprint']:fail('expected_fingerprint','验证期间输入变化，请重新读取目标节点')
         diff=''.join(line for k,raw in planned['changes'].items() for line in difflib.unified_diff(
@@ -980,7 +995,7 @@ def author(service,project_id,spec,mode='preview',mods_dir=None,include_diff=Fal
         diff_path=service.state/'trigger-author-diffs'/(request_hash+'.diff')
         from .storage import atomic_write
         atomic_write(diff_path,diff.encode('utf-8'))
-        result={'project_id':project_id,'mode':mode,'node_map':planned['node_map'],'instances':planned['instances'],'impacts':planned['impacts'],
+        result={'project_id':project_id,'mode':mode,'gui_audit':gui_audit,'node_map':planned['node_map'],'instances':planned['instances'],'impacts':planned['impacts'],
                 'acceptance':spec.get('acceptance',[]),'candidate_fingerprint':validation['candidate_fingerprint'],
                 'validation':validation,'diff_file':str(diff_path),'input_fingerprint':planned['fingerprint'],
                 'behavior_summary':{'triggers':spec.get('triggers',[]),'declarations':spec.get('declarations',[]),'edits':spec.get('edits',[])},

@@ -277,6 +277,15 @@ def validate_references(root: Path, changes: dict[str, bytes | None], dependency
     if any(workspace.is_relative_to(source) for source in {*before_roots, *after_roots, root}):
         raise SC2Error("unsafe_validation_workspace", "引用验证工作目录不能位于源工程或依赖目录内")
     area = workspace / ("references-" + uuid.uuid4().hex)
+    from runtime_storage import discard_stage
+    area.mkdir(parents=True, exist_ok=False)
+    try:
+        return _compare_stages(area, root, canonical, before_roots, after_roots, mapping, coverage, limitations)
+    finally:
+        discard_stage(area)
+
+
+def _compare_stages(area, root, canonical, before_roots, after_roots, mapping, coverage, limitations):
     before_stage, after_stage = area / "before.SC2Map", area / "after.SC2Map"
     before_stage.mkdir(parents=True, exist_ok=False)
     after_stage.mkdir(parents=True, exist_ok=False)

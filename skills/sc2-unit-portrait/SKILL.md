@@ -5,6 +5,8 @@ description: 选择或改造 SC2 单位肖像的现有模型与静态回退图�
 
 # 单位肖像
 
+制作动态肖像、排查面部动作缺失时，按[角色动画和肖像](../sc2-m3-modeling/references/character.md)核对外部 M3A、面部骨骼与静态回退。
+
 1. 从目标 Unit 找到单位 Actor，分别记录 PortraitModel、PortraitActor 及其有效来源。查询前者的 Model 数据；后者按实际 Actor 类型解析，继续查其引用。
 2. 记录 M3、静态 Image、Lighting、父级、面部控制及依赖。镜头和动画名称从实际资源或预览读取。参考[静态样本](references/portraits.md)及[共享接线案例](../sc2-art/references/score-actor-cases.json)选材。
 3. 保留识别特征并调整取景。人形关注眼位、面罩和肩甲；机械关注驾驶舱、传感器和前部轮廓；虫族关注口器、冠甲和甲壳；孵化体关注囊体和外壳。按实际主体选择裁切。[四组单位与肖像对照](../sc2-art/references/editor-preview-observations.md)展示如何在不同取景中保留身份结构，选材时说明借用的具体部件与明暗关系。

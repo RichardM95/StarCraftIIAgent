@@ -18,7 +18,7 @@ class Bootstrap(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             script = Path(temporary) / 'probe.py'
             script.write_text("import json,sys,numpy,unittest\nclass Probe(unittest.TestCase):\n def test_environment(self):\n  print(json.dumps({'prefix':sys.prefix,'numpy_file':numpy.__file__,'numpy_version':numpy.__version__}))\n")
-            for package in ('sc2-editor-mcp', 'deepseek-supervisor'):
+            for package in ('sc2-editor-mcp',):
                 with self.subTest(package=package):
                     proc = subprocess.run(runtime_command(package, 'unittest',
                         ['discover', '-s', str(script.parent), '-p', 'probe.py']),

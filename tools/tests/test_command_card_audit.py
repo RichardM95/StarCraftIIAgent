@@ -17,6 +17,120 @@ SPEC.loader.exec_module(AUDIT)
 
 
 class CommandCardAuditTests(unittest.TestCase):
+    def test_basic_commands_are_opt_in_and_advisory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mod = Path(folder) / "Demo.SC2Mod"
+            data = mod / "Base.SC2Data/GameData"
+            data.mkdir(parents=True)
+            (mod / "ComponentList.SC2Components").write_text("<Components/>")
+            (mod / "DocumentInfo").write_text("<DocInfo/>")
+            commands = ["move,Move", "stop,Stop", "move,HoldPos", "move,Patrol", "attack,Execute"]
+            buttons = "".join(
+                f'<LayoutButtons index="{i}" Face="F{i}" Type="AbilCmd" AbilCmd="{cmd}" Row="0" Column="{i}"/>'
+                for i, cmd in enumerate(commands))
+            (data / "UnitData.xml").write_text(f'''<Catalog>
+              <CUnit id="Parent"><Speed value="0"/><AbilArray Link="move"/><AbilArray Link="stop"/>
+                <AbilArray Link="attack"/><CardLayouts index="0">{buttons}</CardLayouts></CUnit>
+              <CUnit id="Child" parent="Parent"><CardLayouts index="0">
+                <LayoutButtons index="0" Requirements="Tech"/>
+                <LayoutButtons index="1" removed="1"/>
+                <LayoutButtons index="2" Type="Undefined" Face="F2" AbilCmd="move,HoldPos"/>
+              </CardLayouts></CUnit>
+              <CUnit id="DemoBurrowed"><AbilArray Link="burrowedStop"/>
+                <AbilArray Link="BurrowDemoUp"/></CUnit>
+              <CUnit id="Building"><AbilArray Link="TowerUproot"/></CUnit>
+              <CUnit id="Walker"><AbilArray Link="move"/></CUnit></Catalog>''')
+            policy = Path(folder) / "rules.json"
+            policy.write_text('{"DemoBurrowed":{"ignore":["burrowedStop,Stop"],"require":["Custom,Execute"]}}')
+
+            def run(*options):
+                result = subprocess.run([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
+                                         "--mode", "effective", "--mod-dir", str(mod), "--mods-dir",
+                                         folder, "--json", *options], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout[:350])
+                return json.loads(result.stdout)["targets"][0]["units"]
+
+            self.assertNotIn("basic_commands", run()[0])
+            reports = {u["unit"]: u["basic_commands"] for u in run("--basic-policy", str(policy))}
+            states = {k: {c["command"]: c["status"] for c in v["checks"]} for k, v in reports.items()}
+            self.assertEqual(states["Parent"], dict.fromkeys(commands, "present"))
+            self.assertEqual(states["Child"]["move,Move"], "check_locked_and_unlocked")
+            self.assertEqual(states["Child"]["stop,Stop"], "missing_main_button")
+            self.assertEqual(states["Child"]["attack,Execute"], "missing_main_button")
+            self.assertTrue(reports["Child"]["removed_buttons"])
+            self.assertEqual(states["Child"]["move,HoldPos"], "hidden_or_inactive")
+            self.assertEqual(reports["Child"]["main_index_gaps"], [[1, 1]])
+            self.assertEqual(states["DemoBurrowed"], {"burrowedStop,Stop": "exception",
+                             "BurrowDemoUp,Execute": "missing_main_button", "Custom,Execute": "missing_ability"})
+            self.assertEqual(states["Building"]["TowerUproot,Execute"], "missing_main_button")
+            self.assertEqual(states["Walker"]["move,AcquireMove"], "missing_main_button")
+            self.assertEqual(states["Walker"]["stop,Stop"], "missing_ability")
+            policy.write_text('{"DemoBurrowed":{"ignore":"stop,Stop"}}')
+            invalid = subprocess.run([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
+                                      "--basic-policy", str(policy), "--ui-language", "zh-CN"],
+                                     capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn(b"Ability,Command", invalid.stderr)
+
+    def test_cleared_slots_require_explicit_local_face_and_type(self):
+        local = {"root": "Demo.SC2Mod", "file": "UnitData.xml"}
+        empty = dict(face="", type="Undefined", card_index="0", button_index="7",
+                     sources={"Face": local, "Type": local})
+        buttons = [empty, dict(empty, face="Passive"), dict(empty, type="AbilCmd"),
+                   dict(empty, sources={"Type": local}),
+                   dict(empty, sources={"Type": local, "Face": {"root": "Base.SC2Mod"}})]
+        target = dict(component=local["root"], units=[dict(unit="Demo", buttons=buttons)])
+        self.assertEqual([s["button_index"] for s in AUDIT.cleared_slots(target)], ["7"])
+
+    def test_quick_morph_cancel_and_burrow(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / 'AbilData.xml').write_text(
+                '<Catalog><CAbilMorph id="Evolve"><CmdButtonArray index="Cancel"/></CAbilMorph>'
+                '<CAbilMorph id="Up"><CmdButtonArray index="Execute" DefaultButtonFace="BurrowUp"/>'
+                '</CAbilMorph></Catalog>')
+            for col, face, expected in [('4', 'BurrowUp', 0), ('3', 'BurrowUp', 1), ('4', 'BurrowDown', 1)]:
+                (data / 'UnitData.xml').write_text(
+                    '<Catalog><CUnit id="Test"><CardLayouts index="0">'
+                    f'<LayoutButtons Row="2" Column="{col}" Face="{face}" Type="AbilCmd" AbilCmd="Up,Execute"/>'
+                    f'<LayoutButtons Row="2" Column="{col}" Face="Cancel" Type="AbilCmd" AbilCmd="Evolve,Cancel"/>'
+                    '</CardLayouts></CUnit></Catalog>')
+                errors, warnings = AUDIT.check_command_card_layouts(data)
+                self.assertFalse(errors)
+                self.assertEqual(len(warnings), expected)
+
+    def test_invalid_entries_fail_default_audit_including_inherited_pages(self):
+        with tempfile.TemporaryDirectory(dir=TOOLS) as folder:
+            mod = Path(folder) / 'Cards.SC2Mod'
+            data = mod / 'Base.SC2Data/GameData'
+            data.mkdir(parents=True)
+            path = data / 'UnitData.xml'
+            valid = '''<LayoutButtons index="8" removed="1"/>
+                <LayoutButtons index="9" Row="0" Column="0"/>
+                <LayoutButtons><Face value="Attack"/><Type value="Passive"/>
+                <Row value="0"/><Column value="0"/></LayoutButtons>'''
+            template = '<Catalog><CUnit id="Scout"><CardLayouts index="1">{}</CardLayouts>{}</CUnit></Catalog>'
+            path.write_text(template.format(valid, ''), encoding='utf-8')
+            command = [sys.executable, str(SPEC.origin), '--mod-dir', str(mod), '--json', '--ui-language', 'en']
+            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            suffixes = ['Requirements="" Row="0" Column="0"', 'AbilCmd="" Row="0"',
+                        *(['AbilCmd="" Row="0" Column="0"'] * 3), 'AbilCmd="" Row="2" Column="2"']
+            cleared = ''.join(f'<LayoutButtons index="{i}" Face="" Type="Undefined" {suffix}/>'
+                              for i, suffix in enumerate(suffixes, 7))
+            invalid = cleared + '<LayoutButtons Row="0" Column="0"/>'
+            invalid += '<LayoutButtons index="14"><Face value=""/><Type value="Undefined"/></LayoutButtons>'
+            path.write_text(template.format(invalid, '<CardLayouts/>'), encoding='utf-8')
+            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            errors = json.loads(result.stdout)['errors']
+            self.assertEqual(len(errors), 9, errors)
+            self.assertTrue(all('UnitData.xml' in error and 'Scout/CardLayouts' in error for error in errors))
+            for i in range(7, 13):
+                self.assertTrue(any(f'index={i})' in error and 'removed="1"' in error for error in errors))
+            self.assertTrue(any('coordinate-only' in error for error in errors))
+            self.assertTrue(any('empty CardLayouts' in error for error in errors))
+
     def test_batch_maps_report_coverage_and_continue_after_failed_targets(self):
         with tempfile.TemporaryDirectory(dir=TOOLS) as folder:
             root = Path(folder)

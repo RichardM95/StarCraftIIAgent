@@ -1,5 +1,26 @@
 # 按行为编写与改造 GUI 触发器
 
+## GUI 脚本审计
+
+正式地图、正式模组及待合入逻辑先核对[物编可实现的部分](../../skills/sc2-catalog-xml/SKILL.md#implementation-choice)，其余使用可编辑 GUI。[隔离测试地图](../../skills/sc2-map-triggers/references/gui-first.md#test-maps)可直接写自定义脚本。下表说明工具行为，`prefer` 接受理由不能豁免正式交付规则。
+
+按[纯 GUI 指南](../../skills/sc2-map-triggers/references/gui-first.md)选择实现。共享 CLI 和 MCP 的 `sc2_trigger_author`、`sc2_trigger_write` 在顶层接受 `gui_mode` 和 `gui_reason`，自动比较源文件与候选，返回 `gui_audit`。策略变化时使用新的 request_id。审计覆盖目标组件自身的 Triggers，生成文件、依赖库不参与计数。
+
+| gui_mode | 行为 |
+|---|---|
+| report | 仅盘点或比较，不用于规避写入规则 |
+| prefer | 默认。新增脚本、正文变化或所属触发器变化需填写理由。保留及删除允许通过 |
+| pure | 范围内一律禁止脚本，理由不能豁免 |
+
+测试图使用 `prefer` 时，可在 `gui_reason` 或 `--gui-reason` 写明测试用途和隔离范围，例如“仅在独立测试图生成敌人并采集伤害”。正式候选不得沿用该理由。直接编辑时保留未注入测试逻辑的正式原始副本，运行以下检查。
+
+```powershell
+python tools/sc2_gui_audit.py --target "<候选组件>" --baseline "<原始组件>" --locale zhCN --gui-mode prefer --ui-language zh-CN
+python tools/test-suite.py --scope mod --mod-dir "<候选组件>" --gui-baseline "<原始组件>" --gui-mode prefer --locale zhCN --ui-language zh-CN
+```
+
+两个命令均支持 `--gui-reason` 和 `--gui-owner Library/Type/Id`。地图无库时使用 `/Trigger/01234567`。合入前先对整个正式组件做差异检查，排除新增、改写、移入的脚本，再对本次交付的触发器或函数用 `--gui-owner` 运行 `pure`，保留无关存量脚本。没有基线时仅能盘点存量，pure 仍检查全部选中节点。分组、本地引用与名称问题为组件级提示，完整依赖检查仍由 GUI 引用验证器负责。审计不能判断理由是否充分，也不能替代对独立手写脚本差异的检查。
+
 共享 CLI/MCP 操作 `sc2_trigger_context`、`sc2_trigger_author` 连接[现有生成链](trigger-pipeline.md)与候选事务。作者声明见 [AUTHORS](../../AUTHORS.md)。当前目标为 B98370 Components 独立地图；源码、编辑器、运行验收分别记录。
 
 ## 工作流

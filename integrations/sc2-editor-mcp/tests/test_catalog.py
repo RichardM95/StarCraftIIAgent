@@ -23,6 +23,47 @@ def val(result: dict, path: str) -> str:
     return result["fields"][path]["value"]
 
 
+def test_unit_cards_follow_declaration_order_and_reparenting(tmp_path):
+    base, mod = tmp_path / "base", tmp_path / "mod"
+    cat(base, '<CUnit id="Original"/><CUnit id="Child" parent="Original">'
+              '<CardLayouts index="0"><LayoutButtons Face="Old"/></CardLayouts></CUnit>'
+              '<CUnit id="Parent"><CardLayouts index="0"><LayoutButtons Face="Move"/></CardLayouts></CUnit>')
+    cat(mod, '<CUnit id="Child" parent="Parent"/>'
+             '<CUnit id="Parent"><CardLayouts CardId="Late"><LayoutButtons Face="Late"/></CardLayouts></CUnit>')
+    child = inspect_catalog([base, mod], "Unit", "Child")
+    assert val(child, "CardLayouts[0].LayoutButtons[0].Face") == "Move"
+    assert not any(path.startswith("CardLayouts[1]") for path in child["fields"])
+
+
+def test_card_removal_truncates_and_reuses_tail(tmp_path):
+    base, mod = tmp_path / "base", tmp_path / "mod"
+    cat(base, '<CUnit id="A"><CardLayouts index="0"><LayoutButtons Face="First"/>'
+              '<LayoutButtons Face="Second"/><LayoutButtons Face="Third"/></CardLayouts></CUnit>')
+    cat(mod, '<CUnit id="A"><CardLayouts index="0"><LayoutButtons index="1" removed="1"/>'
+             '<LayoutButtons Face="New"/></CardLayouts></CUnit>')
+    unit = inspect_catalog([base, mod], "Unit", "A")
+    assert val(unit, "CardLayouts[0].LayoutButtons[0].Face") == "First"
+    assert val(unit, "CardLayouts[0].LayoutButtons[1].Face") == "New"
+    assert "CardLayouts[0].LayoutButtons[2].Face" not in unit["fields"]
+
+
+def test_unit_cards_inherit_at_parent_declaration_layer(tmp_path):
+    base, mod = tmp_path / "base", tmp_path / "mod"
+    cat(base, '<CUnit id="Parent"><CardLayouts index="0"><LayoutButtons Face="Move"/></CardLayouts></CUnit>'
+              '<CUnit id="Child" parent="Parent"/>')
+    cat(mod, '<CUnit id="Parent"><LifeMax value="80"/><CardLayouts CardId="P001"><LayoutButtons Face="ParentOnly"/></CardLayouts></CUnit>'
+             '<CUnit id="Child"><CardLayouts CardId="P001"><LayoutButtons Face="ChildOnly"/></CardLayouts></CUnit>'
+             '<CUnit id="New" parent="Parent"/>')
+    roots = [base, mod]
+    child = inspect_catalog(roots, "Unit", "Child")
+    assert val(child, "LifeMax") == "80"
+    assert val(child, "CardLayouts[0].LayoutButtons[0].Face") == "Move"
+    assert val(child, "CardLayouts[1].LayoutButtons[0].Face") == "ChildOnly"
+    assert not any(path.startswith("CardLayouts[2]") for path in child["fields"])
+    for unit in ("New", "Parent"):
+        assert val(inspect_catalog(roots, "Unit", unit), "CardLayouts[1].LayoutButtons[0].Face") == "ParentOnly"
+
+
 def test_standard_files_and_manifest_includes_exclude_unattached_and_backups(tmp_path):
     cat(tmp_path, '<CUnit id="Marine"><LifeMax value="45"/></CUnit>')
     put(tmp_path, 'Base.SC2Data/GameData.xml', '<Includes><Catalog path="GameData/Custom.xml"/></Includes>')
@@ -98,6 +139,48 @@ def test_array_merge_append_remove_tombstone_and_nested_fields(tmp_path):
     assert result['removed'][0]['source']['operation'] == 'remove'
     assert val(result, 'CardLayouts[0].LayoutButtons[0].Face') == 'Attack'
     assert val(result, 'CardLayouts[0].LayoutButtons[0].Column') == '2'
+
+
+def test_scalar_edit_compacts_only_the_edited_button(tmp_path):
+    button = '''<LayoutButtons index="2">
+        <Face value="SwarmStimulant"/>
+        <Type value="AbilCmd"/>
+        <AbilCmd value="SwarmStimulant,Execute"/>
+        <Requirements value=""/>
+        <Row value="2"/>
+        <Column value="0"/>
+    </LayoutButtons>'''
+    other = button.replace('index="2"', 'index="3"')
+    path = cat(tmp_path, f'<CUnit id="A"><CardLayouts index="0">{button}{other}</CardLayouts></CUnit>')
+    changes = plan_catalog_set(tmp_path, 'Unit', 'A', 'CardLayouts[0].LayoutButtons[2].Row', '1', '2')
+    raw = changes[path.relative_to(tmp_path).as_posix()]
+    expected = ('<LayoutButtons index="2" Face="SwarmStimulant" Type="AbilCmd" '
+                'AbilCmd="SwarmStimulant,Execute" Requirements="" Row="1" Column="0"/>')
+    assert raw == path.read_bytes().replace(button.encode(), expected.encode())
+    assert ET.fromstring(raw).find('.//LayoutButtons').attrib == ET.fromstring(expected).attrib
+
+
+def test_single_line_override_clears_inherited_multiline_requirement(tmp_path):
+    base, overlay = tmp_path / 'base', tmp_path / 'overlay'
+    unit = '<CUnit id="A"><CardLayouts index="0">{}</CardLayouts></CUnit>'
+    cat(base, unit.format('<LayoutButtons index="2"><Requirements value="Gate"/></LayoutButtons>'))
+    cat(overlay, unit.format('<LayoutButtons index="2" Requirements=""/>'))
+    field = inspect_catalog([base, overlay], 'Unit', 'A')['fields']['CardLayouts[0].LayoutButtons[2].Requirements']
+    assert field['value'] == ''
+    assert field['history'][-1]['value'] == 'Gate'
+
+
+@pytest.mark.parametrize('attrs,extra', [
+    ('', '<Face value="A"/><Face value="B"/>'),
+    (' Face="A"', '<Face value="B"/>'),
+    ('', '<!--keep-->'), ('', '<Face><Link value="A"/></Face>'),
+    ('', '<Face value="A"/>mixed content'),
+])
+def test_scalar_edit_keeps_complex_button_structure(tmp_path, attrs, extra):
+    button = f'<LayoutButtons index="2"{attrs}><Row value="0"/>{extra}</LayoutButtons>'
+    path = cat(tmp_path, f'<CUnit id="A"><CardLayouts index="0">{button}</CardLayouts></CUnit>')
+    changes = plan_catalog_set(tmp_path, 'Unit', 'A', 'CardLayouts[0].LayoutButtons[2].Row', '1')
+    assert changes[path.relative_to(tmp_path).as_posix()] == path.read_bytes().replace(b'<Row value="0"', b'<Row value="1"')
 
 
 def test_effect_array_without_array_suffix_and_revival(tmp_path):

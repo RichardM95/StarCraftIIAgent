@@ -126,7 +126,10 @@ def encode_node(node):
     children = []
     if node.text and node.text.strip():
         children.append({'kind': 'text', 'raw': html.escape(node.text)})
-    children.extend(encode_node(c) for c in node)
+    for child in node:
+        children.append(encode_node(child))
+        if node.tag == 'LayoutButtons' and child.tail and child.tail.strip():
+            children.append({'kind': 'text', 'raw': html.escape(child.tail)})
     return {'@tag': node.tag, 'attributes': dict(node.attrib), 'children': children}
 
 
@@ -240,6 +243,17 @@ def indexed_overlay(base, overlay):
     occupy their slot; only removed=1 deletes a slot, never the entire array.
     """
     result = copy.deepcopy(overlay)
+    if result.get('@tag') == 'LayoutButtons':
+        # Normalize before merging so an empty child value can override an
+        # inherited attribute (and links see the same representation as output).
+        fields = dict(result.get('attributes', {}))
+        for child in result.get('children', []):
+            name = child.get('@tag')
+            if (name not in SCHEMA_SHAPES['SCardLayoutButton'][1] or name in fields
+                    or set(child.get('attributes', {})) != {'value'} or child.get('children')):
+                return result
+            fields[name] = child['attributes']['value']
+        result.update(attributes=fields, children=[])
     base_groups, groups = defaultdict(list), defaultdict(list)
     for child in elements(base):
         base_groups[child['@tag']].append(child)
@@ -247,7 +261,7 @@ def indexed_overlay(base, overlay):
         groups[child['@tag']].append(child)
     for tag, children in groups.items():
         existing = base_groups[tag]
-        is_array = tag.endswith('Array') or len(children) > 1 or len(existing) > 1 or any(
+        is_array = tag in {'CardLayouts', 'LayoutButtons'} or tag.endswith('Array') or len(children) > 1 or len(existing) > 1 or any(
             semantic_index(c) is not None for c in children + existing)
         slots = {key[1]:child for key,child in child_slots(existing,{tag} if is_array else set())}
         next_index = max((int(idx) + 1 for idx in slots if (idx or '').isdigit()),
@@ -257,6 +271,8 @@ def indexed_overlay(base, overlay):
             if is_array and idx is None:
                 idx = str(next_index)
                 child.setdefault('attributes', {})['index'] = idx
+                if tag == 'CardLayouts':
+                    child['_implicit_page_index'] = True
                 child.pop('opening', None)
             if idx is not None and idx.isdigit():
                 next_index = max(next_index, int(idx) + 1)
@@ -272,6 +288,8 @@ def merge_node(base, overlay, *, _owned=False, _indexed=False):
     result = base if _owned else copy.deepcopy(base)
     overlay = overlay if _indexed else indexed_overlay(result, overlay)
     result.setdefault("attributes", {}).update(overlay.get("attributes", {}))
+    if overlay.get('@tag') == 'CardLayouts' and not overlay.get('_implicit_page_index'):
+        result.pop('_implicit_page_index', None)
     children = elements(result)
     added = elements(overlay)
     base_counts, overlay_counts = (Counter(node['@tag'] for node in group) for group in (children,added))

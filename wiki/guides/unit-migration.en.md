@@ -1,7 +1,7 @@
 # Unit data-chain migration
 
 [中文](unit-migration.md)
-<!-- translation-source: wiki/guides/unit-migration.md; sha256: d0dd5f8bd20c37bfeaa56c48fce53b8cf2fe9c2278d85c795de816939b8911f0 -->
+<!-- translation-source: wiki/guides/unit-migration.md; sha256: 37adbeb20bda3cde86e5e7e8f9a2083b8f1a2e4852215c06b1bd143d0c3492a3 -->
 
 Use `tools/sc2-migrate.py` and the [migration skill](../../skills/sc2-unit-migration/SKILL.md). Roots are new unit IDs compared against each source's actual official dependencies, including Core. The target dependency list stays fixed. Official-ID overrides are excluded as roots but may be required inside a selected chain.
 
@@ -40,7 +40,7 @@ python tools/sc2-migrate.py export --input reports/migration/migration-plan.json
 
 ## Resources and boundaries
 
-Ordinary analysis reads Components, MPQ and verified official metadata snapshots. Add `--read-casc-assets --casc-dll "<CascLib.dll>" --sc2-install-dir "<SC2-installation>"` explicitly to read required official assets, retaining their paths and hashes. A target asset at the same path cannot establish equality when the source asset is unreadable. Text, hotkeys and localized assets remain separate for each language, without fallback or translation.
+Asset reads default to bundled x64 CascLib. Override with `--casc-dll` if needed. Ordinary analysis reads Components, MPQ and verified official metadata snapshots. Add `--read-casc-assets --sc2-install-dir "<SC2-installation>"` explicitly to read required official assets, retaining their paths and hashes. A target asset at the same path cannot establish equality when the source asset is unreadable. Text, hotkeys and localized assets remain separate for each language, without fallback or translation.
 
 By default, copied records receive the target prefix and a stable source namespace. Proven equivalent target records retain their IDs. Export materializes inherited fields and retains parent/source definitions as evidence. Array operations, tokens, Actor events and embedded text data links use typed positions. Dynamic links, uncertain ordering, script and custom UI mechanisms block executable output until reviewed. Race/global configuration bindings are target context seams, not ownership of an entire faction; incompatible contexts are reported separately. Unit identity predicates may use an existing target ID without importing that unit. Upgrade mutations outside the migrated gameplay chain require explicit review. The default per-unit budget is 2000 objects; reaching it blocks export, and `--max-objects` can raise the budget for a new analysis. Different resource contents at one virtual path also block export; references are never removed to hide missing data.
 

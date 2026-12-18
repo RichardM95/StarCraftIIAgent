@@ -69,6 +69,8 @@ python tools/sc2-trigger-query.py --target "<地图.SC2Map>" --mods-dir "<目标
 
 更新已有声明时保留原目录归属。已在本机 B98370 复现：同一库的 Trigger 同时被库 Root 和 Category 的 Item 登记，编辑器会重复生成全局声明并报 `e_expectedUnusedGlobalName`。`sc2_trigger_write` 未指定 `owner` 时，已有分类对象不再追加到 Root；新建顶层对象仍默认登记到 Root，已有 Root 引用缺少 Library 时仍补齐。显式 `owner` 不代表自动从其他目录移走对象。布局门禁会拒绝重复归属，不静默删除用户登记；目前覆盖库内 Root/Category 的直接 Item，不能替代完整编辑器编译。[写入与布局规则](../../integrations/sc2-editor-mcp/src/sc2_mcp/trigger_writer.py) · [归属回归](../../integrations/sc2-editor-mcp/tests/test_trigger_membership_regression.py)
 
+库内 Category 的 Item 也须显式填写 `Library`，不能依赖外层 Library 自动继承。本机 B98370 载入试验中，省略该属性的九个引用被按库零解析并移除，涉及父分类、全局变量和触发器。布局门禁因此拒绝这些未限定引用；地图本地分类仍允许省略 Library。此规则来自载入警告，不能代替修正后的原生保存或游戏验收。
+
 工具源码在长驻 MCP 启动后更新时，不以磁盘版本证明已加载函数也已更新。重新加载服务后再使用该 MCP 的写入操作；过渡期间用新 CLI 进程加载已验证实现。当前事务、来源检查与编辑器保护仍沿用原记录，不为切换入口重复创建补丁。
 
 现有 `check` 对目标自身文档附加以上结构检查，独立于缺失的外部库定义；不会因此豁免依赖错误。没有 Root 的参考片段不推断全局登记；ParamDef 默认模板不当作执行实例所有权；不会自动删除或复制源节点。旧流程清理仍需核对孤立调用与参数，保留受调用图引用的节点。
@@ -92,6 +94,8 @@ python tools/sc2-trigger-query.py --target "<地图.SC2Map>" --mods-dir "<目标
 工具通过只报告 `static validation passed`。Editor 重载/保存与游戏场景证据分别对应 `Editor accepted` 和 `packaged runtime passed`。
 
 ## 编辑器行为的证据范围
+
+本机 B98370 的多行 Custom Script 载入对照表明，`ScriptCode` 正文须保留原生样本的首换行、各行相对 XML 层级的缩进及结束缩进。一个紧贴起始标签的多行队列脚本虽能载入，原生生成时首行函数名被截断；另一段弹窗脚本在载入阶段崩溃，仅恢复原生空白格式后即可载入，Galaxy 语句未改。离线生成通过不能证明这种 XML 排版会被原生编辑器正确还原。随后两段扎根预览脚本也出现行首截断，源审计将同样修正应用于四个新增节点；不推断所有内联 ScriptCode 都无效。
 
 工作区此前关于“GUI 调用才能保留模组库”“事件声明必须紧邻 Trigger”的说明没有配套编辑器版本、最小复现文件或保存前后对照，因此目前按保守交接实践执行，不据此断言所有版本的链接器或代码生成器行为。事件的 GUI 结构与精确引用以官方 Triggers/NativeLib 为来源。
 

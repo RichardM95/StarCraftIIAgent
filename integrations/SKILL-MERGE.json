@@ -112,8 +112,7 @@
   ],
   "new": [
     "sc2-shared-tools",
-    "sc2-official-assets",
-    "sc2-deepseek-tasks"
+    "sc2-official-assets"
   ],
   "excluded": "generated-MapScript editing permissions; unverified copied API examples; duplicate reference bodies"
 }

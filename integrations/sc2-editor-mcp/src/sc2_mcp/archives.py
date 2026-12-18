@@ -1013,11 +1013,14 @@ def export_archive(root: Path, destination: Path, cancel=None) -> dict:
                 raise SC2Error("archive_source_changed", "导出期间源文件内容变化", member=normalized)
         _report_export_progress(cancel, 95, "归档回读及源文件复核通过，准备发布")
         _no_links(destination_path)
-        # Hard-link publication is atomic and refuses an existing name on both
-        # Windows and POSIX. Never use replace/rename with overwrite semantics.
+        # Staging is on the same volume. Windows rename refuses to overwrite;
+        # POSIX rename can overwrite, so use an exclusive hard link there.
         try:
             _check_cancel(cancel)
-            os.link(staged_archive, destination_path)
+            if os.name == "nt":
+                os.rename(staged_archive, destination_path)
+            else:
+                os.link(staged_archive, destination_path)
         except FileExistsError as exc:
             raise SC2Error("destination_exists", "归档目标在导出期间出现，未覆盖已有文件", destination=str(destination_path)) from exc
         except OSError as exc:
@@ -1027,12 +1030,14 @@ def export_archive(root: Path, destination: Path, cancel=None) -> dict:
             exc.details.update(staging_directory=str(staging), candidate=str(staged_archive), recovery="候选和源数据均保留；检查错误后改用新目标重试")
             raise
         raise SC2Error("archive_export_failed", "导出未完成，候选保留且未删除目标", staging_directory=str(staging), candidate=str(staged_archive), reason=str(exc)) from exc
-    # Only remove our successful temporary link and an empty owned directory.
+    # On POSIX, remove only the temporary link to the published archive.
+    # On Windows, the successful rename already moved the staged file.
     # Failed output directories and concurrent user-created files are retained.
     try:
-        if staged_archive.is_symlink() or not os.path.samefile(staged_archive, destination_path):
-            raise OSError("temporary archive identity changed")
-        staged_archive.unlink()
+        if os.name != "nt":
+            if staged_archive.is_symlink() or not os.path.samefile(staged_archive, destination_path):
+                raise OSError("temporary archive identity changed")
+            staged_archive.unlink()
         staging.rmdir()
     except OSError:
         cleanup_warnings.append(f"已发布归档；临时目录未清理: {staging}")

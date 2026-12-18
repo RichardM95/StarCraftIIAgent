@@ -7,6 +7,8 @@ description: Migrate SC2 mod data between components, including local-layer merg
 
 Use the workspace migration guide ([中文](../../wiki/guides/unit-migration.md) / [English](../../wiki/guides/unit-migration.en.md)) and `python tools/sc2-migrate.py --help` for the current interface. Follow the project source-mode and language rules.
 
+For transferred Catalog text, shortcuts or conversation references, check the source and target locale against the [localization table rules](../../wiki/implementation/localization.md#choose-the-file-by-use).
+
 ## Decisions before analysis
 
 - Establish whether roots mean new IDs or also official-ID variants, which official baseline applies, and whether target dependencies may change. The current command implements new IDs against each source's official active dependencies and keeps target dependencies fixed.
@@ -23,6 +25,8 @@ Use unfiltered `tools/sc2-merge-mod-layers.py plan` only when the user explicitl
 This mode can intentionally retain missing official references when the user chooses fixed target dependencies. Validate source and staged XML, record the reference gap, and use the verified staged-publication/backup workflow. Do not describe this source-layer copy as complete playable-unit migration. The dependency/dynamic-link export stops below apply to unit-chain extraction, not an explicitly authorized raw-layer transfer.
 
 ## Workflow
+
+Compare source and destination with `diff-dep --semantic`. For a mapped import, use `ref-check --baseline A --current B --mapping FILE` with the migration JSON. Review missing local definitions against the dependency graph. See [SC2 CLI](../../tools/README.en.md#dependency-conflicts-and-renames).
 
 1. Analyze with explicit source and target paths. If the roots are known, bind each source in the selection and pass `"only": true`. Review dependency completeness, auxiliary forms and per-unit issues before widening the scan.
 2. If official evidence is missing, use the existing explicit CASC snapshot workflow. Bind per-source snapshots with `--source-cache`; a missing ID in a partial baseline is not proof of custom ownership.

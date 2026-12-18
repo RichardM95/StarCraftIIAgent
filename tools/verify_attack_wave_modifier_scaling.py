@@ -1,122 +1,180 @@
-from __future__ import annotations
-
+"""Verify the bundled 75% ceiling transform on two Triggers snapshots."""
 import argparse
+from collections import Counter
+from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
-from pathlib import Path
-
-from sc2_i18n import UIArgumentParser, tr, run_cli
-
 
 MARKER = "AttackWaveModifier unit quantities scaled by 75 percent with ceiling."
-ELEMENT_RE = re.compile(
-    r'^    <Element Type="(?P<type>[^"]+)" Id="(?P<id>[0-9A-F]{8})">\r?\n'
-    r'.*?^    </Element>\r?\n?',
-    re.MULTILINE | re.DOTALL,
-)
-FUNCTION_DEF_RE = re.compile(
-    r'<FunctionDef Type="FunctionDef" Library="(?P<library>[^"]+)" Id="(?P<id>[0-9A-F]{8})"/>'
-)
-PARAM_REF_RE = re.compile(r'<Parameter Type="Param" Id="([0-9A-F]{8})"/>')
-CALL_REF_RE = re.compile(r'<FunctionCall Type="FunctionCall" Id="([0-9A-F]{8})"/>')
-INT_VALUE_RE = re.compile(r'<Value>(?P<value>\d+)</Value>(?P<middle>\s*)<ValueType Type="int"/>')
-SCRIPT_RE = re.compile(
-    r'lib67AA1763_gf_AttackWaveModifier\('
-    r'(?:libLotv_gf_DifficultyValueInt2\('
-    r'(?P<a>\d+)\s*,\s*(?P<b>\d+)\s*,\s*(?P<c>\d+)\s*,\s*(?P<d>\d+)\)'
-    r'|(?P<value>\d+))\)'
-)
+MODIFIER = ("67AA1763", "4F54E5A0")
+DIFFICULTY = ("Lotv", "A6DBDC2B")
+SLOTS = ("easy", "normal", "hard", "expert")
+DIFF_IDS = ("68571483", "0A001767", "4BA3AD0F", "760D9F48")
+ACTIONS = {
+    ("Ntve", "253D7FAD"): ("24D9A2D7", "B52CD455", "AD14DE85", "A166DBF3"),
+    ("67AA1763", "6EB258E9"): ("E7457FB6",),
+}
+SCRIPT_CALL = r"\blib67AA1763_gf_AttackWaveModifier\s*\("
+SCRIPT = re.compile(SCRIPT_CALL + r"\s*(\d+|libLotv_gf_DifficultyValueInt2\s*\(\s*"
+                    r"\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))\s*\)")
+IGNORED = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
 
 
-def scaled(value: int) -> int:
-    return (value * 3 + 3) // 4
+def definition(element, tag):
+    nodes = element.findall(tag)
+    if len(nodes) != 1:
+        raise ValueError(f"{element.get('Id')}: expected one {tag}")
+    return nodes[0].get("Library", ""), nodes[0].get("Id")
 
 
-def extract(path: Path) -> tuple[dict[str, int], list[int], str]:
-    text = path.read_text(encoding="utf-8")
-    ET.fromstring(text)
-    matches = list(ELEMENT_RE.finditer(text))
-    elements = {match.group("id"): match for match in matches}
-    if len(elements) != len(matches):
-        raise RuntimeError(f"Duplicate Element IDs in {path}")
+def quantities(root):
+    """Replace each recognized number by a placeholder for the structural comparison."""
+    values = {}
+    index = {}
+    if root.tag != "TriggerData":
+        raise ValueError("expected TriggerData")
+    if root.find("Library") is not None:
+        raise ValueError("embedded libraries require a separate profile")
+    for element in root.findall("Element"):
+        ident = element.attrib["Id"]
+        if ident in index:
+            raise ValueError(f"duplicate Element ID {ident}")
+        index[ident] = element
 
-    values: dict[str, int] = {}
-    visited_calls: set[str] = set()
+    def resolve(ref, kind):
+        node = index.get(ref.get("Id"))
+        if ref.get("Library") or ref.get("Type") != kind or node is None or node.get("Type") != kind:
+            raise ValueError(f"invalid {kind} reference {ref.attrib}")
+        return node
 
-    def visit_param(param_id: str) -> None:
-        element = elements.get(param_id)
-        if element is None or element.group("type") != "Param":
-            raise RuntimeError(f"Missing Param {param_id} in {path}")
-        block = element.group(0)
-        literal = INT_VALUE_RE.search(block)
-        if literal is not None:
-            values[param_id] = int(literal.group("value"))
-        for call_id in CALL_REF_RE.findall(block):
-            visit_call(call_id)
+    def arguments(call, required, strict=False):
+        params = {}
+        library, _ = definition(call, "FunctionDef")
+        for ref in call.findall("Parameter"):
+            param = resolve(ref, "Param")
+            scope, ident = definition(param, "ParameterDef")
+            if ident not in required and not strict:
+                continue
+            if uses[param.get("Id")] != 1:
+                raise ValueError(f"shared quantity parameter {param.get('Id')}")
+            if ident in params or scope not in ("", library):
+                raise ValueError(f"duplicate or wrong-library parameter {ident}")
+            params[ident] = param
+        if params.keys() != set(required):
+            raise ValueError(f"{call.get('Id')}: expected parameter IDs {required}")
+        return [params[k] for k in required]
 
-    def visit_call(call_id: str) -> None:
-        if call_id in visited_calls:
-            return
-        visited_calls.add(call_id)
-        element = elements.get(call_id)
-        if element is None or element.group("type") != "FunctionCall":
-            raise RuntimeError(f"Missing FunctionCall {call_id} in {path}")
-        for param_id in PARAM_REF_RE.findall(element.group(0)):
-            visit_param(param_id)
+    def nested(param):
+        refs = param.findall("FunctionCall")
+        if len(refs) != 1 or param.find("Value") is not None:
+            raise ValueError(f"{param.get('Id')}: missing or ambiguous wrapper")
+        if uses[refs[0].get("Id")] != 1:
+            raise ValueError("shared quantity expression")
+        return resolve(refs[0], "FunctionCall")
 
-    for element in elements.values():
-        if element.group("type") != "FunctionCall":
+    def literal(param, slot):
+        nodes = param.findall("Value")
+        typed = param.find("ValueType")
+        if (len(nodes) != 1 or typed is None or typed.get("Type") != "int"
+                or not re.fullmatch(r"\d+", nodes[0].text or "") or param.find("FunctionCall") is not None):
+            raise ValueError(f"{param.get('Id')}: unsupported or shared quantity")
+        values[f"{param.get('Id')}/{slot}"] = int(nodes[0].text)
+        nodes[0].text = "#quantity"
+
+    calls = [e for e in index.values() if e.get("Type") == "FunctionCall" and e.find("FunctionDef") is not None]
+    # A shared subtree would also scale a non-wave consumer.
+    uses = Counter(ref.get("Id") for ref in root.iter()
+                   if ref.tag in ("Parameter", "FunctionCall") and not ref.get("Library"))
+    slots = {}
+    for call in calls:
+        key = definition(call, "FunctionDef")
+        if key in ACTIONS:
+            required = ACTIONS[key]
+            for i, param in enumerate(arguments(call, required)):
+                wrapper = nested(param)
+                if definition(wrapper, "FunctionDef") != MODIFIER or wrapper in slots:
+                    raise ValueError(f"{param.get('Id')}: wrong or shared modifier")
+                slots[wrapper] = SLOTS[i] if len(required) == 4 else "flexible"
+    for call in calls:
+        if definition(call, "FunctionDef") != MODIFIER:
             continue
-        function = FUNCTION_DEF_RE.search(element.group(0))
-        if function is None or (function.group("library"), function.group("id")) != (
-            "67AA1763",
-            "4F54E5A0",
-        ):
-            continue
-        refs = PARAM_REF_RE.findall(element.group(0))
-        if len(refs) != 1:
-            raise RuntimeError(f"Malformed modifier call {element.group('id')} in {path}")
-        visit_param(refs[0])
-
-    script_values: list[int] = []
-    for match in SCRIPT_RE.finditer(text):
-        if match.group("value") is not None:
-            script_values.append(int(match.group("value")))
+        param, = arguments(call, ("4D4D221F",), strict=True)
+        if param.find("FunctionCall") is None:
+            literal(param, slots.get(call, "modifier"))
         else:
-            script_values.extend(int(match.group(name)) for name in ("a", "b", "c", "d"))
-    return values, script_values, text
+            diff = nested(param)
+            if definition(diff, "FunctionDef") != DIFFICULTY:
+                raise ValueError(f"{param.get('Id')}: unsupported nested function")
+            for slot, leaf in zip(SLOTS, arguments(diff, DIFF_IDS, strict=True)):
+                literal(leaf, slot)
+
+    for i, node in enumerate(root.iter()):
+        if node.tag not in ("Script", "ScriptCode") or not node.text:
+            continue
+        code = IGNORED.sub(lambda m: " " * len(m[0]), node.text)
+        matches = list(SCRIPT.finditer(code))
+        if len(matches) != len(re.findall(SCRIPT_CALL, code)):
+            raise ValueError("unsupported script modifier")
+        for j, match in reversed(list(enumerate(matches))):
+            inputs = re.findall(r"\b\d+\b", match[1])
+            for slot, value in zip(SLOTS if len(inputs) == 4 else ["literal"], inputs):
+                values[f"script/{i}/{j}/{slot}"] = int(value)
+            node.text = node.text[:match.start()] + f"#modifier{len(inputs)}" + node.text[match.end():]
+    return values
 
 
-def main() -> int:
-    parser = UIArgumentParser()
+def snapshot(path, expected):
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    root = ET.parse(path, parser).getroot()
+    markers = [e for e in root if e.tag is ET.Comment and e.text.strip() == MARKER]
+    if len(markers) != expected:
+        raise ValueError(f"{path}: expected {expected} scaling marker(s)")
+    for marker in markers:
+        root.remove(marker)
+    values = quantities(root)
+    for node in root.iter():
+        if node.text and not node.text.strip():
+            node.text = None
+        if node.tail and not node.tail.strip():
+            node.tail = None
+    return values, ET.tostring(root)
+
+
+def verify(before, after):
+    old, original = snapshot(before, 0)
+    new, candidate = snapshot(after, 1)
+    if not old or old.keys() != new.keys():
+        raise ValueError("no quantities or changed quantity bindings")
+    if original != candidate:
+        raise ValueError("unrelated change or rewired expression")
+    for key, value in old.items():
+        expected = (value * 3 + 3) // 4
+        if new[key] != expected:
+            raise ValueError(f"{key}: {value} -> {new[key]}, expected {expected}")
+    return old, new
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    args = parser.parse_args()
-    before_xml, before_script, _ = extract(args.before)
-    after_xml, after_script, after_text = extract(args.after)
-    if MARKER not in after_text:
-        raise RuntimeError(f"Scaling marker missing in {args.after}")
-    if before_xml.keys() != after_xml.keys():
-        raise RuntimeError(f"Modifier XML leaf set changed in {args.after}")
-    for param_id, old in before_xml.items():
-        new = after_xml[param_id]
-        if new != scaled(old):
-            raise RuntimeError(f"Bad XML scaling in {args.after}: {param_id} {old} -> {new}")
-    if len(before_script) != len(after_script):
-        raise RuntimeError(f"Script modifier value count changed in {args.after}")
-    for index, (old, new) in enumerate(zip(before_script, after_script)):
-        if new != scaled(old):
-            raise RuntimeError(f"Bad script scaling in {args.after}: #{index} {old} -> {new}")
-    changed = sum(before_xml[key] != after_xml[key] for key in before_xml)
-    changed += sum(old != new for old, new in zip(before_script, after_script))
-    print(tr('{p0}: verified {p1} values ({p2} changed)', p0=args.after.parent.name, p1=len(before_xml) + len(before_script), p2=changed))
+    parser.add_argument("--ui-language", choices=["zh-CN", "en"], default="zh-CN")
+    parser.add_argument("--details", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        old, new = verify(args.before, args.after)
+    except (ValueError, KeyError, OSError, ET.ParseError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.details:
+        for key in old:
+            print(f"{key}: {old[key]} -> {new[key]}")
+    changed = sum(v != new[k] for k, v in old.items())
+    print("已验证数量" if args.ui_language == "zh-CN" else "Verified quantities", len(old),
+          f"({changed} changed)", dict(Counter(k.split("/")[-1] for k in old)))
     return 0
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(run_cli(main))
-    except Exception as error:
-        print(tr('ERROR: {p0}', p0=error), file=sys.stderr)
-        raise SystemExit(2)
+    sys.exit(main())

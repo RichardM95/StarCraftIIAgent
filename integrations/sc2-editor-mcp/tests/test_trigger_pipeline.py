@@ -85,31 +85,59 @@ def test_bindings_closure_types_cache_and_return_discard(tmp_path,base_type):
     assert Generator(target,bindings=alias_mapping).typ(argument,d,('', 'ParamDef','AA000004'),'ParameterType')=='int'
 
 
-def test_event_reference_conversion_requires_explicit_trigger(tmp_path):
+@pytest.mark.parametrize(('argument', 'tracked_type', 'reference'), [
+    pytest.param('<Variable Type="Variable" Id="AB000003"/>', 'unit',
+                 'UnitRefFromVariable("gv_TrackedUnit")', id='global-unit'),
+    pytest.param('<Variable Type="Variable" Id="AB000006"/><Array Type="Param" Id="AB000007"/>', 'unit',
+                 'UnitRefFromVariable("gv_TrackedUnits[2]")', id='global-array-element'),
+    pytest.param('<ValueType Type="unit"/><ValueId Id="16"/>', 'unit',
+                 'UnitRefFromUnit(UnitFromId(16))', id='placed-unit'),
+    pytest.param('<Preset Type="PresetValue" Library="Ntve" Id="AB000008"/>', 'unit', 'null', id='any-unit'),
+    pytest.param('<Variable Type="Variable" Id="AB000003"/>', 'int', None, id='non-unit-variable'),
+])
+def test_event_reference_conversion_requires_explicit_trigger(tmp_path, argument, tracked_type, reference):
     from xml.etree import ElementTree as ET
-    from sc2_mcp.trigger_bindings import Bindings
-    root,mods=gui_target(tmp_path)
-    path=mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs/NativeLib.TriggerLib'
-    tree=ET.parse(path)
+    root, mods = gui_target(tmp_path)
+    library = mods / 'Core.SC2Mod/Base.SC2Data/TriggerLibs'
+    path = library / 'NativeLib.TriggerLib'
+    tree = ET.parse(path)
     tree.getroot().extend(ET.fromstring('''<X>
     <Element Type="FunctionDef" Id="AB000001"><Identifier>Register</Identifier><FlagNative/><FlagEvent/><Parameter Type="ParamDef" Library="Ntve" Id="AB000002"/></Element>
-    <Element Type="ParamDef" Id="AB000002"><ParameterType><Type Value="unit"/></ParameterType><ParamFlagReference/></Element></X>'''))
-    tree.write(path,encoding='utf-8')
-    target=target_for(root,str(mods))
-    mapping=Bindings(target,{'n.galaxy':'native void Register(trigger t, unitref u);\nnative unitref UnitRefFromUnit(unit u);'},['n.galaxy'])
-    d=next(d for d in target.documents if not d.standard)
-    variable=ET.fromstring('<Element><VariableType><Type Value="unit"/></VariableType></Element>')
-    param=ET.fromstring('<Element><ParameterDef Type="ParamDef" Library="Ntve" Id="AB000002"/><Variable Type="Variable" Id="AB000003"/></Element>')
-    for typ,ident,el in [('Variable','AB000003',variable),('Param','AB000004',param)]:
-        d.elements[('',typ,ident)]=el
-        target.providers[(str(d.path),'',typ,ident)]=[(d,el)]
-    call=ET.fromstring('<Element><FunctionDef Type="FunctionDef" Library="Ntve" Id="AB000001"/><Parameter Type="Param" Id="AB000004"/></Element>')
-    generator=Generator(target,bindings=mapping)
-    for trigger in ['gt_First','gt_Second']:
-        code=generator.call(d,('', 'FunctionCall','AB000005'),call,event_trigger=trigger)
-        assert code==f'Register({trigger}, UnitRefFromUnit(gv_AB000003));'
-    with pytest.raises(SC2Error,match='explicit registration'):
-        generator.call(d,('', 'FunctionCall','AB000005'),call)
+    <Element Type="ParamDef" Id="AB000002"><ParameterType><Type Value="unit"/></ParameterType><ParamFlagReference/></Element>
+    <Element Type="PresetValue" Id="AB000008"><Value>null</Value></Element></X>'''))
+    tree.write(path, encoding='utf-8')
+    with (library / 'natives.galaxy').open('a', encoding='utf-8') as stream:
+        stream.write('''native void Register(trigger t, unitref u);
+native unitref UnitRefFromUnit(unit u);
+native unitref UnitRefFromVariable(string v);
+native unit UnitFromId(int id);
+''')
+    (root / 'Objects').write_text('<Objects><ObjectUnit Id="16"/></Objects>', encoding='utf-8')
+    (root / 'Triggers').write_text(f'''<TriggerData><Root>
+      <Item Type="Variable" Id="AB000003"/><Item Type="Variable" Id="AB000006"/>
+      <Item Type="Trigger" Id="10000001"/>
+    </Root>
+    <Element Type="Variable" Id="AB000003"><Identifier>TrackedUnit</Identifier><VariableType><Type Value="{tracked_type}"/></VariableType></Element>
+    <Element Type="Variable" Id="AB000006"><Identifier>TrackedUnits</Identifier><VariableType><Type Value="unit"/><ArraySize Dim="0" Value="3"/></VariableType></Element>
+    <Element Type="Param" Id="AB000007"><ValueType Type="int"/><Value>2</Value></Element>
+    <Element Type="Trigger" Id="10000001"><Identifier>Start</Identifier><Event Type="FunctionCall" Id="AB000005"/><Action Type="FunctionCall" Id="10000003"/></Element>
+    <Element Type="FunctionCall" Id="10000003"><FunctionDef Type="FunctionDef" Library="Ntve" Id="00000123"/><ScriptCode>// test</ScriptCode></Element>
+    <Element Type="FunctionCall" Id="AB000005"><FunctionDef Type="FunctionDef" Library="Ntve" Id="AB000001"/><Parameter Type="Param" Id="AB000004"/></Element>
+    <Element Type="Param" Id="AB000004"><ParameterDef Type="ParamDef" Library="Ntve" Id="AB000002"/>{argument}</Element>
+    </TriggerData>''', encoding='utf-8')
+
+    target = target_for(root, str(mods))
+    generator = Generator(target)
+    if reference is None:
+        with pytest.raises(SC2Error, match='unit reference requires a unit variable'):
+            generator.generate()
+        return
+    source = generator.generate()['source']
+    assert f'Register(gt_Start, {reference});' in source
+    document = next(d for d in target.documents if not d.standard)
+    call = ('', 'FunctionCall', 'AB000005')
+    with pytest.raises(SC2Error, match='explicit registration'):
+        generator.call(document, call, document.elements[call])
 
 
 def test_compatibility_body_substitutes_parameters_and_blocks_unknown_template(tmp_path):
@@ -192,6 +220,22 @@ def test_generate_real_dependency_check(tmp_path):
     assert 'TriggerCreate("gt_Start_Func")' in result['source']
     assert 'TriggerAddEventMapInit(gt_Start);' in result['source']
     assert result['complete']
+
+def test_trigger_condition_comment_does_not_enter_galaxy(tmp_path):
+    root, mods = gui_target(tmp_path)
+    path = root / 'Triggers'
+    source = path.read_text()
+    baseline = Generator(target_for(root, str(mods))).generate()['source']
+    source = source.replace('<Action Type="FunctionCall" Id="10000003"/>',
+                            '<Condition Type="Comment" Id="10000004"/>'
+                            '<Action Type="FunctionCall" Id="10000003"/>')
+    source = source.replace('</TriggerData>',
+                            '<Element Type="Comment" Id="10000004">'
+                            '<Comment>Condition annotation</Comment></Element></TriggerData>')
+    path.write_text(source)
+    result = Generator(target_for(root, str(mods))).generate()
+    assert result['source'] == baseline
+
 
 def test_catalog_only_generation_keeps_map_trigger_without_regenerating_dependency_gui(tmp_path):
     root,mods=gui_target(tmp_path)
@@ -516,6 +560,19 @@ def test_writer_transaction_and_conflict(tmp_path,monkeypatch):
     project=service.projects.open(str(root),True,search_roots=[str(mods)])['project_id']
     before=(root/'Triggers').read_bytes()
     candidate=write(service,project,[{'type':'Category','id':'AA000001','name':'New'}],mods_dir=str(mods))
+    assert candidate['gui_audit']['mode']=='prefer'
+    assert not candidate['gui_audit']['blocked']
+    assert candidate['gui_audit']['scripts'][0]['status']=='unchanged'
+    with pytest.raises(SC2Error) as pure:
+        write(service,project,[{'type':'Category','id':'AA000001','name':'New'}],
+              mods_dir=str(mods),gui_mode='pure')
+    assert pure.value.code=='trigger_gui_policy'
+    rewrite=[{'type':'FunctionCall','id':'10000003','children':[
+        {'tag':'FunctionDef','attributes':{'Type':'FunctionDef','Library':'Ntve','Id':'00000123'}},
+        {'tag':'ScriptCode','text':'return;'}]}]
+    with pytest.raises(SC2Error) as modified:
+        write(service,project,rewrite,mods_dir=str(mods))
+    assert modified.value.details['gui_audit']['scripts'][0]['owners'][0]['name']=='Start'
     assert candidate['state']=='prepared'
     assert (root/'Triggers').read_bytes()==before
     (root/'Triggers').write_bytes(before+b'\n')
@@ -526,6 +583,9 @@ def test_player_strings_and_unavailable_frontend(tmp_path,monkeypatch):
     root,mods=gui_target(tmp_path)
     changes=plan_write(root,[{'type':'Category','id':'AA000001','strings':{'Param/Value/AA000002':'Hello'}}])
     assert b'Param/Value/AA000002=Hello' in changes['zhCN.SC2Data/LocalizedData/GameStrings.txt']
+    with pytest.raises(SC2Error, match='different table'):
+        plan_write(root,[{'type':'Category','id':'AA000001',
+                          'strings':{'Button/Hotkey/ActivateStasisWard':'T'}}])
     monkeypatch.setenv('SC2_GALAXY_NODE',str(tmp_path/'missing-node'))
     with pytest.raises(SC2Error) as caught:check_files({'a.galaxy':'void F() {}'},'a.galaxy')
     assert caught.value.code=='galaxy_frontend_unavailable'

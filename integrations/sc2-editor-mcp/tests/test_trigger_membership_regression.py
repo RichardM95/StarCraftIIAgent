@@ -178,6 +178,23 @@ def test_layout_keeps_existing_checks():
     assert 'Library must precede map Root' in str(excinfo.value)
 
 
+@pytest.mark.parametrize('member_type', ['Variable', 'Trigger', 'Category'])
+def test_library_category_requires_explicit_member_library(member_type):
+    # B98370 removes these as library-zero references, even inside a Library.
+    text = _triggers(_root([('Category', CAT_C)]) +
+                     '<Element Type="Category" Id="%s"><Item Type="%s" Id="%s"/></Element>'
+                     % (CAT_C, member_type, TRIG_A))
+    with pytest.raises(SC2Error, match='explicit Library required'):
+        validate_editor_library_layout(ET.fromstring(text))
+
+
+def test_map_category_members_do_not_require_library():
+    text = (HEAD + '<Root><Item Type="Category" Id="CCCCCCCC"/></Root>'
+            '<Element Type="Category" Id="CCCCCCCC"><Item Type="Trigger" Id="AAAAAAAA"/></Element>'
+            '<Element Type="Trigger" Id="AAAAAAAA"/></TriggerData>')
+    validate_editor_library_layout(ET.fromstring(text))
+
+
 # 9. An already Root-registered element whose Root Item lacks Library must still be
 #    re-registered once, repairing the qualifier; it must not gain a second Item.
 def _root_members(text, typ, ident):

@@ -9,7 +9,7 @@ description: StarCraft II campaign Bank persistence, progress migration and save
 
 Read the target Triggers and current [project data](../../docs/agents/project-data.md) for Bank name, player, sections, keys, exported GUI actions and backup/restore order. Preserve existing saves. New keys or schema versions belong to the selected project's design, not to a universal section template.
 
-Prefer editable GUI actions for new persistence work. For existing Galaxy maintenance or explicit Galaxy requests, follow `sc2-galaxy-scripting` and verify exact native signatures. Generated scripts are read-only evidence.
+Use editable GUI actions for persistence and check [data coverage](../sc2-catalog-xml/SKILL.md#implementation-choice) for the effects being restored. Only [isolated test maps](../sc2-map-triggers/references/gui-first.md#test-maps) may use Custom Script. For test scripts follow [Galaxy guidance](../sc2-galaxy-scripting/SKILL.md) and verify exact native signatures. Generated scripts are read-only evidence.
 
 ## Read, apply and save
 
@@ -18,6 +18,12 @@ Prefer editable GUI actions for new persistence work. For existing Galaxy mainte
 3. Save after milestone writes, before the relevant unload/transition. A later backup or reload must not overwrite freshly earned progress. Match the project's synchronous/asynchronous action semantics.
 4. During migration, preserve already earned unlocks and unrelated keys; backfill only absent/new fields. Reset or removal requires the intended project behavior.
 5. Validate fresh Bank, existing Bank, ordinary save/load, victory transition and cross-map initialization separately. Record which scenario actually passed.
+
+## Campaign endings
+
+Trace reward selection → settlement → successful Bank write → cinematic completion or interruption → victory → menu completion → next campaign read and application. Compare the normal path, early and mid-scene skips, and replay where supported. Check that each eligible reward is saved once, including on repeated callbacks. Verify the destination with the actual saved state in an isolated profile.
+
+Report the last boundary observed. A marker replacing the save proves control flow only. A script-driven interruption leaves the real skip input untested. File contents alone do not establish menu state or inheritance. Keep unobserved boundaries open even after a successful Editor save.
 
 ## Progress appears lost
 

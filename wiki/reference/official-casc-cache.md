@@ -2,16 +2,26 @@
 
 [English](official-casc-cache.en.md)
 
-入口为 [sc2-official-cache.py](../../tools/sc2-official-cache.py)。CASC 只在显式 `probe` / `sync` 中打开；依赖、GUI、Catalog 和预检只消费已发布官方缓存，不加载 CascLib、不自动提取 CASC 或联网。本地打包组件通过 StormLib 只读访问，见[格式转换与归档读取](../../tools/README.md#打包组件与格式转换)。命令不改写项目配置、游戏或模组。
+入口为 [sc2-official-cache.py](../../tools/sc2-official-cache.py)。CASC 只在显式 `probe`、`extract`、`sync` 中打开；依赖、GUI、Catalog 和预检只消费已发布官方缓存，不加载 CascLib、不自动提取 CASC 或联网。本地打包组件通过 StormLib 只读访问，见[格式转换与归档读取](../../tools/README.md#打包组件与格式转换)。命令不改写项目配置、游戏或模组。
+
+## 提取单个官方素材
+
+从官方 Button 等记录定位纹理，核对提供组件的实际虚拟路径。例如在已有的独立资料目录指定一个新文件，下面的相对文件名以命令工作目录为准。
+
+```powershell
+python tools/sc2-official-cache.py extract --asset mods/liberty.sc2mod/base.sc2assets/assets/textures/btn-ability-protoss-shieldbattery-color.dds --output GuardianShield.dds --ui-language zh-CN
+```
+
+`extract` 探测后精确读取单文件，复核构建身份，输出文件路径、构建、DLL 与素材 SHA-256。目标父目录须已存在，禁止覆盖或写入游戏安装目录。素材不写入依赖缓存。多文件批量提取可用共享工具 `sc2_assets_casc_extract`，它使用独立的 .NET 后端。两种同名 DLL 不可互换。沙箱错误 2 先核实路径、权限和构建，再按权限流程复验。
 
 ## 诊断与同步
 
-安装目录默认取当前配置，DLL 必须显式传入。另一个安装使用 `--sc2-install-dir`，并为其目标指定实际 `--mods-dir`。
+安装目录默认取当前配置。默认使用随套件提供的 x64 原生 `tools/vendor/casclib/CascLib.dll`，加载前核对固定哈希。仅需替换为其他兼容原生库时指定 `--casc-dll`。另一个安装使用 `--sc2-install-dir`，并为其目标指定实际 `--mods-dir`。
 
 ```text
-python tools/sc2-official-cache.py probe --casc-dll "<CascLib.dll>"
-python tools/sc2-official-cache.py sync --target "<Components>" --casc-dll "<CascLib.dll>"
-python tools/sc2-official-cache.py sync --target "<Components>" --casc-dll "<CascLib.dll>" --apply
+python tools/sc2-official-cache.py --ui-language zh-CN probe
+python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<Components>"
+python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<Components>" --apply
 ```
 
 `probe` 输出安装布局、唯一活动构建、DLL 位数/指纹、接口、字符集尝试及 XML 样本的诊断 JSON。`read_verified` 要求存储打开、元数据和定义文件完整读取并可解析，不表示依赖完整。原生调用在独立子进程中执行，单次请求默认超时 60 秒，可用 `--timeout` 调整；异常、超时和崩溃成为诊断，句柄由子进程关闭/回收。
@@ -29,7 +39,7 @@ python tools/sc2-official-cache.py sync --target "<Components>" --casc-dll "<Cas
 `unresolved dependency` 或 `[engine/network]` 表示工具尚未解析该声明，不证明游戏安装缺少组件。官方战役组件可保存在游戏 CASC 中，无需同名的解包文件夹。例如，本机已核对的 SC2 `5.0.17.98370` 引擎内置链登记了 `campaigns/swarmstory.sc2campaign` → `campaigns/swarm.sc2campaign`；已有缓存未收录前者时也会阻断严格初始化。
 
 1. 保留原始依赖声明，核查目标安装、构建、引擎登记和匹配缓存的组件清单。`bnet:` 前缀本身不证明它是自定义网络依赖；同样，`Campaigns/` 路径本身不证明它是官方组件。区分“缓存未覆盖”“读取失败”和“真实自定义依赖缺失”。
-2. 对已确认的官方来源，按上节显式运行 `probe` 和 `sync` 预览，传入用户当前指定的 `--target`、`--sc2-install-dir` 与兼容的 `--casc-dll`。初始化失败后仍可能选中旧项目，不能让默认配置替代本次目标。DLL 位数须与运行工具的 Python 匹配。
+2. 对已确认的官方来源，按上节显式运行 `probe` 和 `sync` 预览，传入用户当前指定的 `--target`、`--sc2-install-dir`。初始化失败后仍可能选中旧项目，不能让默认配置替代本次目标。DLL 位数须与运行工具的 Python 匹配。
 3. 原生读取失败时，先查位数、接口与访问权限。沙箱内的 `CascOpenStorage ... failed: 2` 不能证明游戏缺文件；若有访问限制证据，通过权限流程重试同一只读探测，说明实际限制。使用本机可用的兼容 DLL，不把其他机器的绝对路径写成默认值。
 4. 预览确认来源、路径和完整性后，用 `sync --apply` 发布缓存，重跑原始严格初始化和 `validate-agent-config.py`。此流程恢复工具缓存，不要求用户解包、复制或重装官方组件。
 5. 若仍有缺口，报告实际未确认的证据及配置是否写入；只有用户明确接受不完整状态时才使用 `--allow-incomplete`。缓存覆盖缺口本身不是建议绕过校验的理由，也不能直接归为游戏依赖缺失。
@@ -72,7 +82,7 @@ GUI 保留库归属、参数、冲突和加载链检查，输出 `origin` / `cas
 ## 官方研究查询
 
 ```text
-python tools/sc2-official-cache.py sync --casc-dll "<CascLib.dll>" --allow-partial --apply
+python tools/sc2-official-cache.py --ui-language zh-CN sync --allow-partial --apply
 python tools/sc2-trigger-query.py find TriggerAddEvent --limit 5
 python tools/sc2-trigger-query.py show Ntve:FunctionDef:<ID>
 python tools/build-sc2-catalog-graph.py --official-research --out "<研究索引>" --sqlite-only

@@ -54,6 +54,8 @@ Use the [shared CLI or MCP](wiki/guides/shared-tools.en.md). Run `python tools/s
 
 ## Recent updates
 
+- **Agent task entry** After selecting a project, run `python tools/sc2.py start --query GUI --limit 2 --json --ui-language en` to check the source, issues and suggested checks. List available rules with `python tools/sc2.py rules --json --ui-language en`. See the [command guide](tools/README.en.md).
+- **Triggers and Catalog data** Use Catalog data first for production maps and mods, then implement the remaining logic in editable GUI triggers. The [GUI audit guide](wiki/guides/trigger-author.md) covers source and generated output. [Temporary project copies](docs/agents/project-data.en.md) explains how to create, keep and retire task directories.
 - **Offline GUI generation** now handles more control flow, array initializers, supported struct shapes, threaded actions with parameters and literal Bank preloads. The new read-only scanner identifies the first failure in each declaration across a target map or mod and its active dependencies. [Trigger pipeline (Chinese)](wiki/guides/trigger-pipeline.md)
 - **Offline builds** resolve Mods, Campaigns, the official cache and the game installation for each target. Builds record input and tool capability fingerprints and must be regenerated after dependencies or tools change. [Project isolation (Chinese)](wiki/guides/trigger-pipeline.md#新模组接入与多项目隔离)
 - **The isolated B98370 sample** records a native save and reopen, followed by an offline-packaged game run. The offline testing guide covers how to verify window focus and visible text when advancing a loading screen or submitting an authorized game command. [Sample evidence](integrations/sc2-editor-mcp/tests/fixtures/trigger-pipeline/editor-98370-coverage-evidence.json) · [Offline testing](wiki/guides/offline-testing.en.md)
@@ -89,7 +91,7 @@ The offline checker is an independent static frontend, not the Blizzard compiler
 | Talent-list export | Inspect UserData and static GUI registrations, export bilingual Excel through project mappings and resolve base values in descriptions | Mod path, field and rarity mappings; Excel export needs openpyxl | Read back the workbook and report missing, ambiguous and unresolved data; test runtime bonuses separately |
 | Checks, deployment and project records | Static checks, log diagnosis, deployment previews and authorized deployment, design and issue records | Explicit target, scope or reproduction evidence | Record static checks, conditional Editor acceptance and actual runtime results separately |
 
-The basic workflow uses local rules, skills and Python tools. Shared CLI/MCP, model delegation and Harness2 are optional extensions with separate local environments and connections. Workflows independent of them remain available without installation.
+Local Python tools work independently of the optional [SC2 CLI/MCP](wiki/guides/shared-tools.en.md).
 
 Data queries explain local overrides, inheritance and dependency providers, identifying uncertain merge rules or missing dependencies. Upgrades, behaviors and triggers may also change values at runtime, so final in-game behavior needs actual testing. Previews help inspect layout and data; verify actual visuals and pathing in the Editor and game.
 
@@ -108,7 +110,7 @@ The agent reads [AGENTS.md](AGENTS.en.md), current configuration and [wiki/index
 | Developer strings and anchors | `sc2-localization` |
 | Validation/deployment / Editor handoff | `sc2-tools-validation` / `sc2-editor-handoff` |
 | Terrain / Unit migration / Official assets | `sc2-terrain-editing` / `sc2-unit-migration` / `sc2-official-assets` |
-| Shared tools / Bounded model delegation | `sc2-shared-tools` / `sc2-deepseek-tasks` |
+| CLI/MCP | `sc2-shared-tools` |
 | Icon creation and small-size review | [sc2-icon-art](skills/sc2-icon-art/SKILL.md) |
 | Roguelike mechanics and restoration audits | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) |
 | Bilingual talent Excel export | [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
@@ -156,8 +158,7 @@ Before committing, inspect scope with `git status --short` and `git diff --check
 | Terrain operations and unit migration | [Terrain guide](wiki/guides/sc2-terrain-editing.en.md), [migration](wiki/guides/unit-migration.en.md) |
 | Offline builds and automated game checks | [Offline testing](wiki/guides/offline-testing.en.md) |
 | GUI generation coverage, dependency context and diagnostics | [Trigger pipeline (Chinese)](wiki/guides/trigger-pipeline.md) |
-| Shared CLI/MCP and model delegation | [Local installation, configuration, diagnosis and registration](wiki/guides/shared-tools.en.md) |
-| Harness2 experiments and skill optimization | [Linux/WSL setup, baselines, review and recovery](wiki/guides/harness2.en.md); actual runs consume model quota |
+| CLI/MCP | [SC2 CLI/MCP](wiki/guides/shared-tools.en.md) |
 
 Choose checks by change scope. Run commands from the workspace root:
 
@@ -203,4 +204,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: 9c15ced2971c69a58ac83b22910688436a379fe2b28e6341587905ec0e756c9c -->
+<!-- translation-source: README.md; sha256: 4f571af54e1d7e57af0d5980e1402eaadaf6f1b2914acad93c677c781d7ce6b9 -->

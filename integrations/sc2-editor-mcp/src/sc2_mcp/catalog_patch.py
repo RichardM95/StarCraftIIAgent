@@ -16,7 +16,7 @@ from .catalog import (_Library, _Patch, _Span, _catalog_name, _type_catalog, _sp
                       _insert_child, _replace_attribute, _ATTRIBUTE_NAMES, _ARRAY_NAMES, _CONTROL_ATTRIBUTES)
 from .catalog_rules import INDEXED_ARRAYS
 from .errors import SC2Error
-from .localization import render_localization_table
+from .localization import conventional_table, render_localization_table
 from .storage import guard_absolute_path, safe_path
 
 _ID = re.compile(r"[A-Za-z_][A-Za-z_0-9-]*\Z")
@@ -385,8 +385,8 @@ class _Planner:
                     raise SC2Error("catalog_patch_shadowed", "候选数组载荷被后续语言层覆盖", field_path=field, attribute=attr)
 
 
-def _plan_game_strings(planner, operations):
-    localized = [operation for operation in operations if "game_strings" in operation]
+def _plan_game_text(planner, operations, option, table, supported_fields):
+    localized = [operation for operation in operations if option in operation]
     if not localized:
         return {}
 
@@ -394,17 +394,21 @@ def _plan_game_strings(planner, operations):
     updates = defaultdict(dict)
     for operation in localized:
         action = operation["operation"]
-        by_field = operation["game_strings"]
+        by_field = operation[option]
         if action not in {"create", "set"} or not isinstance(by_field, dict) or not by_field:
-            raise SC2Error("invalid_catalog_game_strings", "game_strings 需要 create 或 set 操作及字段到语言的映射")
+            raise SC2Error("invalid_catalog_game_strings", f"{option} 需要 create 或 set 操作及字段到语言的映射")
         written = (operation.get("fields", {}) if action == "create"
                    else {operation["field_path"]: operation["value"]})
         kind = _catalog_name(operation["catalog"])
         effective = library.inspect(kind, operation["object_id"])["fields"]
         for field, by_locale in by_field.items():
-            if field not in _PLAYER_STRING_FIELDS or field not in written or not isinstance(by_locale, dict) or not by_locale:
-                raise SC2Error("invalid_catalog_game_strings", "game_strings 需要本操作中写入的 Name、Tooltip 或 Description 字段及语言值", field=field)
+            if field not in supported_fields or field not in written or not isinstance(by_locale, dict) or not by_locale:
+                raise SC2Error("invalid_catalog_game_strings", f"{option} 需要本操作中写入的字段及语言值", field=field)
             key = written[field]
+            expected_table = conventional_table(key)
+            if expected_table and expected_table != table:
+                raise SC2Error("LOCALIZATION_WRONG_TABLE", "键的常规用途与写入表不一致",
+                               key=key, target=expected_table, table=table)
             if effective.get(field, {}).get("value") != key:
                 raise SC2Error("catalog_game_string_shadowed", "最终 Catalog 字段未引用此次提供的字符串键", field=field, key=key)
             for locale, value in by_locale.items():
@@ -425,7 +429,7 @@ def _plan_game_strings(planner, operations):
     for locale, values in updates.items():
         if locale not in registered:
             raise SC2Error("catalog_game_text_unregistered", "目标组件未注册此语言的 GameText", locale=locale)
-        path = safe_path(planner.root, f"{locale}.SC2Data/LocalizedData/GameStrings.txt")
+        path = safe_path(planner.root, f"{locale}.SC2Data/LocalizedData/{table}.txt")
         changes[path] = render_localization_table(path, planner.root, planner.baseline(path) or b"", values)
     return changes
 
@@ -438,14 +442,15 @@ def _build_catalog_patch(root: Path, roots: list[Path], operations: list[dict]):
     append/restore additionally require explicit ``attributes``. ``create``
     requires class and a field mapping, while ``clone`` requires source_id and
     a nonempty field-path list. ``set`` and ``create`` can supply
-    ``game_strings`` as field -> locale -> text for fields written by that operation.
+    ``game_strings`` and ``game_hotkeys`` map written fields to locale-specific values.
     """
     if not isinstance(operations, list) or not operations or len(operations) > 10000:
         raise SC2Error("invalid_catalog_operations", "需要 1 至 10000 项 Catalog 操作")
     planner = _Planner(root, roots)
     for operation in operations:
         planner.apply(operation)
-    text_changes = _plan_game_strings(planner, operations)
+    text_changes = _plan_game_text(planner, operations, "game_strings", "GameStrings", _PLAYER_STRING_FIELDS)
+    text_changes.update(_plan_game_text(planner, operations, "game_hotkeys", "GameHotkeys", {"Hotkey"}))
     for path, before in planner.baselines.items():
         if (path.read_bytes() if path.is_file() else None) != before:
             raise SC2Error("catalog_source_changed", "规划期间本地来源变化", path=str(path))

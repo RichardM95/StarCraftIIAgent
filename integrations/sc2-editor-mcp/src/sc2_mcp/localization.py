@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from sc2_mcp.errors import SC2Error
 
@@ -21,6 +22,27 @@ _BOM_CHAR = "\ufeff"
 _BACKUP_PARTS = {"backup", "backups", "_codex_backups", ".git", "__pycache__", ".pytest_cache", "node_modules"}
 _LOCALE_RE = re.compile(r"^[a-z]{2}[A-Z]{2}$")
 _KEY_RE = re.compile(r"^[^\s=\x00\r\n]+$")
+TABLE_NAMES = ("GameStrings", "ObjectStrings", "TriggerStrings", "GameHotkeys", "ConversationStrings")
+
+
+def conventional_table(key: str) -> str | None:
+    """Recognize conventional keys; custom anchors need a known consumer."""
+    family, _, tail = key.partition("/")
+    field, _, identifier = tail.partition("/")
+    if not identifier:
+        return None
+    if field in {"EditorPrefix", "EditorSuffix", "EditorDescription"}:
+        return "ObjectStrings"
+    if family == "Button":
+        return {"Name": "GameStrings", "Tooltip": "GameStrings", "Hotkey": "GameHotkeys"}.get(field)
+    if family == "Param" and field == "Value":
+        return "GameStrings"
+    if family in {"Library", "Category", "Trigger", "FunctionDef", "ParamDef", "Variable", "Preset", "PresetValue"}:
+        if field in {"Name", "Grammar", "Hint"}:
+            return "TriggerStrings"
+    if family == "VoiceOver" or family == "Conversation" and re.fullmatch(r"(?:Group|Comment)\d+", identifier):
+        return "ConversationStrings"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +245,8 @@ def _validate_value(value) -> str:
     return value
 
 
-def plan_localization_set(root, updates: dict[str, str], locale: str = "zhCN") -> dict:
+def plan_localization_set(root, updates: dict[str, str], locale: str = "zhCN", *,
+                          table: str | None = None, move_from: str | None = None) -> dict:
     """Plan precise line edits / appends for localization keys.
 
     Returns ``{relative_posix_path: bytes}`` and never writes changes.
@@ -236,18 +259,106 @@ def plan_localization_set(root, updates: dict[str, str], locale: str = "zhCN") -
         raise SC2Error("LOCALIZATION_INVALID_LOCALE", f"invalid locale: {locale!r}", locale=locale)
 
     root = Path(root)
-    files = [_parse_file(p, root) for p in _find_localization_files(root, locale)]
+    if table is not None and table not in TABLE_NAMES or move_from is not None and (
+            move_from not in TABLE_NAMES or table is None or table == move_from):
+        raise SC2Error("LOCALIZATION_INVALID_TABLE", "Select distinct supported source and destination tables.")
+    try:
+        paths = _find_localization_files(root, locale)
+    except SC2Error as exc:
+        if exc.code != "LOCALIZATION_SOURCE_MISSING" or table is None:
+            raise
+        paths = []
+    files = [_parse_file(p, root) for p in paths]
+    buckets = {}
+    for key, value in updates.items():
+        key = _validate_key(key)
+        purpose = table or conventional_table(key)
+        if purpose is None:
+            occurrences = _find_occurrences(files, key)
+            if occurrences:
+                path = Path(occurrences[0]["info"]["relpath"])
+                supported = next((name for name in TABLE_NAMES if path.name.casefold() == (name + ".txt").casefold()), None)
+                canonical = (locale.casefold() + ".sc2data", "localizeddata")
+                purpose = (supported if len(occurrences) == 1
+                           and tuple(p.casefold() for p in path.parts[:-1]) == canonical else None)
+                buckets.setdefault(purpose, {})[key] = value
+            elif len(files) == 1 and files[0]["path"].name.casefold() == "gamestrings.txt":
+                buckets.setdefault("GameStrings", {})[key] = value
+            else:
+                raise SC2Error("LOCALIZATION_TABLE_REQUIRED", "Select the table for this new key.",
+                               key=key, tables=TABLE_NAMES)
+        else:
+            buckets.setdefault(purpose, {})[key] = value
 
-    # Primary table for brand new keys: prefer GameStrings.txt, else first file.
-    primary = None
-    for info in files:
-        if info["path"].name.lower() == "gamestrings.txt":
-            primary = info
-            break
-    if primary is None:
-        primary = files[0]
+    def installed(name):
+        wanted = (locale + ".SC2Data", "LocalizedData", name + ".txt")
+        return next((info for info in files if tuple(p.casefold() for p in Path(info["relpath"]).parts)
+                     == tuple(p.casefold() for p in wanted)), None)
 
-    return _plan_updates(files, primary, updates)
+    changes = {}
+    for purpose, values in buckets.items():
+        if purpose is None:
+            changes.update(_plan_updates(files, None, values))
+            continue
+        target = installed(purpose)
+        if table is None:
+            for key in values:
+                misplaced = [o["entry"]["path"] for o in _find_occurrences(files, key)
+                             if o["info"] is not target]
+                if misplaced and (target is None or key not in target["keys"]):
+                    raise SC2Error("LOCALIZATION_WRONG_TABLE", "Select the destination table and confirm whether to move the old entry.",
+                                   key=key, sources=misplaced, target=purpose + ".txt")
+        if target is None:
+            manifest = root / "ComponentList.SC2Components"
+            registered = manifest.is_file() and any(
+                child.get("Locale", "").casefold() == locale.casefold()
+                and child.get("Type") == "text" and (child.text or "").strip() == "GameText"
+                for child in ET.parse(manifest).getroot())
+            if not registered:
+                raise SC2Error("LOCALIZATION_UNREGISTERED_LOCALE", "Register the locale before creating a table.",
+                               locale=locale, table=purpose)
+            path = root / f"{locale}.SC2Data" / "LocalizedData" / f"{purpose}.txt"
+            target = _parse_file(path, root, raw=b"")
+        changes.update(_plan_updates([target], target, values))
+    if move_from is not None:
+        origin = installed(move_from)
+        if origin is None:
+            raise SC2Error("LOCALIZATION_SOURCE_MISSING", "The requested source table does not exist.", table=move_from)
+        destination = installed(table)
+        line_indices = set()
+        for key in updates:
+            entries = origin["keys"].get(key, [])
+            if len(entries) != 1:
+                raise SC2Error("LOCALIZATION_MOVE_SOURCE", "The source must have one row per moved key.", key=key)
+            existing = destination["keys"].get(key, []) if destination else []
+            if existing and existing[0]["value"] != entries[0]["value"]:
+                raise SC2Error("LOCALIZATION_MOVE_CONFLICT", "The destination already has a different value.", key=key)
+            line_indices.add(entries[0]["line"] - 1)
+        retained = [row for i, row in enumerate(origin["lines"]) if i not in line_indices]
+        changes[origin["relpath"]] = _encode(origin["newline"].join(retained), origin["had_bom"])
+    return changes
+
+
+def table_findings(local, effective, game_consumers):
+    """Return confirmed and conventional table diagnostics without moving values."""
+    findings = []
+    for source, entries in local.items():
+        for key, value in entries.items():
+            expected = conventional_table(key)
+            places = sorted(game_consumers.get(key, ()))
+            if places and expected not in (None, "GameStrings"):
+                continue  # Two independent consumers can require both tables.
+            target = expected or ("GameStrings" if places else None)
+            if target is None or target == source:
+                continue
+            resolved = effective.get(target, {}).get(key)
+            if not resolved:
+                status = "wrong-table-only" if value else "target-missing"
+            else:
+                status = "same-value" if resolved == value else "different-values"
+            findings.append({"key": key, "source": source, "target": target, "status": status,
+                             "consumer": places[0] if places else "conventional key"})
+    return findings
 
 
 def render_localization_table(path: Path, root: Path, raw: bytes, updates: dict[str, str]) -> bytes:

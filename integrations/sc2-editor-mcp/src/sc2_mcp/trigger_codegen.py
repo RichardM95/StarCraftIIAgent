@@ -37,6 +37,7 @@ class Generator:
         self.body_decl_lens = {}
         self.body_init_lens = {}
         self.resource_inputs = {}
+        self.campaign_ai = set()
         # (path,key) of every Variable registered at Root/Category, plus the minimal
         # ['array'|'constant'] facts applied after the complete registration pass.
         self.global_variables = {}
@@ -144,7 +145,7 @@ class Generator:
         constant=container is not None and container.find('Constant') is not None
         if constant:
             identity=(str(d.path),key)
-            global_constant='constant' in self.global_variables.get(identity,{})
+            global_constant=any(k in self.global_variables.get(identity,{}) for k in ('constant','group_factory'))
             if tag!='VariableType' or (not global_constant and identity not in self.local_constants):self.error('unsupported array/reference type',d,key)
             tags={'Type','Constant','GameType'} if global_constant and value=='gamelink' else {'Type','Constant'}
             if (any(c.tag not in tags for c in container) or len(container.findall('Type'))!=1 or len(container.findall('Constant'))!=1
@@ -268,6 +269,14 @@ class Generator:
             if (len(e.findall('ValueId'))==1 and ident.isdigit() and 0<=int(ident)<=4
                     and all(c.tag in {'ParameterDef','ValueType','ValueId','Comment'} for c in e)):
                 return str(int(ident))
+        # Map-defined groups have a numeric handle, independent of placed unit ordinals.
+        if (not key[0] and not variants and value_id is not None and value_type is not None
+                and value_type.get('Type') == 'unitgroup' and len(e.findall('ValueId')) == 1
+                and len(e.findall('ValueType')) == 1 and len(e.findall('ParameterDef')) == 1
+                and all(c.tag in {'ParameterDef','ValueType','ValueId','Comment'} for c in e)):
+            ident = value_id.get('Id', '')
+            if re.fullmatch('[0-9]{1,10}', ident) and 0 < int(ident) <= 2147483647:
+                return f'UnitGroupFromId({int(ident)})'
         if value_id is not None and value_type is not None and value_type.get('Type') in {'unit','point','camerainfo','doodad'}:
             # Native map unit parameters can also carry a numeric picker ordinal in Value.
             # The placed object is identified by ValueId, as in the editor's UnitFromId call.
@@ -349,9 +358,13 @@ class Generator:
                 if any(x>255 for x in channels):self.error('invalid color channel',d,key)
                 return self.mapping().bind('ColorWithAlpha','color',['fixed']*4,[format(x*100/255,'.8f') for x in channels],False,d,key,key)
             if t in {'string','gamelink','anygamelink'}:return json.dumps(value,ensure_ascii=True)
-            if (t in {'actormsg','timeofday','layoutframe'} and self.mapping().aliases.get(t)=='string'
+            if (t in {'actormsg','timeofday','layoutframe','layoutframerel'} and self.mapping().aliases.get(t)=='string'
                     and len(e.findall('Value'))==1 and len(e.findall('ValueType'))==1
                     and all(c.tag in {'ParameterDef','Value','ValueType','Comment'} for c in e)):
+                if t=='layoutframerel':
+                    # DialogControlHookup takes the child name relative to its parent panel.
+                    value=value.rsplit('/',1)[-1]
+                    if not value:self.error('empty relative layout frame',d,key)
                 return json.dumps(value,ensure_ascii=True)
             if t=='catalogentry' and self.mapping().aliases.get(t)=='string':
                 if (set(c.tag for c in e)<={'ParameterDef','Value','ValueType','Comment'}
@@ -408,6 +421,23 @@ class Generator:
                     and (self.mapping().aliases.get(t)=='string' or t in {'fontstyle','gameoption','gameoptionvalue'})
                     and all(c.tag in {'ParameterDef','Value','ValueType','ValueContext','Comment','ExpressionCode'} for c in e)):
                 return json.dumps(value,ensure_ascii=True)
+            if t == 'aidef' and not key[0] and re.fullmatch(r'ai[0-9A-F]{8}', value):
+                from xml.etree import ElementTree as ET
+                from .storage import digest, safe_path
+                if any(c.tag not in {'ParameterDef','Value','ValueType','Comment'} for c in e):
+                    self.error('invalid CustomAI literal', d, key)
+                path = safe_path(d.component, 'CustomAI')
+                if not path.is_file():
+                    self.error('missing CustomAI', d, key)
+                raw = path.read_bytes()
+                if len(ET.fromstring(raw).findall("Definition[@Id='%s']" % value[2:])) != 1:
+                    self.error('unknown CustomAI definition', d, key)
+                self.resource_inputs[str(path)] = {'sha256':digest(raw),'kind':'CustomAI'}
+                script = safe_path(d.component, value + '.galaxy')
+                if not script.is_file():
+                    self.error('missing CustomAI script', d, key)
+                self.campaign_ai.add(value)
+                return json.dumps(value)
             self.error('unsupported literal',d,key)
         dd,k,el=self.resolve(v,d,key)
         if k[1] == 'ParamDef':
@@ -893,8 +923,9 @@ class Generator:
             definition=pe.find('ParameterDef')
             fd,fk,fe=self.resolve(definition,pd,pk)
             if fk in args:self.error('duplicate argument',d,key)
-            args[fk]=self.expr(pd,pk,pe)
+            args[fk]=(self.expr(pd,pk,pe),pd,pk,pe)
         values=[]
+        argument_nodes=[]
         definitions=[]
         scope={}
         for p in f.findall('Parameter'):
@@ -903,12 +934,30 @@ class Generator:
             if pk not in args:
                 raise SC2Error('trigger_argument_missing','missing explicit argument',path=str(d.path),node=list(key),
                                function=name,definition=list(k),expected_parameter=list(pk),actual_parameters=[list(a) for a in args])
-            values.append(args.pop(pk))
+            value,arg_doc,arg_key,arg=args.pop(pk)
+            values.append(value)
+            argument_nodes.append((arg_doc,arg_key,arg))
             definitions.append((pd,pk,pe))
             scope[(str(pd.path),pk)] = values[-1]
         if args:
             raise SC2Error('trigger_argument_foreign','foreign argument',path=str(d.path),node=list(key),
                            function=name,definition=list(k),actual_parameters=[list(a) for a in args])
+        if k in {('Ntve','FunctionDef','D8A21F36'), ('Ntve','FunctionDef','898E65C3')}:
+            start = k[2] == 'D8A21F36'
+            params = ['4F3FEDDF','E3FCBA53'] if start else ['9904C380']
+            if (not statement or f.find('FlagCustomAI') is None or [pk[2] for _,pk,_ in definitions] != params
+                    or values[0] not in {json.dumps(ai) for ai in self.campaign_ai}):
+                self.error('unsupported CustomAI action',d,key)
+            if start:
+                return 'cai_start('+values[0]+', '+values[1]+');'
+            return 'cai_waves_stop('+values[0]+');'
+        if k == ('Ntve','FunctionDef','DF489D52'):
+            if (statement or name != 'StringToText24' or f.find('FlagOperator') is None
+                    or f.find('ReturnType/Type[@Value="string"]') is None
+                    or [pk for _,pk,_ in definitions] != [('Ntve','ParamDef','D40AB0B4')]
+                    or definitions[0][2].find('ParameterType/Type[@Value="fontstyle"]') is None):
+                self.error('unsupported font style conversion',dd,k)
+            return '('+values[0]+')'
         if k==('Ntve','FunctionDef','3152CF4A'):
             if (statement or name!='ConvertPresetToReal' or f.find('FlagOperator') is None
                     or f.find('FlagCall') is None or f.find('ScriptCode') is not None
@@ -1307,19 +1356,32 @@ class Generator:
             self.error('unsupported expression template',dd,k)
         if f.find('FlagNative') is not None:
             if not name or not re.fullmatch(r'[A-Za-z_]\w*',name):self.error('invalid native binding',dd,k)
+            is_event=f.find('FlagEvent') is not None
+            if is_event and event_trigger is None:self.error('event call requires explicit registration trigger',d,key)
             types=[]
             for i,(pd,pk,pe) in enumerate(definitions):
                 parameter_type=self.mapping().raw_type(pe,pd,pk,'ParameterType')
-                if parameter_type=='unitref':
-                    # B98370 AnyUnit uses the null unitref directly; only concrete unit expressions are converted.
-                    if values[i]!='null':
-                        conversion=self.mapping().candidates('UnitRefFromUnit')
-                        if not any(r['return']=='unitref' and r['parameters']==['unit'] for r in conversion):
-                            self.error('unit reference conversion declaration missing',d,key)
-                        values[i]='UnitRefFromUnit('+values[i]+')'
+                if parameter_type=='unitref' and values[i]!='null':
+                    conversion_name,conversion_type='UnitRefFromUnit','unit'
+                    arg_doc,arg_key,arg=argument_nodes[i]
+                    variable=arg.find('Variable')
+                    if is_event and variable is not None:
+                        var_doc,var_key,var=self.resolve(variable,arg_doc,arg_key)
+                        if (str(var_doc.path),var_key) in self.global_variables:
+                            # Match the Editor's late-bound reference to a global unit slot.
+                            variable_type=self.typ(var,var_doc,var_key,'VariableType')
+                            if not re.fullmatch(r'unit(?:\[\d+\])*',variable_type):
+                                self.error('unit reference requires a unit variable',arg_doc,arg_key)
+                            if not re.fullmatch(r'[A-Za-z_]\w*(?:\[\d+\])*',values[i]):
+                                self.error('unsupported unit reference to a dynamic array index',arg_doc,arg_key)
+                            conversion_name,conversion_type='UnitRefFromVariable','string'
+                            values[i]=json.dumps(values[i])
+                    candidates=self.mapping().candidates(conversion_name)
+                    if not any(r['return']=='unitref' and r['parameters']==[conversion_type] for r in candidates):
+                        self.error('unit reference conversion declaration missing: '+conversion_name,d,key)
+                    values[i]=conversion_name+'('+values[i]+')'
                 types.append(parameter_type)
-            if f.find('FlagEvent') is not None:
-                if event_trigger is None:self.error('event call requires explicit registration trigger',d,key)
+            if is_event:
                 values.insert(0,event_trigger)
                 types.insert(0,'trigger')
             value=self.mapping().bind(name,self.mapping().raw_type(f,dd,k,'ReturnType'),types,values,statement,d,key,k,dd)
@@ -1331,6 +1393,19 @@ class Generator:
             if k[0] not in self.external_libraries:self.functions[(str(dd.path),k)]=(dd,k,f)
         value=name+'('+', '.join(values)+')'
         return value+';' if statement else value
+
+    def validate_native_declaration(self,d,k,e):
+        fields={'Identifier','Label','FlagNative','FlagAction','FlagCall','ReturnType','Parameter'}
+        if any(child.tag not in fields for child in e):
+            self.error('unsupported native declaration fields',d,k)
+        name=e.findtext('Identifier')
+        params=[]
+        for ref in e.findall('Parameter'):
+            pd,pk,pe=self.resolve(ref,d,k)
+            params.append(self.mapping().raw_type(pe,pd,pk,'ParameterType'))
+        result=self.mapping().raw_type(e,d,k,'ReturnType')
+        if not name or not any(r['return']==result and r['parameters']==params for r in self.mapping().candidates(name)):
+            self.error('native declaration signature mismatch: '+str(name),d,k)
 
     def body(self,d,key,e):
         allowed={'Identifier','Variable','Action','FunctionCall','Event','Condition','Disabled','InitOff','FlagInitiallyOff','FlagRunOnMapInit','FlagAction','FlagCall','FlagCondition','FlagEvent','FlagInternal','FlagHidden','Parameter','ReturnType','Label','Comment','Internal','FlagCreateThread'}
@@ -1390,7 +1465,19 @@ class Generator:
                 if v.find('Value') is not None:
                     if v.findall('VariableType/ArraySize'):
                         initial=self.param(v.find('Value'),vd,vk)
-                        if initial not in {'""','null','0','0.0','false'}:self.error('unsupported array initializer',vd,vk)
+                        if initial not in {'""','null','0','0.0','false'}:
+                            sizes=v.findall('VariableType/ArraySize')
+                            kind=v.find('VariableType/Type').get('Value')
+                            if len(sizes)!=1 or not (
+                                    (kind=='int' and re.fullmatch(r'-?[0-9]+',initial))
+                                    or (kind=='bool' and initial=='true')
+                                    or (kind=='timer' and initial=='TimerCreate()')):
+                                self.error('unsupported array initializer',vd,vk)
+                            # Editor ArraySize is inclusive. Keep the entire loop before trigger guards.
+                            if 'int init_i;' not in locals:locals.append('int init_i;')
+                            maximum=int(sizes[0].get('Value'))
+                            code.extend([f'for (init_i = 0; init_i <= {maximum}; init_i += 1) {{',
+                                         f'    {self.symbol(vd,vk)}[init_i] = {initial};','}'])
                     else:code.append(self.symbol(vd,vk)+' = '+self.param(v.find('Value'),vd,vk)+';')
             # Native trigger callbacks initialize GUI locals before evaluating conditions.
             # Keep this boundary explicit: action-owned loop/cache assignments stay after guards.
@@ -1463,7 +1550,13 @@ class Generator:
                         if identity in self.global_variables:self.error('duplicate global variable declaration',dd,k)
                         self.global_variables[identity]={}
                         globals.append((dd,k,e))
-                    elif k[1]=='FunctionDef':self.functions[(str(dd.path),k)]=(dd,k,e)
+                    elif k[1]=='FunctionDef':
+                        # Native GUI declarations bind at their call sites. Emitting an
+                        # empty local function here would hide the engine implementation.
+                        if e.find('FlagNative') is not None:
+                            self.validate_native_declaration(dd,k,e)
+                        else:
+                            self.functions[(str(dd.path),k)]=(dd,k,e)
                     elif k[1]=='Structure':
                         identity=(str(dd.path),k)
                         if identity in self.structures:self.error('duplicate structure declaration',dd,k)
@@ -1519,7 +1612,9 @@ class Generator:
                 body=self.body(d,k,e)
                 conditions=[]
                 for ref in e.findall('Condition'):
-                    cd,ck,c=self.resolve(ref,d,k); conditions.append(self.call(cd,ck,c,False))
+                    cd,ck,c=self.resolve(ref,d,k)
+                    if ck[1]!='Comment':
+                        conditions.append(self.call(cd,ck,c,False))
                 guard=' && '.join(x for x in conditions if x) or 'true'
                 local_count=self.body_decl_lens.get((str(d.path),k),len(e.findall('Variable')))
                 body_lines=body.splitlines()
@@ -1574,6 +1669,19 @@ class Generator:
         shift=len(prelude)
         for m in self.source_map:m['start']+=shift;m['end']+=shift
         self.source_map.extend(structure_maps)
+        if self.campaign_ai:
+            ai_ids = sorted(self.campaign_ai)
+            header = ['include "' + ai + '"' for ai in ai_ids]
+            header.extend(['string[16] cai_playerAI;', 'void cai_start(string ai, int p) {',
+                           'if (p < 0 || p >= 16) { return; }', 'cai_playerAI[p] = ai;'])
+            header.extend(f'if (ai == "{ai}") {{ {ai}_start(p); }}' for ai in ai_ids)
+            header.extend(['}', 'void cai_waves_stop(string ai) {'])
+            header.extend(f'if (ai == "{ai}") {{ {ai}_waves_stop(); }}' for ai in ai_ids)
+            header.append('}')
+            prelude[:0] = header
+            for item in self.source_map:
+                item['start'] += len(header)
+                item['end'] += len(header)
         init=[line for group in schedule.values() for line in group]
         proof=[]
         if proof_token:
@@ -1680,7 +1788,7 @@ class Generator:
             self.error('unsupported handle array initializer',d,key)
         pd,pk,pe=self.resolve(ref,d,key)
         if scalar_type in {'unitgroup','timer'} and pe is not None and pk[1]=='Param' and pe.find('FunctionCall') is not None:
-            return self.handle_array_factory(d,key,pd,pk,pe,scalar_type)
+            return self.handle_factory(d,key,pd,pk,pe,scalar_type)
         presets=pe.findall('Preset') if pe is not None and pk[1]=='Param' else []
         if (len(presets)!=1 or set(presets[0].attrib)!={'Type','Library','Id'} or len(presets[0])
                 or presets[0].get('Type')!='PresetValue' or presets[0].get('Library')!='Ntve' or not (presets[0].get('Id') or '').strip()
@@ -1688,13 +1796,14 @@ class Generator:
             self.error('unsupported handle array initializer',d,key)
         self.skipped.append({'node':list(key),'path':str(d.path),'note':'handle array default initializer'})
 
-    def handle_array_factory(self,d,key,param_doc,param_key,param,scalar_type):
+    def handle_factory(self,d,key,param_doc,param_key,param,scalar_type):
         # The editor allocates one new handle per slot for these native factories.
         factory_id,factory_name={
             'unitgroup':('00000104','UnitGroupEmpty'),
+            'playergroup':('00000056','PlayerGroupEmpty'),
             'timer':('00000193','TimerCreate'),
         }[scalar_type]
-        error=f'unsupported {scalar_type} array initializer'
+        error='unsupported constant value' if scalar_type=='playergroup' else f'unsupported {scalar_type} array initializer'
         call_ref = param.find('FunctionCall')
         reference_attributes = {'Type', 'Library', 'Id'}
         if (len(param) != 1 or len(call_ref) or set(call_ref.attrib) - reference_attributes
@@ -1859,6 +1968,19 @@ class Generator:
         constants=vt.findall('Constant') if vt is not None else []
         name=heads[0].get('Value') if len(heads)==1 else None
         type_tags={'Type','Constant'}|({'GameType'} if name=='gamelink' else set())
+        # The campaign editor emits a mutable handle initialized in InitGlobals
+        # for a constant player group constructed with PlayerGroupEmpty().
+        if (name=='playergroup' and set(heads[0].attrib)=={'Value'} and not len(heads[0])
+                and len(constants)==1 and not constants[0].attrib and not len(constants[0])
+                and {c.tag for c in vt}==type_tags and len(e.findall('Value'))==1):
+            ref=e.find('Value')
+            if len(ref) or set(ref.attrib)-{'Type','Library','Id'} or ref.get('Type')!='Param':
+                self.error('unsupported constant value',d,key)
+            pd,pk,pe=self.resolve(ref,d,key)
+            if pe is not None and pk[1]=='Param' and [c.tag for c in pe]==['FunctionCall']:
+                self.handle_factory(d,key,pd,pk,pe,name)
+                self.global_variables[identity]['group_factory']=True
+                return
         if (len(heads)!=1 or set(heads[0].attrib)!={'Value'} or len(heads[0])
                 or name not in {'int','fixed','gamelink'}
                 or len(constants)!=1 or constants[0].attrib or len(constants[0])

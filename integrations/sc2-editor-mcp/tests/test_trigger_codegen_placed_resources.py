@@ -5,6 +5,16 @@ import pytest
 from sc2_mcp.trigger_codegen import Generator
 from sc2_mcp.errors import SC2Error
 
+def test_char_map_group_reference(tmp_path):
+    g, d = context(tmp_path, '<PlacedObjects/>')
+    e = E.fromstring('<Element Type="Param" Id="9AC99A76"><ParameterDef Type="ParamDef" Library="Ntve" Id="F96B466D"/><ValueType Type="unitgroup"/><ValueId Id="1"/></Element>')
+    assert g.expr(d, ('', 'Param', '9AC99A76'), e) == 'UnitGroupFromId(1)'
+    for value in ('-1', '0', '2147483648', '1 + 1'):
+        e.find('ValueId').set('Id', value)
+        with pytest.raises(SC2Error):
+            g.expr(d, ('', 'Param', '9AC99A76'), e)
+
+
 def context(tmp_path,objects):
     (tmp_path/'Objects').write_text(objects,encoding='utf-8')
     g=Generator.__new__(Generator);g.resource_inputs={}

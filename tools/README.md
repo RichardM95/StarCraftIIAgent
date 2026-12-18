@@ -1,8 +1,8 @@
 # 自定义战役工具指南
 
-查素材来源、跨文件引用、修改影响和 Galaxy 调用链时，运行 `python tools/sc2-local.py --ui-language zh-CN graph --help`。按[SC2Graph 指南](../wiki/guides/sc2graph.md)选择操作，使用 `graph search --help` 等命令查看对应参数。
-
 [English](README.en.md)
+
+查素材来源、跨文件引用、修改影响和 Galaxy 调用链时，运行 `python tools/sc2-local.py --ui-language zh-CN graph --help`。按[SC2Graph 指南](../wiki/guides/sc2graph.md)选择操作，使用 `graph search --help` 等命令查看对应参数。
 
 本目录包含《星际争霸 II》自定义战役开发所需的维护助手、静态检查器、catalog 查询工具和自动化测试入口。
 
@@ -22,7 +22,7 @@
 | **校验 GameData XML 与 Galaxy** | `python tools/validate-mod.py` | 使用正式 XSD 校验 GameData XML，并检查 Galaxy 变量提升、非法语法和 include 路径 |
 | **检查递归模组依赖** | `python tools/inspect-mod-dependencies.py` | 从 ComponentList 的 info 组件出发，递归解析本地 `.SC2Mod` 依赖 |
 | **扫描离线 GUI 生成覆盖** | `python tools/sc2-trigger-coverage.py --ui-language zh-CN --target "<地图或模组>"` | 可重复传入目标，按声明定位首个生成失败；`--check-static` 对完整闭包增加内存静态检查。见[覆盖诊断](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
-| **诊断或同步官方 CASC 来源** | `python tools/sc2-official-cache.py probe --casc-dll "<DLL>"` | [只读探测与显式同步](../wiki/reference/official-casc-cache.md)；sync 默认预览，通过校验并加 --apply 才发布共用缓存 |
+| **诊断或同步官方 CASC 来源** | `python tools/sc2-official-cache.py probe --ui-language zh-CN` | [内置原生库探测、单文件提取与显式同步](../wiki/reference/official-casc-cache.md)；sync 默认预览，通过校验并加 --apply 才发布共用缓存 |
 | **迁移自定义单位数据链** | `python tools/sc2-migrate.py plan --source "<来源.SC2Mod>" --target "<目标.SC2Mod>"` | [分析、选择、包导出与事务导入](../wiki/guides/unit-migration.md)；真实写入需显式 --apply |
 | **查询单位、技能或数据链** | `python tools/sc2-catalog-query.py <cmd>` | 节省上下文的 catalog 查询：查找对象、解析引用并输出依赖链，无需载入大型 XML |
 | **查询精确样例对象** | `python tools/sc2-reference-query.py object Unit:Marine --component liberty` | 返回组件中的完整 XML 对象；可用 `--max-chars` 限制输出 |
@@ -144,10 +144,65 @@ Catalog 构建遇到 XML 解析失败会中止发布并保留旧索引；`--allo
 
 ## 共享本地工具与 MCP
 
-[安装、调用、DeepSeek 与恢复](../wiki/guides/shared-tools.md)。`sc2-local.py` 与 `deepseek-task.py` 使用独立环境；MCP 与本地命令共享业务实现和项目状态。安装、诊断及全局注册使用 `sc2-integration.py`。
+[SC2 CLI/MCP](../wiki/guides/shared-tools.md)
 
-## Harness2
+## SC2 统一入口
 
-`python tools/harness2.py --ui-language zh-CN demo --k 2` 通过 WSL 运行官方本地 demo。环境、模型配置与适用范围见 [Harness2 指南](../wiki/guides/harness2.md)。
+`python tools/sc2.py --help`
 
-`sc2-optimize --skill <ID>` 或 `sc2-optimize --batch <JSON清单>` 使用真实 Codex 验证专业技能；不传选择参数保留本地化流程。[24 项分组清单](harness2-skills.json)定义固定顺序与验收类型。候选采用受限的按需资料读取，收益计入资料选择与求解的全部输入 token；每组经过独立案例和主智能体差异审查后，用 `sc2-apply` 合并，按实验目录用 `sc2-restore` 受保护恢复。
+### 接续问题与检查 ID
+
+`start --query PassiveBack` 从当前账本末尾返回最多五条匹配记录。`record --query PassiveBack --status "static validation passed"` 检索标题和正文，返回行号、验收路线和范围。可为 `record` 指定 `--ledger PATH`。两者均不创建记录。
+
+`issues --issue ISSUE-056` 按完整 ID 审计单条问题。省略 `--issue` 会审计整本账本，覆盖命名 ID 和中文冒号。单条通过仅代表该记录满足证据字段要求。
+
+`find-id Zergling Roach --family Unit --json` 在同一次依赖扫描中查询多个区分大小写的 ID。默认使用配置的可编辑源，也可用 `--target PATH --mods-dir PATH` 指定独立 Components。层号和条目序号从零开始，声明包含移除标记。最终生效值需另查。`unmatched` 仅指所选类型与扫描范围内未命中。证据不全时返回 `partial` 和退出码 1，不能据此判定 ID 可用。
+
+`python tools/sc2.py sc2graph trace --help` 通过共享 CLI 查询 Galaxy 调用链。`python tools/sc2.py graph --help` 保留原有的 Catalog 图构建入口。`start --query "Galaxy 调用链"` 在没有问题账本时也会给出工具建议，并报告缺失的证据。另可直接调用 `validate`、`links`、`map-deps` 和 `bugreport`。
+
+
+`where` / `start` 定位源码与项目资料。`doctor --scope workspace|project|deliverable` 检查本地证据。`rules` 列出规则与检查覆盖。`check --change tools|docs|mod --target PATH` 转交已有验证器。
+
+`dep-conflicts --target PATH` 按加载顺序比较声明。`unit-closure --target PATH --unit ID` 追踪有类型的出向引用。`diff-dep --baseline A --current B` 比较文件哈希。`ref-check --baseline A --current B --mapping FILE` 接受 TSV（table、old_id、new_id、dependency）或迁移 JSON（id_mapping）。统计范围限本地定义和引用，生成脚本命中仅作提示。计数一致或依赖图不完整时均不能据此认定运行通过。
+
+诊断支持 `--json --limit 20 --ui-language zh-CN`。设计参考 [SuperQuail/sc2-agent-dev-kit](https://github.com/SuperQuail/sc2-agent-dev-kit)。
+
+### 依赖冲突和改名
+
+先用 `dep-conflicts` 查看同名声明的加载顺序、冲突字段和来源，再用 `unit-closure` 追踪单位的依赖链。加载顺序未确认时不能推断最终值。以下示例中的路径、预览校验值和备份路径请替换为实际值。
+
+```powershell
+python tools/sc2.py where
+python tools/sc2.py rename-map --mapping Project/rename.tsv --add Old=New --table CUnit --dependency Other.SC2Mod
+python tools/sc2.py rename-id --target Source.SC2Mod --mapping Project/rename.tsv --json
+python tools/sc2.py rename-id --target Source.SC2Mod --mapping Project/rename.tsv --apply --fingerprint "PREVIEW_HASH"
+python tools/sc2.py ref-check --baseline "BACKUP" --current Source.SC2Mod --mapping Project/rename.tsv
+python tools/sc2.py rename-map --mapping Project/rename.tsv --done Old --table CUnit
+python tools/sc2.py diff-dep --semantic --baseline "BACKUP" --current Source.SC2Mod
+```
+
+映射表存放在项目资料目录。省略修改参数时，`rename-map` 只列出映射。兼容带注释的 TSV、具体 Catalog 类型与迁移 JSON。执行时选取 TSV 的 todo 项或 JSON 中发生变更的映射。核对通过后用 `--done` 标记 TSV。检查覆盖表内全部映射，要求旧定义和引用消失，新引用数至少达到原有新旧引用之和。
+
+预览仅针对 `where` 选中的可编辑模组。核对所有文件、字段和引用后才能带校验值执行。关联地图检查限于配置的战役地图目录。跨组件引用、动态引用或手写脚本命中需先处理。生成的 Galaxy 仅提示，后续应重新生成。使用 `python tools/sc2-archive.py restore "BACKUP" --apply` 恢复原件。
+
+`diff-dep --semantic` 支持 Components 目录和 MPQ，保留动作、数组和依赖顺序，忽略独立声明的重排。单个成员超过 16 MiB 时仅比较哈希和大小。无法解析时保留文件差异。设计参考 [SC2Diff](https://github.com/SuperQuail/SC2Diff)。
+
+### 静态规则与 GUI 候选
+
+```powershell
+python tools/sc2.py rules --json
+python tools/sc2.py start --query GUI --limit 2 --json
+python tools/sc2.py check --rule trigger.coverage --target Example.SC2Mod
+python tools/sc2.py storage audit --compare
+python tools/sc2.py check --rule trigger.ids --target Map.SC2Map/Triggers
+python tools/sc2.py trigger-ids Map.SC2Map/Triggers --id ABCDEF12 --apply --output candidate.xml
+python tools/sc2.py check --rule wave.scaling --baseline before.xml --target after.xml
+python tools/sc2.py wave-verify before.xml after.xml --details
+python tools/sc2.py check --rule cards.effective --target Example.SC2Mod --id Zergling
+```
+
+`rules` 和 `check --rule` 共用一份规则与调用参数表。`invocation` 为空时需另取证据。`review` 类检查提供待判断的结果。综合回归沿用 `check --change`。
+
+`trigger-ids` 默认预览。加 `--check` 后发现可修复冲突返回 1，歧义或读取失败返回 2。可重复指定 `--id`，用 `--library` 限定库。仅移动具有明确类型引用的 Param 和 FunctionCall。多个命名对象冲突或引用不明时需人工核对。`--apply` 必须指定 Components 外的新文件，原文件保持不变。在独立副本整合前重新检查整个候选。
+
+`wave-verify` 对照两份 Triggers，检查 AeonOfIhanrii 配置的 75% 向上取整变换。基线须已包裹且未缩放，候选须有一个缩放标记。检查整数叶子、参数绑定与无关内容，无法识别的表达式和空覆盖均不通过。新包裹的数量另用包裹脚本的 `--check` 验证。静态检查不能证明实机行为。

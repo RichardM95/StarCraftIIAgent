@@ -1,7 +1,17 @@
 # Project documentation and runtime data
 
 [中文](project-data.md)
-<!-- translation-source: docs/agents/project-data.md; sha256: ff3b644e8570f52c7544005edd16f3121185198dc2a8caa2d4d9eb055731eac9 -->
+<!-- translation-source: docs/agents/project-data.md; sha256: d2575c282a1546ae221723c98753e2b7efb59aa1ede3c4f20832174730c66fc6 -->
+
+## Temporary copies
+
+Run `python tools/runtime-storage.py <command> --ui-language en` for reproducible work.
+
+- `start "talent review" --purpose development` uses the selected project or an explicit `--source <Components-directory>`. The returned `id` and `path` identify one task by project, purpose, date, sequence and name. Other purposes are `validation`, `offline-test` and `diagnostics`. Keep related copies together. Their integration state lives under the task's `_state` directory.
+- Keep deliveries, recovery data and original sources outside the task. Use `pin <id>` for long-term retention and `unpin <id>` to release it. After all readers exit, run `finish <id>` or `finish <id> --failed` for failed or interrupted tasks. Open tasks remain protected.
+- `list` shows managed records. `usage --inventory` reports historical paths and sources using logical sizes. Links are skipped and incomplete scans are reported in `incomplete`. Historical classifications are for manual review only. Preview with `cleanup --dry-run`. Use `cleanup --apply` to recheck and remove eligible managed directories.
+- At task start and completion, keep three successes per project and purpose. Above 20 GiB per project, retire older results first, keeping at least the latest success per purpose. Failures stay for seven days. Successful integration fixtures expire immediately. Pinned, busy, modified, recovery and unverified data are protected. Check `projects` and `skipped` for unresolved overages.
+- Validated standalone packages release their assembly immediately. Runtime probes retain it until terminal state to support deferred launches. Builds with runtime markers are never reused. Existing project IDs and historical artifact paths remain valid.
 
 The suite owns reusable rules, tools, skills and references. Project facts follow the project data directory; generated files belong under runtime/.
 
@@ -30,3 +40,7 @@ On first actual creation, tools exclusively create a .gitignore containing runti
 Catalog build/query share defaults; --out/--db/--graph remain explicit overrides. Other target indexes belong beside that component; query them explicitly. Legacy suite indexes remain untouched and can be inspected as history; rebuild the new default when needed.
 
 --ledger explicitly checks an existing ledger; --target selects a component's ledger and is mutually exclusive. Missing default ledgers are skipped; missing explicit ledgers fail. Editing copies retain project data ownership. Pure docs scope checks suite docs/skills; mod/all includes the actual target ledger. Do not automatically move/delete historical backups, reports, indexes or unowned material.
+
+## Reviewing local caches
+
+Save the JSON from \`python tools/runtime-storage.py audit\` as UTF-8. Preview with \`cleanup --manifest FILE --dry-run\`. Use \`--apply\` to recheck and remove only unchanged bytecode older than one day with source present under tools or skills. Historical trees and managed tasks are separate totals. Never remove a shared texture from a test map based on a duplicate hash.

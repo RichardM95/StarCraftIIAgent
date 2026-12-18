@@ -250,17 +250,18 @@ def fill_from_objectstrings(strings_path: Path, object_path: Path, keys: set[str
     return added
 
 
-def player_text_references(roots, target, known_anchors):
+def player_text_references(roots, target, known_anchors, *, hotkeys=None):
     """Return keys consumed by command cards, requirement hints and status icons."""
     integration_path = str(REPO_ROOT / "integrations/sc2-editor-mcp/src")
     if integration_path not in sys.path:
         sys.path.insert(0, integration_path)
     from sc2_mcp.catalog import CatalogSession
 
-    families = ("Unit", "Abil", "Button", "Requirement", "RequirementNode", "Upgrade", "Behavior")
+    families = ("Unit", "Abil", "Button", "Requirement", "RequirementNode", "Upgrade", "Behavior", "Weapon")
     session = CatalogSession(roots, catalogs=families)
     references = defaultdict(set)
     explicit_button_tooltips = set()
+    explicit_button_hotkeys = set()
 
     @lru_cache(maxsize=4096)
     def is_button_template(identifier):
@@ -282,6 +283,10 @@ def player_text_references(roots, target, known_anchors):
             owner = obj["fields"]["Tooltip"]["source"]["object_id"]
             if owner and not is_button_template(owner):
                 explicit_button_tooltips.add(identifier)
+        if family == "Button" and hotkeys is not None and "Hotkey" in obj["fields"]:
+            owner = obj["fields"]["Hotkey"]["source"]["object_id"]
+            if owner and not is_button_template(owner):
+                explicit_button_hotkeys.add(identifier)
         if family == "Button" and obj["inheritance"]:
             # A name template binds at the first concrete button that carries it.
             name = obj["fields"].get("Name")
@@ -304,21 +309,33 @@ def player_text_references(roots, target, known_anchors):
         key = fields.get(field, default).replace("##id##", identifier)
         return key if re.fullmatch(r"[^/]+/.+/.+", key) and "##" not in key else ""
 
-    def count_upgrades(node, seen=frozenset()):
+    count_families = {f"CRequirementCount{family}": family for family in ("Upgrade", "Behavior", "Unit")}
+
+    def count_targets(node, seen=frozenset()):
         if not node or node in seen:
             return
         fields = inspect("RequirementNode", node) or {}
-        upgrade = fields.get("Count.Link")
-        if upgrade in available["Upgrade"]:
-            obj = session.inspect("RequirementNode", node)
-            if obj["class"] == "CRequirementCountUpgrade":
-                yield node, upgrade
+        target_id = fields.get("Count.Link")
+        if target_id:
+            family = count_families.get(session.inspect("RequirementNode", node)["class"])
+            if family and target_id in available[family]:
+                yield node, family, target_id
         for field, value in fields.items():
             if re.fullmatch(r"OperandArray\[[^\]]+\](?:\.Link)?", field):
-                yield from count_upgrades(value, seen | {node})
+                yield from count_targets(value, seen | {node})
 
     for unit in session.object_ids("Unit", root=target):
         fields = inspect("Unit", unit) or {}
+        for field, weapon in fields.items():
+            if not re.fullmatch(r"WeaponArray\[[^\]]+\]\.Link", field):
+                continue
+            weapon_fields = inspect("Weapon", weapon)
+            if weapon_fields is None or weapon_fields.get("Options[Hidden]", "0").lower() in ("1", "true"):
+                continue
+            display_field = "DisplayName" if weapon_fields.get("DisplayName") else "Name"
+            key = key_for("Weapon", weapon, display_field, f"Weapon/Name/{weapon}")
+            if key and key in known_anchors:
+                references["weapon name", key].add(f"Unit/{unit} Weapon/{weapon}")
         mounted = {value for field, value in fields.items()
                    if re.fullmatch(r"AbilArray\[[^\]]+\]\.Link", field)}
         slots = defaultdict(dict)
@@ -349,24 +366,38 @@ def player_text_references(roots, target, known_anchors):
                 # buttons whose only displayed text is their name.
                 if face in explicit_button_tooltips or key in known_anchors:
                     references["command-card tooltip", key].add(location)
+            if hotkeys is not None and (key := key_for("Button", face, "Hotkey")):
+                # The class default can imply an optional binding. An explicit
+                # custom binding or a known inherited value establishes the key.
+                if key in known_anchors or face in explicit_button_hotkeys:
+                    hotkeys[key].add(location)
             for requirement in dict.fromkeys(r for r in requirements if r):
                 use = (inspect("Requirement", requirement) or {}).get("NodeArray[Use].Link")
-                for node, upgrade in count_upgrades(use):
-                    if key := key_for("Upgrade", upgrade, "Name", f"Upgrade/Name/{upgrade}"):
-                        references["command-card name", key].add(f"{location} Use/{requirement}/{node} Upgrade/{upgrade}")
+                # Hidden status icons do not suppress names in unmet tech requirements.
+                for node, family, target_id in count_targets(use):
+                    if key := key_for(family, target_id, "Name", f"{family}/Name/{target_id}"):
+                        references["command-card name", key].add(
+                            f"{location} Use/{requirement}/{node} {family}/{target_id}")
     for behavior in session.object_ids("Behavior", root=target):
         fields = inspect("Behavior", behavior) or {}
-        if not fields.get("InfoIcon") or fields.get("InfoFlags[Hidden]", "0").lower() in ("1", "true"):
+        if fields.get("InfoFlags[Hidden]", "0").lower() in ("1", "true"):
+            continue
+        name = key_for("Behavior", behavior, "Name", f"Behavior/Name/{behavior}")
+        tooltip = key_for("Behavior", behavior, "Tooltip", f"Behavior/Tooltip/{behavior}")
+        # A visible buff can use the engine's generic status icon. An omitted
+        # InfoIcon is not evidence that its known player text is editor-only.
+        if not fields.get("InfoIcon") and not ({name, tooltip} & known_anchors):
             continue
         for field in ("Name", "Tooltip"):
-            if key := key_for("Behavior", behavior, field):
+            default = f"Behavior/{field}/{behavior}" if field == "Name" else ""
+            if key := key_for("Behavior", behavior, field, default):
                 references["status text", key].add(f"Behavior/{behavior} {field}")
     return references
 
 
 def audit_mod_localization(mod_dir: Path, fill: bool = False, locale: str = "enUS", *,
                            mods_dir=None, campaigns_dir=None, official_cache=None,
-                           confirmed_tooltip: str | None = None) -> list[str]:
+                           confirmed_tooltip: str | None = None, ownership: list | None = None) -> list[str]:
     if fill and confirmed_tooltip is not None:
         raise ValueError("Choose bulk fill or a confirmed tooltip restoration.")
     if fill or confirmed_tooltip is not None:
@@ -383,27 +414,59 @@ def audit_mod_localization(mod_dir: Path, fill: bool = False, locale: str = "enU
     values, object_keys, unavailable = {}, set(), []
     try:
         sources = localization_sources(mod_dir, mods_dir, campaigns_dir, official_cache)
+        if ownership is not None:
+            integration = str(REPO_ROOT / 'integrations/sc2-editor-mcp/src')
+            if integration not in sys.path:
+                sys.path.insert(0, integration)
+            from sc2_mcp.localization import TABLE_NAMES, table_findings
+        tables = TABLE_NAMES if ownership is not None else ('GameStrings', 'ObjectStrings')
+        effective_tables = {name: {} for name in tables}
+        local_tables = {}
         for root, metadata in sources:
             if metadata:
                 cache_root, files, coverage = metadata
                 if coverage.get(locale) is not True:
                     unavailable.append(root.name)
-            for table in ('GameStrings', 'ObjectStrings'):
+            for table in tables:
                 path = component_file(root, f'{locale}.SC2Data/LocalizedData/{table}.txt')
                 if metadata and path.is_file() and path.relative_to(cache_root).as_posix().lower() not in files:
                     raise ValueError('Unverified dependency localization input: ' + str(path))
+                if ownership is not None:
+                    rows = parse_string_map(path)
+                    effective_tables[table].update(rows)
+                    if root == mod_dir:
+                        local_tables[table] = rows
                 if table == 'GameStrings':
-                    values.update(parse_string_map(path))
-                else:
-                    object_keys.update(parse_string_keys(path))
+                    values.update(rows if ownership is not None else parse_string_map(path))
+                elif table == 'ObjectStrings':
+                    object_keys.update(rows if ownership is not None else parse_string_keys(path))
         def documents():
             for root, _metadata in sources:
                 for path in catalog_paths(root):
                     yield parse_xml(path).getroot(), root == mod_dir
         unit_display = set()
         refs = catalog_string_references(documents(), unit_display=unit_display)
-        consumers = player_text_references([root for root, _ in sources], mod_dir,
-                                            refs | object_keys | values.keys())
+        hotkeys = defaultdict(set)
+        known_anchors = refs | object_keys | values.keys()
+        if ownership is not None:
+            known_anchors |= effective_tables['GameHotkeys'].keys()
+        consumers = player_text_references([root for root, _ in sources], mod_dir, known_anchors,
+                                            hotkeys=hotkeys if ownership is not None else None)
+        if ownership is not None:
+            game_consumers = defaultdict(set)
+            for (surface, key), locations in consumers.items():
+                game_consumers[key].update(f'{surface}: {location}' for location in locations)
+            for key in unit_display:
+                game_consumers[key].add('unit display')
+            for finding in table_findings(local_tables, effective_tables, game_consumers):
+                if unavailable and finding['status'] in ('wrong-table-only', 'target-missing'):
+                    finding['status'] = 'unconfirmed-' + finding['status']
+                ownership.append(dict(finding, component=str(mod_dir), locale=locale))
+            for key, places in sorted(hotkeys.items()):
+                if key not in effective_tables['GameHotkeys'] and not any(key in table for table in local_tables.values()):
+                    status = 'unconfirmed-target-missing' if unavailable else 'target-missing'
+                    ownership.append(dict(key=key, source='Button Hotkey', target='GameHotkeys', status=status,
+                                          consumer=min(places), component=str(mod_dir), locale=locale))
     except (OSError, ValueError, ET.ParseError) as exc:
         return [f'[{mod_dir.name}] Localization audit unconfirmed: {exc}']
 
@@ -450,6 +513,13 @@ def audit_mod_localization(mod_dir: Path, fill: bool = False, locale: str = "enU
 
 
 @component_session
+def unconfirmed_issue(issue):
+    # Match the diagnostic prefix independently of the type of consumer.
+    message = issue.partition("] ")[2] if issue.startswith("[") else issue
+    return message.startswith(("Localization audit unconfirmed:", "Unconfirmed ",
+                               "Unresolved localization template:"))
+
+
 def main() -> int:
     parser = UIArgumentParser(description=__doc__)
     parser.add_argument("--fill", action="store_true", help="Auto-fill missing GameStrings from ObjectStrings")
@@ -467,6 +537,7 @@ def main() -> int:
         return 2
 
     all_issues: list[str] = []
+    ownership = []
     audited_mods = 0
     for mod in mods:
         if args.fill:
@@ -487,7 +558,8 @@ def main() -> int:
             continue
         audited_mods += 1
         all_issues.extend(audit_mod_localization(mod, fill=args.fill, locale=args.locale,
-                         mods_dir=args.mods_dir, campaigns_dir=args.campaigns_dir, official_cache=args.official_cache))
+                         mods_dir=args.mods_dir, campaigns_dir=args.campaigns_dir, official_cache=args.official_cache,
+                         ownership=ownership))
 
     verify_archives()
     print("=" * 60)
@@ -495,15 +567,18 @@ def main() -> int:
     print("=" * 60)
     print(tr('Target: {p0}', p0=mods[0]))
     print(tr('Audited mod directories: {p0}', p0=audited_mods))
+    for row in ownership:
+        source = row['source'] if row['source'] == 'Button Hotkey' else row['source'] + '.txt'
+        print(f"  [TABLE {row['status']}] {row['component']} {row['locale']} "
+              f"{source} -> {row['target']}.txt {row['key']} ({row['consumer']})")
     if all_issues:
         for issue in all_issues:
-            unconfirmed = any(marker in issue for marker in (
-                'Localization audit unconfirmed:', 'Unconfirmed command-card ', 'Unconfirmed status text:',
-                'Unresolved localization template:',
-            ))
+            unconfirmed = unconfirmed_issue(issue)
             label = '  [UNCONFIRMED] {p0}' if unconfirmed else '  [MISSING STRING] {p0}'
             print(tr(label, p0=issue))
-        print(tr('\nAudit completed with {p0} issue(s).', p0=len(all_issues)))
+        pending = sum(map(unconfirmed_issue, all_issues))
+        print(tr('\nAudit findings: {p0} errors, {p1} unconfirmed (including resource diagnostics).',
+                 p0=len(all_issues) - pending, p1=pending))
         return 1
     if audited_mods:
         print(tr('GameData localization anchors verified.'))

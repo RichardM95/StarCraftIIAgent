@@ -30,6 +30,14 @@ class DocLinkTests(unittest.TestCase):
         p.write_text(text, encoding='utf-8')
         return p
 
+    def test_local_snapshots_do_not_hide_workspace_docs(self):
+        self.write(".gitignore", "/docs/private.md\n")
+        for name in ["artifacts/backup.md", "docs/private.md", "docs/artifacts/guide.md"]:
+            self.write(name, "[broken](missing.md)")
+        failures = DOCS.check(self.root)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("guide.md", failures[0])
+
     def test_unicode_duplicate_setext_and_html_anchors(self):
         self.write('target.md', '# 中文标题\n# 中文标题\n## 💬 对话\n<a id="custom"></a>\n<a name="legacy"></a>\nSetext\n---\n')
         self.write('README.md', '\n'.join(f'[link](target.md#{a})' for a in ('中文标题', '中文标题-1', '-对话', 'custom', 'legacy', 'setext')))

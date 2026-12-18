@@ -92,9 +92,24 @@ def find_local_mods(explicit: str | None = None) -> list[Path]:
 def read_effective_cards(component, args):
     from sc2_command_cards import audit_component
 
-    target = audit_component(component, args.unit, args.mods_dir)
+    target = audit_component(component, args.unit, args.mods_dir, basic=args.basic_policy)
     verify_archives()
     return target
+
+
+def cleared_slots(target):
+    """Surface local cleared slots separately from runtime overlap analysis."""
+    for unit in target["units"]:
+        for button in unit["buttons"]:
+            sources = button.get("sources", {})
+            if button.get("face") or button.get("type") != "Undefined":
+                continue
+            if not all(sources.get(key, {}).get("root") == target["component"]
+                       for key in ("Face", "Type")):
+                continue
+            yield dict(unit=unit["unit"], card_index=button["card_index"],
+                       button_index=button["button_index"], reason="cleared_undefined",
+                       file=sources["Face"].get("file"))
 
 
 def report_effective_cards(args, requests):
@@ -133,6 +148,8 @@ def report_effective_cards(args, requests):
             report["errors"].append(exc.as_dict() if isinstance(exc, SC2Error) else str(exc))
 
     targets = report["targets"]
+    for target in targets:
+        target["invalid_slots"] = list(cleared_slots(target))
     unit_errors = [unit for target in targets for unit in target["units"]
                    if not unit["found"] or unit.get("error")]
     collisions = [collision for target in targets for unit in target["units"] for collision in unit["collisions"]]
@@ -149,8 +166,12 @@ def report_effective_cards(args, requests):
                                  ensure_ascii=True))
             for problem in target["dependency_problems"]:
                 print(problem)
+            for slot in target["invalid_slots"]:
+                print(json.dumps(slot, ensure_ascii=True))
             for unit in target["units"]:
                 print(unit["unit"])
+                if "basic_commands" in unit:
+                    print(json.dumps(unit["basic_commands"], ensure_ascii=True))
                 if not unit["found"] or unit.get("error"):
                     print(unit.get("error") or "Catalog unit not found")
                 for button in unit["buttons"]:
@@ -162,13 +183,34 @@ def report_effective_cards(args, requests):
             print(json.dumps(item, ensure_ascii=True))
     if missing_single_target:
         return 2
-    if report["errors"] or any(target.get("error") for target in targets) or unit_errors or any(
+    if report["errors"] or any(target.get("error") or target["invalid_slots"] for target in targets) or unit_errors or any(
             c["status"] == "confirmed_conflict" for c in collisions):
         return 1
     if args.strict and (any(c["status"] == "needs_runtime" for c in collisions)
                         or (batch and any(not t["dependencies_complete"] for t in targets))):
         return 1
     return 0
+
+
+def check_card_entries(layout: ET.Element, location: str) -> list[str]:
+    if not layout.attrib and not len(layout) and not (layout.text or "").strip():
+        return [f"{location}: empty CardLayouts; check later page indices before deleting this page."]
+    errors = []
+    for ordinal, button in enumerate(layout.findall("LayoutButtons"), 1):
+        if button.get("removed") == "1":
+            continue
+        fields = dict(button.attrib)
+        for child in button:
+            if set(child.attrib) == {"value"} and not len(child):
+                fields[child.tag] = child.get("value")
+        label = f"{location}/LayoutButtons (entry {ordinal}, index={button.get('index', 'implicit')})"
+        if fields.get("Face") == "" and fields.get("Type") == "Undefined":
+            errors.append(f'{label}: cleared Undefined button; verify its origin and use index with removed="1" for an inherited button.')
+        elif (fields and set(fields) <= {"Row", "Column"} and not (button.text or "").strip()
+              and all(child.tag in fields and set(child.attrib) == {"value"} and not len(child)
+                      for child in button)):
+            errors.append(f"{label}: coordinate-only button; supply the inherited button index to move it or remove the empty addition.")
+    return errors
 
 
 def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str]]:
@@ -190,11 +232,15 @@ def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str
         return errors, warnings
 
     command_requirements: dict[tuple[str, str], str] = {}
+    morph_faces: dict[tuple[str, str], str] = {}
     abil_xml = game_data_dir / "AbilData.xml"
     if abil_xml.is_file():
         try:
             for ability in parse_xml(abil_xml).getroot():
                 ability_id = ability.get("id", "")
+                if ability.tag == "CAbilMorph":
+                    for command in ability.findall("CmdButtonArray"):
+                        morph_faces[ability_id, command.get("index", "")] = command.get("DefaultButtonFace", "")
                 for info in ability.findall("InfoArray"):
                     button = info.find("Button")
                     if button is not None and button.get("Requirements"):
@@ -223,9 +269,11 @@ def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str
             continue
 
         weapons = unit.findall("WeaponArray")
-        for layout in unit.findall("CardLayouts"):
+        for ordinal, layout in enumerate(unit.findall("CardLayouts"), 1):
             layout_idx = layout.attrib.get("index", "0")
             card_id = layout.attrib.get("CardId", "")
+            location = f"{unit_xml}: {unit_id}/CardLayouts (entry {ordinal}, index={layout.get('index', 'implicit')}, CardId={card_id!r})"
+            errors.extend(check_card_entries(layout, location))
             if layout_idx != "0" and not card_id:
                 continue
             layout_label = card_id or layout_idx
@@ -258,6 +306,18 @@ def check_command_card_layouts(game_data_dir: Path) -> tuple[list[str], list[str
             for (r, c), buttons in slots.items():
                 if len(buttons) > 1:
                     faces = [button.get("Face", "") for button in buttons]
+                    if (layout_idx == "0" and not card_id and (r, c) == ("2", "4")
+                            and len(buttons) == 2 and "Cancel" in faces
+                            and all(b.get("Type") == "AbilCmd" for b in buttons)):
+                        cancel, burrow = sorted(buttons, key=lambda b: b.get("Face") != "Cancel")
+                        cancel_key = tuple(cancel.get("AbilCmd", "").split(","))
+                        burrow_key = tuple(burrow.get("AbilCmd", "").split(","))
+                        face = burrow.get("Face")
+                        if (cancel_key in morph_faces and cancel_key[1] == "Cancel"
+                                and burrow_key in morph_faces and burrow_key[1] == "Execute"
+                                and face in ("BurrowDown", "BurrowMove", "BurrowUp")
+                                and morph_faces[burrow_key] == ("BurrowUp" if face == "BurrowUp" else "BurrowDown")):
+                            continue
                     if is_intentional_overlap(buttons, command_requirements, show_nodes):
                         continue
                     is_toggle = len(faces) == 2 and (
@@ -357,10 +417,29 @@ def main() -> int:
         action="store_true",
         help="Print every slot-collision candidate instead of only the count.",
     )
+    parser.add_argument("--basic-commands", action="store_true",
+                        help="Review mounted abilities against main-card commands (advisory).")
+    parser.add_argument("--basic-policy", type=Path,
+                        help="JSON per unit with require/ignore command lists. Enables --basic-commands.")
     args = parser.parse_args()
-    effective_options = args.unit or args.baseline or args.mods_dir
+    if args.basic_policy:
+        try:
+            policy = json.loads(args.basic_policy.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        if not isinstance(policy, dict) or any(
+                not isinstance(rule, dict) or set(rule) - {"require", "ignore"}
+                or any(not isinstance(items, list) or any(
+                    not isinstance(item, str) or len(item.split(",")) != 2 or not all(item.split(","))
+                    for item in items) for items in rule.values()) for rule in policy.values()):
+            parser.error(tr("Expected policy format: {example}",
+                            example='{"UnitID":{"require":["Ability,Command"],"ignore":[]}}'))
+        args.basic_policy = policy
+    elif args.basic_commands:
+        args.basic_policy = {}
+    effective_options = args.unit or args.baseline or args.mods_dir or args.basic_policy is not None
     if args.mode == "quick" and effective_options:
-        parser.error("--unit, --baseline and --mods-dir require effective mode.")
+        parser.error(tr("Unit, baseline, dependency and basic command checks require effective mode."))
     mode = args.mode or ("effective" if effective_options else "quick")
     requests = args.mod_dir or [None]
     if len(requests) > 1 and (mode != "effective" or args.baseline):

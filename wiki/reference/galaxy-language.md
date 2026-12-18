@@ -32,7 +32,7 @@ Now, let’s create a native function so we can actually use the script we wrote
 Then, let’s test it. I create a dialog item and create a button in it using our function. Let’s fire up the test map and we are finished.
 Admittedly, what we did above was incredibly easy to do in the GUI as well, but it was more for demonstration purposes.
 
-The examples above illustrate script mechanisms. For implementation choices, follow the workspace's [GUI-first entry](../../skills/sc2-project-entry/SKILL.md#task-routing): use editable GUI definitions for new triggers and retain standalone Galaxy for explicit requests or maintenance of existing scripts. A tutorial preference for scripting Catalog work is not a project requirement.
+The examples above illustrate script mechanisms. Follow [implementation routing](../../skills/sc2-project-entry/SKILL.md#task-routing) for project work. Prefer Catalog data where reliable and editable GUI for the remaining logic. Reserve script changes for [isolated test maps](../../skills/sc2-map-triggers/references/gui-first.md#test-maps).
 
 ## Grammar Specifications and Syntactic Rules
 

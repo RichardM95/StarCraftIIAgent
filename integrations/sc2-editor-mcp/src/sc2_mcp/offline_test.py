@@ -180,11 +180,17 @@ def run_test(service, project_id, installation, product, sample_seconds, startup
     build = step('generate',lambda:trigger_pipeline.generate(service, project_id, runtime_probe=True,
                  sample_seconds=sample_seconds, runtime_smoke=True, **generate_options))
     package = step('package',lambda:trigger_package.package_build(service, project_id, build['build_id']))
+    from runtime_storage import finish_package
     if cancel and cancel.is_set():
+        finish_package(root, package['archive'], False)
         return {'verdict': 'partial', 'execution': 'not_started'}
     ui_report = None
     if requirements and any(requirements.values()):
-        ui_report = step('ui_preflight', lambda:ui_preflight.check_package(package, context, requirements))
+        try:
+            ui_report = step('ui_preflight', lambda:ui_preflight.check_package(package, context, requirements))
+        except BaseException:
+            finish_package(root, package['archive'], False)
+            raise
     area = Path(package['archive']).parent
     probe_id = probe_identity(package['runtime_marker'].removeprefix('GUI_OFFLINE_EXEC_'))
     manifest = dict(probe_id=probe_id, run_id=probe_id, state='prepared', template='offline_map_smoke',

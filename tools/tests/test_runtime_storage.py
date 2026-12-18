@@ -1,0 +1,312 @@
+"""Storage regressions use only synthetic Components and private runtime roots."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+import stat
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import runtime_storage as rs
+import sc2_integration_runtime as runtime
+from runtime_inventory import inventory
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.workspace = Path(tmp.name).resolve() / 'suite'
+        self.base = self.workspace / '.runtime'
+        self.source = self.workspace.parent / 'TestMod.SC2Mod'
+        self.source.mkdir()
+        self.store = rs.Store(self.base)
+        for module in (runtime, rs):
+            ctx = patch.object(module, 'WORKSPACE', self.workspace)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('SC2_AGENT_RUNTIME_ROOT', None)
+
+    def start(self, purpose='development'):
+        return self.store.start('验证 / 复用', purpose, self.source)
+
+    def finish(self, purpose='development', size=10):
+        item = self.start(purpose)
+        (Path(item['path']) / 'copy').write_bytes(b'a' * size)
+        self.store.finish(item['id'])
+        return Path(item['path'])
+
+    def test_ten_runs_three_survive_per_purpose(self):
+        other = self.finish('validation')
+        paths = [self.finish() for _ in range(10)]
+        self.assertEqual([p for p in paths if p.exists()], paths[-3:])
+        self.assertTrue(other.exists())
+        self.assertRegex(paths[-1].name, r'^\d{8}-010-验证-复用$')
+
+    def test_directory_allocation_size_can_vary_without_content_change(self):
+        root = Path(self.start()['path'])
+        folder = root / 'empty'
+        folder.mkdir()
+        original = os.stat
+        def varying_size(path, *args, **kwargs):
+            info = original(path, *args, **kwargs)
+            if Path(path) != folder:
+                return info
+            fields = {k: getattr(info, k) for k in dir(info) if k.startswith('st_')}
+            fields['st_size'] = info.st_size + 4096
+            return SimpleNamespace(**fields)
+        before = rs.fingerprint(root)
+        with patch.object(os, 'stat', varying_size):
+            self.assertEqual(rs.fingerprint(root), before)
+        (folder / 'new').write_text('changed')
+        self.assertNotEqual(rs.fingerprint(root), before)
+
+    def test_combined_quota_keeps_one_and_reports_overflow(self):
+        first = self.finish('validation')
+        second = self.finish()
+        third = self.finish('validation')
+        self.store.limit = 1
+        plan = self.store.review()
+        self.assertEqual([r['path'] for r in plan['rows'] if r['remove']], [str(first)])
+        self.assertTrue(first.exists())
+        result = self.store.cleanup()
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists() and third.exists())
+        self.assertTrue(result['projects'][str(self.source)]['over_limit'])
+
+    def test_failure_expires_after_one_week_pin_and_active_survive(self):
+        item = self.start()
+        active = self.start()
+        self.store.finish(item['id'], failed=True)
+        self.assertFalse(self.store.cleanup()['removed'])
+        self.store.pin(item['id'], True)
+        with patch.object(rs.time, 'time', return_value=item['created'] + rs.WEEK + 60):
+            self.assertFalse(self.store.cleanup()['removed'])
+            self.store.pin(item['id'], False)
+            self.assertEqual(self.store.cleanup()['removed'], [item['id']])
+            self.assertTrue(Path(active['path']).exists())
+
+    def test_parallel_allocation_and_crashed_task_remain_isolated(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            active = list(pool.map(lambda _: self.start(), range(8)))
+        self.assertEqual(len({r['path'] for r in active}), 8)
+        self.assertFalse(rs.Store(self.base).cleanup()['removed'])
+        self.assertEqual(len(self.store.records()), 8)
+
+    def test_changed_unknown_recovery_and_ownership(self):
+        legacy = self.base / 'integration-tests-legacy'
+        legacy.mkdir(parents=True)
+        changed = self.finish()
+        (changed / 'copy').write_bytes(b'edited')
+        protected = self.start()
+        (Path(protected['path']) / 'changes').mkdir()
+        self.store.finish(protected['id'])
+        foreign = self.finish()
+        (foreign / rs.OWNER).write_text('"other"')
+        for _ in range(5):
+            self.finish()
+        for path in (legacy, changed, Path(protected['path']), foreign):
+            self.assertTrue(path.exists())
+        report = inventory(self.workspace, set())
+        self.assertEqual(report['historical_auto_delete_bytes'], 0)
+        self.assertIn(str(legacy), [r['path'] for r in report['rows']])
+
+    def test_link_and_hardlink_rejected(self):
+        path = self.finish()
+        existing = self.source / 'original'
+        existing.write_text('source')
+        os.link(existing, path / 'alias')
+        with self.assertRaisesRegex(ValueError, 'hardlinked_member'):
+            rs.fingerprint(path)
+        (path / 'alias').unlink()
+        try:
+            (path / 'alias').symlink_to(self.source, target_is_directory=True)
+        except OSError:
+            self.skipTest('No symlink permission')
+        with self.assertRaisesRegex(ValueError, 'linked_member'):
+            rs.fingerprint(path)
+        self.assertEqual(existing.read_text(), 'source')
+
+    def test_leased_copy_is_skipped_and_then_retried(self):
+        item = self.start()
+        self.store.finish(item['id'])
+        with self.store.lease(item['id']):
+            for _ in range(3):
+                self.finish()
+            self.assertTrue(self.store.cleanup()['skipped'])
+        self.assertEqual(self.store.cleanup()['removed'], [item['id']])
+
+    def test_task_runtime_routing_and_retirement(self):
+        task = self.start()
+        path = Path(task['path'])
+        stage = path / 'Example.SC2Map'
+        stage.mkdir()
+        state = runtime.project_runtime(stage) / 'sc2'
+        self.assertTrue(state.is_relative_to(path))
+        state.mkdir(parents=True)
+        routing = runtime.runtime_base() / 'sc2/routing.json'
+        rs.write(routing, {'project_id:one': str(state), 'other': str(self.source)})
+        self.store.finish(task['id'])
+        for _ in range(3):
+            self.finish()
+        self.assertFalse(path.exists())
+        self.assertEqual(rs.read(routing), {'other': str(self.source)})
+
+    def test_nested_build_reuse_shares_parent_lifetime(self):
+        task = self.start()
+        stage = Path(task['path']) / 'Example.SC2Map'
+        stage.mkdir()
+        folder = runtime.project_runtime(stage) / 'galaxy-builds' / ('a' * 32)
+        manifest = {'entry': 'main', 'files': {'main': 'code'}, 'inputs': {'entry': 'one'}}
+        with rs.output_directory(stage, folder):
+            rs.write(folder / 'manifest.json', manifest)
+            (folder / 'AgentGenerated.galaxy').write_text('code')
+        self.assertEqual(rs.matching_build(stage, folder.parent, manifest), folder)
+        self.assertIsNone(rs.matching_build(stage, folder.parent, dict(manifest, inputs={})))
+        self.assertEqual(len(self.store.records()), 1)
+
+    def test_integration_success_is_ephemeral(self):
+        test = self.store.start('pytest', 'integration-tests')
+        cache = Path(test['path']) / 'manifest.json'
+        cache.write_text('immutable fixture')
+        cache.chmod(stat.S_IREAD)
+        self.store.finish(test['id'])
+        self.assertFalse(Path(test['path']).exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows read-only files')
+    def test_readonly_normal_task_stops_before_any_removal(self):
+        first = self.finish()
+        (first / 'copy').chmod(stat.S_IREAD)
+        self.addCleanup((first / 'copy').chmod, stat.S_IWRITE)
+        with self.assertRaisesRegex(ValueError, 'protected_readonly_member'):
+            rs.check_available(first)
+        self.assertTrue((first / rs.OWNER).exists())
+
+    def test_pytest_current_link_is_removed_without_following(self):
+        test = self.store.start('pytest', 'integration-tests')
+        target = self.source / 'proof.txt'
+        target.write_text('keep')
+        try:
+            (Path(test['path']) / 'test_namecurrent').symlink_to(self.source, target_is_directory=True)
+        except OSError:
+            self.skipTest('No symlink permission')
+        self.store.finish(test['id'])
+        self.assertFalse(Path(test['path']).exists())
+        self.assertEqual(target.read_text(), 'keep')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows junction fixture')
+    def test_windows_junction_only_disposable_in_pytest(self):
+        import _winapi
+        target = self.source / 'untouched'
+        target.write_text('keep')
+        normal = self.start()
+        fixture = self.store.start('pytest', 'integration-tests')
+        for item in (normal, fixture):
+            _winapi.CreateJunction(str(self.source), str(Path(item['path']) / 'alias.SC2Map'))
+            self.store.finish(item['id'])
+        self.assertTrue((Path(normal['path']) / 'alias.SC2Map').is_junction())
+        self.assertEqual(self.store.records()[normal['id']]['protected'], 'linked_member')
+        self.assertFalse(Path(fixture['path']).exists())
+        self.assertEqual(target.read_text(), 'keep')
+
+    def test_service_outputs_share_project_quota_and_leave_history(self):
+        os.environ['SC2_AGENT_RUNTIME_ROOT'] = str(self.base)
+        state = runtime.project_runtime(self.source) / 'sc2'
+        history = state / 'trigger-author' / ('e' * 32)
+        history.mkdir(parents=True)
+        for purpose in ('trigger-author', 'test-runs'):
+            for i in range(4):
+                with rs.output_directory(self.source, state / purpose / f'{i:032x}'):
+                    pass
+            self.assertFalse((state / purpose / ('0' * 32)).exists())
+        self.assertEqual(len(self.store.records()), 6)
+        self.assertTrue(history.exists())
+
+    def test_replaced_owner_does_not_authorize_historical_path(self):
+        task = self.start()
+        self.store.finish(task['id'])
+        fake = self.workspace / 'artifacts' / 'historical'
+        fake.mkdir(parents=True)
+        rs.write(fake / rs.OWNER, task['id'])
+        records = self.store.records()
+        records[task['id']]['path'] = str(fake)
+        rs.write(self.store.index, records)
+        for _ in range(3):
+            self.finish()
+        self.assertTrue(fake.exists())
+        self.assertEqual(self.store.cleanup()['skipped'][0]['reason'], 'invalid_task_path')
+
+    @unittest.skipUnless(os.name == 'nt', 'Win32 delete-sharing semantics')
+    def test_open_member_prevents_partial_cleanup(self):
+        first = self.finish()
+        with (first / 'copy').open('rb'):
+            for _ in range(3):
+                self.finish()
+            self.assertTrue((first / rs.OWNER).exists())
+            self.assertTrue((first / 'copy').exists())
+        self.store.cleanup()
+        self.assertFalse(first.exists())
+
+    def test_probe_releases_only_verified_assembly_after_terminal_state(self):
+        os.environ['SC2_AGENT_RUNTIME_ROOT'] = str(self.base)
+        area = runtime.project_runtime(self.source) / 'galaxy-runtime' / ('b' * 12)
+        with rs.output_directory(self.source, area, build_id='a' * 32, defer=True):
+            (area / 'assembly').mkdir()
+            archive = area / 'test.SC2Map'
+            archive.write_bytes(b'validated')
+        self.assertFalse(self.store.cleanup()['removed'])
+        self.assertTrue((area / 'assembly').exists())
+        rs.finish_package(self.source, archive, True, snapshot_matches=True)
+        self.assertFalse((area / 'assembly').exists())
+        self.assertEqual(archive.read_bytes(), b'validated')
+        self.assertEqual(next(iter(self.store.records().values()))['status'], 'success')
+
+    def test_foreign_assembly_is_never_adopted(self):
+        os.environ['SC2_AGENT_RUNTIME_ROOT'] = str(self.base)
+        area = runtime.project_runtime(self.source) / 'galaxy-runtime' / ('c' * 12)
+        (area / 'assembly').mkdir(parents=True)
+        rs.finish_package(self.source, area / 'test.SC2Map', True, snapshot_matches=True)
+        self.assertTrue((area / 'assembly').exists())
+        self.assertFalse(self.store.records())
+
+    def test_only_identical_complete_build_can_be_reused(self):
+        os.environ['SC2_AGENT_RUNTIME_ROOT'] = str(self.base)
+        root = runtime.project_runtime(self.source) / 'galaxy-builds'
+        manifest = {'entry': 'main', 'files': {'main': 'ok\n'}, 'inputs': {'entry': 'abc'}}
+        path = root / ('a' * 32)
+        with rs.output_directory(self.source, path):
+            rs.write(path / 'manifest.json', manifest)
+            (path / 'AgentGenerated.galaxy').write_text('ok\n')
+        with rs.use_build(self.source, path):
+            rs.write(path / 'check.json', {'status': 'checked'})
+        self.assertEqual(rs.matching_build(self.source, root, manifest), path)
+        for key in ('inputs', 'capability_fingerprint', 'runtime_marker'):
+            self.assertIsNone(rs.matching_build(self.source, root, dict(manifest, **{key: 'new'})))
+        (path / 'AgentGenerated.galaxy').write_text('changed')
+        self.assertIsNone(rs.matching_build(self.source, root, manifest))
+
+    def test_quota_and_package_dependencies_across_roots(self):
+        os.environ['SC2_AGENT_RUNTIME_ROOT'] = str(self.base)
+        runtime_dir = runtime.project_runtime(self.source)
+        build = runtime_dir / 'galaxy-builds' / ('a' * 32)
+        with rs.output_directory(self.source, build):
+            (build / 'metadata').write_text('test')
+        with rs.output_directory(self.source, runtime_dir / 'galaxy-runtime' / ('b' * 12),
+                                 build_id=build.name, defer=True):
+            pass
+        for i in range(5):
+            with rs.output_directory(self.source, build.parent / f'{i:032x}'):
+                pass
+        self.assertTrue(build.exists())
+        self.assertEqual(len(self.store.records()), 5)
+        self.assertFalse((build.parent / ('0' * 32)).exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

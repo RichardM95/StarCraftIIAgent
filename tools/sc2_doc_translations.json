@@ -15,7 +15,7 @@
     {
       "source": "wiki/guides/skill-conversations.md",
       "english": "wiki/guides/skill-conversations.en.md",
-      "scenarios": 18,
+      "scenarios": 15,
       "dialogues": 2
     },
     {
@@ -123,10 +123,6 @@
     {
       "source": "wiki/guides/shared-tools.md",
       "english": "wiki/guides/shared-tools.en.md"
-    },
-    {
-      "source": "wiki/guides/harness2.md",
-      "english": "wiki/guides/harness2.en.md"
     },
     {
       "source": "wiki/guides/offline-testing.md",

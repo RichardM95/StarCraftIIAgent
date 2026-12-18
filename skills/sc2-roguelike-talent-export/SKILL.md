@@ -16,6 +16,8 @@ python tools/sc2_talent_export.py export --ui-language zh-CN
 
 探测列出候选表、字段类型、实例样本、GUI 定义入口和语言。单个明确 UserData 候选可自动生成初始映射，其他结构依 [适配格式](references/mapping.md) 写项目映射，再用 `--mapping` 指定。探测本身只读，使用标准库即可。执行 `export` 前用 `python -m pip show openpyxl` 检查当前 Python 环境，缺少时运行 `python -m pip install openpyxl`。
 
+导出表描述数据记录。需要回答职业归属、实际可抽数量或商店资格时，继续按[职业池、解锁与商店](../sc2-roguelike-mechanics/SKILL.md#职业池解锁与商店)核对调用链。不可直接以类型列、单一需求键或表行数推导这些结论。
+
 ## 适配与导出
 
 1. 核对名称原始字符串与本地化名称键、说明键、品质原值、类型、职业、上限、升级和图标各对应哪个字段。用项目 GUI 或文本确认品质标签，映射中记录证据。多个候选表时用样本差异决定，歧义无法消除再询问用户。

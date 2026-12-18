@@ -18,7 +18,7 @@ from sc2_migrate_catalog import (digest, elements, semantic_index, child_slots,
                                  render_node, encode_node, Catalog, semantic_node)
 from sc2_migrate_links import actor_catalog_references, actor_reference_tokens, links, schema_shape, TEXT_REF, DATA_REF
 from sc2_migrate import (VERSION, safe_relative, locate, decode, Resources, component_listing,
-                         ComponentLoader, Context, TEXT_PARTS)
+                         ComponentLoader, Context, TEXT_FILES, TEXT_PARTS)
 
 MANIFEST = 'migration-manifest.json'
 
@@ -319,7 +319,7 @@ def validate_target_semantics(manifest,files):
     desired={}
     for relative,raw in files.items():
         if relative.startswith('Base.SC2Data/GameData/') and relative.endswith('.xml'):
-            root=encode_node(ET.fromstring(raw))
+            root=encode_node(parse_catalog_xml(raw))
             for node in elements(root):
                 desired[(family_name(node['@tag']),node['attributes']['id'])]=node
             additions.append({'source_id':'migration:generated','path':relative,'nodes':[root]})
@@ -390,8 +390,7 @@ def export_package(plan, output, *, casc=None):
             if obj['action']!='copy':
                 continue
             identity=tuple(key.split(':',1))
-            parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True,insert_pis=True))
-            node=encode_node(ET.fromstring(obj['effective_xml'],parser=parser))
+            node=encode_node(parse_catalog_xml(obj['effective_xml']))
             renamed=rewrite_node(node,identity,mapping,text_mapping)
             full_key=identity[0]+':'+obj['id']
             if full_key in target_objects and target_objects[full_key]!=renamed:
@@ -478,7 +477,8 @@ def read_package(package):
     files={}
     for relative,expected in manifest['files'].items():
         allowed=(re.fullmatch(r'Base\.SC2Data/GameData/[^/]+\.xml',relative)
-                 or re.fullmatch(r'[A-Za-z]{4}\.SC2Data/LocalizedData/(?:GameStrings|ObjectStrings|GameHotkeys)\.txt',relative)
+                 or re.fullmatch(r'[A-Za-z]{4}\.SC2Data/LocalizedData/[^/]+', relative)
+                    and relative.rsplit('/', 1)[-1] in TEXT_FILES
                  or re.fullmatch(r'(?:Base|[A-Za-z]{4})\.SC2Assets/.+',relative))
         if not allowed:
             safe_relative(relative)
@@ -534,9 +534,12 @@ def preview_import(package,target=None):
         if old==raw:
             continue
         if relative.lower().startswith('base.sc2data/gamedata/') and relative.lower().endswith('.xml'):
-            tree=ET.fromstring(old);addition=ET.fromstring(raw)
+            tree = parse_catalog_xml(old)
+            addition = parse_catalog_xml(raw)
             existing={(family_name(n.tag),n.get('id')):n for n in tree if isinstance(n.tag,str)}
             for node in addition:
+                if not isinstance(node.tag, str):
+                    continue
                 key=(family_name(node.tag),node.get('id'))
                 if key in existing:
                     if canonical(existing[key])!=canonical(node):
@@ -604,6 +607,11 @@ def family_name(tag):
 def canonical(node):
     return (node.tag,tuple(sorted(node.attrib.items())),(node.text or '').strip(),
             tuple(canonical(n) for n in node if isinstance(n.tag,str)))
+
+
+def parse_catalog_xml(raw):
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+    return ET.fromstring(raw, parser=parser)
 
 
 def parse_xml_safe(path):

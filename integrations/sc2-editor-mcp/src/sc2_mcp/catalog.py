@@ -53,6 +53,10 @@ _CATALOGS = (
     "WarChestSeason", "Water", "Weapon",
 )
 _ARRAY_NAMES = {"CardLayouts", "LayoutButtons", "TriggerLibs", "Regions", "Events"}
+# Scalar attributes of SCardLayoutButton in Catalog.xsd.
+_BUTTON_FIELDS = {"Face", "Type", "AbilCmd", "Requirements", "Row", "Column", "Behavior",
+                  "SubmenuAbilState", "SubmenuCardId", "SubmenuFullSubCmdValidation",
+                  "SubmenuIsSticky", "ShowInGlossary"}
 _ATTRIBUTE_NAMES = {
     "Link", "Count", "Time", "TimeUse", "TimeStart", "TimeDelay", "Location",
     "Face", "Type", "AbilCmd", "Row", "Column", "DefaultButtonFace", "Unit",
@@ -120,6 +124,7 @@ class _Patch:
     root: Path
     layer: int
     sha256: str
+    sequence: int = 0
 
     def source(self, kind: str = "object") -> dict:
         return {"file": str(self.file), "root": str(self.root), "layer": self.layer,
@@ -144,6 +149,7 @@ class _Library:
         self.documents = {}
         self._catalogs = None if catalogs is None else {_catalog_name(name) for name in catalogs}
         self._roots = [root.resolve() if isinstance(root, Path) else Path(root).resolve() for root in roots]
+        self._sequence = 0
         for layer, root in enumerate(self._roots):
             if not root.is_dir():
                 raise SC2Error("catalog_root_not_directory", "Catalog 读取需要组件文件夹", path=str(root))
@@ -215,7 +221,8 @@ class _Library:
                 continue
             if self._catalogs is not None and catalog not in self._catalogs:
                 continue
-            patch = _Patch(element, path, root, layer, document_digest)
+            self._sequence += 1
+            patch = _Patch(element, path, root, layer, document_digest, self._sequence)
             object_id = element.get("id")
             if object_id:
                 self.objects[(catalog, object_id)].append(patch)
@@ -262,15 +269,20 @@ class _Library:
                                 "数组类型由索引、已知数组名和同级重复推断；非完整引擎 schema", "tokens、宏、表达式不求值"]}
 
     @timed('effective_merge')
-    def _effective(self, key: tuple[str, str], active: list[tuple[str, str]], warnings: list[dict], *, history=True) -> tuple[_Node, list[str], list[dict]]:
+    def _effective(self, key: tuple[str, str], active: list[tuple[str, str]], warnings: list[dict], *, history=True, card_layer=None) -> tuple[_Node, list[str], list[dict]]:
         if key in active:
             raise SC2Error("catalog_parent_cycle", "Catalog parent 出现循环", chain=[list(k) for k in [*active, key]])
         patches = self.objects[key]
         class_name = patches[-1].node.tag
         parent = None
+        parent_layer = None
+        card_reset = -1
         for patch in patches:
             if "parent" in patch.node.attrib:
+                if parent and parent != patch.node.get("parent"):
+                    card_reset = patch.sequence
                 parent = patch.node.get("parent") or None
+                parent_layer = (patch.layer, patch.sequence)
         result = _Node("Object")
         sources: list[dict] = []
         inheritance: list[str] = []
@@ -280,7 +292,11 @@ class _Library:
         if parent:
             parent_key = (key[0], parent)
             if parent_key in self.objects:
-                inherited, ancestors, parent_sources = self._effective(parent_key, [*active, key], warnings, history=history)
+                # A unit inherits the parent's command cards at the declaring
+                # dependency layer. Later parent pages are not child pages.
+                limit = parent_layer if card_layer is None else min(card_layer, parent_layer)
+                inherited, ancestors, parent_sources = self._effective(
+                    parent_key, [*active, key], warnings, history=history, card_layer=limit)
                 if result.children or result.attributes:
                     _overlay(result, inherited)
                 else:
@@ -295,7 +311,16 @@ class _Library:
                 raise SC2Error("unsupported_catalog_object_removal", "对象级删除语义尚未验证", object_id=key[1], source=patch.source())
             if patch.node.tag != class_name:
                 warnings.append({"code": "catalog_class_changed", "object_id": key[1], "before": patch.node.tag, "after": class_name})
-            _merge(result, self.patch_contents(patch), patch.source(), self.arrays, class_name, (), warnings,keep_history=history)
+            contents = self.patch_contents(patch)
+            # Reparenting discards overrides from the previous card lineage.
+            # Even within one layer a later parent edit is not retroactive.
+            outside_cards = patch.sequence < card_reset or (
+                card_layer is not None and (patch.layer, patch.sequence) > card_layer)
+            if key[0] == "Unit" and outside_cards and contents.find("CardLayouts") is not None:
+                filtered = ET.Element(contents.tag, contents.attrib)
+                filtered.extend(child for child in contents if child.tag != "CardLayouts")
+                contents = filtered
+            _merge(result, contents, patch.source(), self.arrays, class_name, (), warnings,keep_history=history)
             sources.append(patch.source())
         return result, inheritance, sources
 
@@ -337,6 +362,16 @@ def _overlay(target: _Node, source: _Node) -> None:
 
 def _merge(target: _Node, patch: ET.Element, source: dict, arrays: set, class_name: str,
            prefix: tuple[str, ...], warnings: list[dict], *, keep_history=True) -> None:
+    # Both spellings must address the same inherited field and value history.
+    if patch.tag == "LayoutButtons" and len(patch) and not (patch.text or "").strip():
+        fields = dict(patch.attrib)
+        for child in patch:
+            if (child.tag not in _BUTTON_FIELDS or child.tag in fields or set(child.attrib) != {"value"}
+                    or len(child) or (child.text or "").strip() or (child.tail or "").strip()):
+                break
+            fields[child.tag] = child.attrib["value"]
+        else:
+            patch = ET.Element(patch.tag, fields)
     if prefix:
         for attr, value in patch.attrib.items():
             if attr in _CONTROL_ATTRIBUTES:
@@ -358,7 +393,8 @@ def _merge(target: _Node, patch: ET.Element, source: dict, arrays: set, class_na
         index = child.get("index")
         if is_array and index is None:
             numbers = [int(node.index) for node in target.children
-                       if node.tag == child.tag and node.index is not None and node.index.isdigit()]
+                       if node.tag == child.tag and node.index is not None and node.index.isdigit()
+                       and not (path == ("CardLayouts", "LayoutButtons") and node.removed)]
             index = str(max(numbers, default=-1) + 1)
             operation = "append"
         else:
@@ -369,10 +405,18 @@ def _merge(target: _Node, patch: ET.Element, source: dict, arrays: set, class_na
             target.children.append(existing)
         child_source = {**source, "operation": operation}
         if child.get("removed") == "1":
-            existing.removed = True
-            existing.removal_source = {**child_source, "operation": "remove"}
-            existing.attributes.clear()
-            existing.children.clear()
+            # SC2 truncates a command card at this index. Later writes can
+            # rebuild the tail. Other indexed collections keep sparse slots.
+            removed = [existing]
+            if path == ("CardLayouts", "LayoutButtons") and index and index.isdigit():
+                removed.extend(node for node in target.children if node.tag == child.tag
+                               and node.index and node.index.isdigit() and int(node.index) > int(index)
+                               and not node.removed)
+            for node in removed:
+                node.removed = True
+                node.removal_source = {**child_source, "operation": "remove"}
+                node.attributes.clear()
+                node.children.clear()
             continue
         if child.get("removed") not in (None, "0", "1"):
             warnings.append({"code": "unknown_removed_value", "path": ".".join(path), "source": source})
@@ -814,6 +858,32 @@ def _insert_child(raw: bytes, parent: _Span, fragment: bytes) -> bytes:
     return raw[:offset] + insertion + raw[offset:]
 
 
+def _compact_edited_button(document: _Span, raw: bytes, object_node: _Span, parts, ascii_only: bool) -> bytes:
+    if [name for name, _ in parts[:2]] != ["CardLayouts", "LayoutButtons"]:
+        return raw
+    current = next(node for node in document.children if node.tag == object_node.tag
+                   and node.attributes.get("id") == object_node.attributes.get("id"))
+    for tag, index in parts[:2]:
+        matches = [child for child in current.children if child.tag == tag and child.attributes.get("index") == index]
+        if len(matches) != 1:
+            return raw
+        current = matches[0]
+    fields = dict(current.attributes)
+    cursor = current.open_end
+    for child in current.children:
+        # Gaps can contain mixed text, comments or processing instructions.
+        if (raw[cursor:child.start].strip() or child.tag not in _BUTTON_FIELDS or child.tag in fields
+                or set(child.attributes) != {"value"} or raw[child.open_end:child.close_start].strip()):
+            return raw
+        fields[child.tag] = child.attributes["value"]
+        cursor = child.end
+    if raw[cursor:current.close_start].strip():
+        return raw
+    attrs = b"".join(b" " + name.encode() + b'="' + _quoted(value, ascii_only=ascii_only) + b'"'
+                     for name, value in fields.items())
+    return raw[:current.start] + b"<LayoutButtons" + attrs + b"/>" + raw[current.end:]
+
+
 def plan_catalog_set(root: Path, catalog: str, object_id: str, field_path: str,
                      value: str, expected: str | None = None) -> dict[str, bytes | None]:
     """Plan one exact local field override; never writes files.
@@ -897,5 +967,5 @@ def plan_catalog_set(root: Path, catalog: str, object_id: str, field_path: str,
             else:
                 fragment = b"<" + name.encode() + attrs + b">" + fragment + b"</" + name.encode() + b">"
         candidate = _insert_child(raw, current, fragment)
-    _spans(candidate)
+    candidate = _compact_edited_button(_spans(candidate), candidate, objects[0], parts, ascii_only)
     return {patch.file.relative_to(root).as_posix(): candidate}

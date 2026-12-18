@@ -27,7 +27,7 @@ from .storage import guard_absolute_path
 # classified as RequirementNode and CRequirement.NodeArray[n].Link became a
 # typed edge. Same source bytes give the same generation, so only the version
 # can retire those stale owner rows and links.
-INDEX_VERSION = "5"
+INDEX_VERSION = "7"
 BUDGET = 256 * 1024 * 1024
 
 
@@ -269,7 +269,7 @@ def build(db, lib, ctx, old, timings):
         for patch in patches:
             if patch.node not in digests:
                 digests[patch.node] = signature(declaration_content(lib.patch_contents(patch)))
-            result.append((str(patch.file), patch.layer, digests[patch.node]))
+            result.append((str(patch.file), patch.layer, patch.sequence, digests[patch.node]))
         return result
 
     profiles = {

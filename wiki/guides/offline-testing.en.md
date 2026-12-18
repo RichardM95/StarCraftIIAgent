@@ -44,7 +44,24 @@ python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<firs
 
 Check the expected provider on every map. Record missing overrides, unconfirmed dependencies and read failures. Select representative maps for each dependency combination and mission exception. Preserve the release entry point's dependency declarations and launch route. Observe the actual page, slot and visibility or disabled state, then issue the command through the player card and check queueing, execution or rejection. Compare locked and unlocked states and the affected unit forms when relevant.
 
-Record the client build, map or archive identity, dependency components, initial state, action and outcome. Use screenshots for rendering and Bank records or incremental logs for gameplay. State the scope of the static batch and the exact maps observed in game.
+Record the client build, map or archive identity, dependency components, initial state, action and outcome. State the scope of the static batch and the exact maps observed in game.
+
+### Command card evidence
+
+Record the original root card, prerequisites and intended route. Label each screenshot or observation that relies on a borrowed slot, exposed hidden page or scripted order. A debit through a temporary entry establishes only the tested command's behavior. To verify the player interface, remove the overrides, rebuild with the new inputs, then check the original cells, entry and return. Confirm that intentionally hidden routes stay unavailable. Disclose any remaining injected tech or scripted orders.
+
+For batches and morphs, use [staged measurements](../implementation/xml-patterns/production.md#batch-and-morph-measurements). Compare the hover, effective data and observed deltas under the same tech state. Record the game-time sampling interval and supply precision.
+
+| Evidence | What it establishes |
+| --- | --- |
+| Effective Catalog audit | Field sources, inheritance, mounted abilities and requirements. See [collision classifications](../../skills/sc2-tools-validation/SKILL.md#audit-actor-and-card-integritypy). |
+| Client screenshot | Cell, icon, visibility and disabled state at capture time |
+| Scripted order, native events and Bank or incremental logs | Distinguish acceptance, start, completion or interruption and the observed effect |
+| Player click and observed result | Cell usability, transition and reuse after restoration. Record hotkeys separately. Scripted orders cannot verify a mouse click. |
+
+- Exercise applicable states from idle through targeting, sustained casting, morphing or carrying cargo. Click cancel or unload, then reuse the cell. For dual cancels, establish a cancellable cast and a pending queue item simultaneously. Check order and queue after each click.
+- Reproduce with default autocast settings. After unloading, track caster, target, distance and cargo. Introduce a second eligible target during protection and recheck the original target's eligibility after expiry. For two automatic actions, follow [single-action and overlap controls](../implementation/xml-patterns/catalog-rules.md#state-transitions-and-shared-abilities).
+- Keep scenarios pending when the required state or cast window was never observed. Record `packaged runtime passed` only for scenarios with observed expected outcomes.
 
 ## Shared concurrency guard
 
@@ -58,7 +75,25 @@ For a dedicated test Bank, the same lease covers backup, launch, observation and
 
 ## Gameplay assertions
 
-Pass optional `gameplay_probe` to `sc2_validate_run_test` for an instrumented isolated map. Exercise the normal grant or command entry point in GUI and record measured before and after values as global integers. Set the observed completion value to 1 after capture. At `sample_seconds`, the generator writes the counts and differences to the run-specific Bank.
+### Basic command review
+
+```powershell
+python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<component>" --unit "<form ID>" --basic-commands --json --ui-language en
+```
+
+Repeat `--unit` for standing, burrowed, rooted and uprooted forms. Check dependencies, parents and map overrides on the production route. Review Move, Stop, Hold Position, Patrol and Attack on the main card. For movers without Attack check AcquireMove. For stop-only forms check Stop. Zero speed alone cannot establish eligibility.
+
+- `basic_commands.checks` infers native commands from ability classes. Distinguish missing abilities, absent buttons, hidden or inactive entries, requirements and declared buttons. Cross-check indices, sources, Show / Use in `buttons` and slot `collisions`. An inherited `unmounted_button` may be intentional. Check `main_index_gaps` and `removed_buttons` for truncated suffixes and old requirements surviving slot reuse.
+- Set exceptions with `--basic-policy rules.json`, e.g. `{"DemoBurrowed":{"require":["ReturnHome,Execute"],"ignore":["move,Patrol"]}}`. Ignore wins. Common ability names identify unburrow and uproot. Require custom returns explicitly. Review `review_return_for` and verify both morph targets stay within the same strain.
+- Advice is read-only and preserves exit criteria. Check incomplete inheritance, script visibility and tech separately. Test both sides of unlocks and each shared-slot state with clicks, hotkeys and cancellation.
+
+### Runtime evidence boundaries
+
+Record order acceptance, final state and visible UI independently. Poll form, position, cost and effect with a timeout covering cast, travel, morph and animation. Record time and last state on timeout. An early sample cannot establish failure. Script orders cannot establish visibility or clickability.
+
+Check grid, model, cursor tracking, reachable and unreachable feedback, cancellation cleanup and placement independently. After morph, verify world model, hover name, selection panel and portrait. Leave user-controlled windows untouched. Record the scope and source of user confirmation. Reserve `static validation passed` for static checks and `packaged runtime passed` for documented steps and results in a running package. Record Editor evidence separately.
+
+[Isolated test maps](../../skills/sc2-map-triggers/references/gui-first.md#test-maps) may use Custom Script or GUI for setup and observation. To verify production behavior, exercise the actual grant or command entry point with its Catalog or GUI implementation intact. Pass optional `gameplay_probe` to `sc2_validate_run_test` and record measured before and after values as global integers. Set the observed completion value to 1 after capture. At `sample_seconds`, the generator writes the counts and differences to the run-specific Bank.
 
 | `kind` | Observation keys in `globals` | Assertion keys in `expected` |
 | --- | --- | --- |
@@ -110,4 +145,4 @@ In the handoff, identify the component or archive, the entry point used, the obs
 | Isolated candidate tested in game | Clicking the target from the burrowed form's original command card spent one of two charges and spawned two units. This cast scenario reached `packaged runtime passed`. Deployment is pending. |
 | Release archive matches the tested candidate | The candidate passed the cast test. Relevant release members match the tested candidate by hash. The candidate Bank records the action and observed result. |
 
-<!-- translation-source: wiki/guides/offline-testing.md; sha256: 1790b3abcabf393fc86271d63457de48d8990f3382503bf222794dae6f297f48 -->
+<!-- translation-source: wiki/guides/offline-testing.md; sha256: b663abe74709b63e0f78b932ba263ef21fd55f10cb0ba5e3afbc1277e2a8d9f9 -->

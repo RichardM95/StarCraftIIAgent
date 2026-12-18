@@ -10,7 +10,7 @@
 
 通常直接描述目标即可；需要固定入口时，写明“读取 `skills/<技能ID>/SKILL.md` 并按其流程执行”。工作区技能文件不一定出现在宿主的全局技能菜单中，明确读取路径同样有效。若宿主已经发现该技能，也可以使用它提供的技能选择器；不要假定输入 `$技能名` 就完成安装。
 
-示例中的 `<...>` 都要换成实际输入。地图任务以明确指定的地图为目标；初始化模组、临时检查地图、模型分包和全局注册是不同操作。UI 语言与 SC2 数据 locale 分开指定。不要把凭据写进对话、任务包或 Git。
+示例中的 `<...>` 都要换成实际输入。地图任务以明确指定的地图为目标；初始化模组、临时检查地图和全局注册是不同操作。UI 语言与 SC2 数据 locale 分开指定。不要把凭据写进对话、任务包或 Git。
 
 ## 可复制的请求
 
@@ -29,11 +29,8 @@
 | 11 | 官方资源：`sc2-official-assets`、`sc2-actor-system` | “为 `<对象ID>` 查询 `<主题/皮肤>` 的官方模型、肖像与音效链。先判断是同一单位外观替换还是新增并存单位，再核对活动依赖和实际资源。” | 有范围的索引结果、Actor/素材链与读取状态；索引命中不等于编辑器外观通过。 |
 | 12 | MCP 与本地入口：`sc2-shared-tools` | “调查 `<明确目标>` 的 `<资源引用/地图外壳/地区环境/编辑器警告>`。查询当前工具 schema，优先已连接 MCP，未连接时使用同一实现的本地命令。” | 入口、目标与业务诊断；已有 Catalog、GUI、地形和本地化流程继续用原工具。 |
 | 13 | 事务不确定：`sc2-shared-tools` | “应用 `<候选ID>` 时连接断开了。先查询原事务状态和源指纹，不重复提交，不换 CLI 绕过业务拒绝；按已确认状态继续或恢复。” | 明确任务/事务状态、冲突与恢复条件；没有状态证据不重复写入。 |
-| 14 | 指定模型分包：`sc2-deepseek-tasks` | “列出本机 Harness 可用 provider/model ID，使用 `<provider>/<model>` 检查 `<独立SC2子任务>`。仅允许 `<文件清单>`，先写清目标、限制和验收，再在隔离副本执行。” | 受限任务包、共享任务ID、实际候选差异和主智能体独立验收；不展示密钥。 |
-| 15 | 重连与取消：`sc2-deepseek-tasks` | “恢复查询 `<任务ID>`，不要另派同一任务；若仍在运行则取消，说明哪些候选尚未整合。” | 原任务状态与取消结果；worker 完成不自动成为 Editor 或游戏验收。 |
-| 16 | 优化技能：`sc2-tools-validation` 与 Harness2 | “用现有 Harness2 优化 `<已登记技能ID>`。固定模型和源指纹，先基线，再一轮 parallel 与独立案例。主智能体复核完整差异；无可靠收益就保留原样。” | 训练/独立案例、知识迁移和实际输入 token；分组采用路由纠正或含资料读取的平均输入至少减少 10% 门槛。 |
-| 17 | 新机器启用共享工具：`sc2-shared-tools` | “按 shared-tools 指南检查 Python 3.12 与本机 Harness，安装独立环境，使用我本机保存的 provider 配置，诊断后注册全局入口。保留其他 MCP 服务和 Hub 归属。” | 本机安装与配置、备份及诊断；客户端实际连接后才报告 MCP 可用。 |
-| 18 | Git 分发：`sc2-tools-validation` | “检查通用工具、技能和使用说明能否独立分发。排除 projects、本机配置、环境、凭据、报告和运行状态，再执行 tools/docs 检查。” | 分发检查结果；项目地图和历史产物不进入套件 Git。 |
+| 14 | `sc2-shared-tools` | 检查 Python 3.12 和本机 SC2 工具连接。 |
+| 15 | Git 分发：`sc2-tools-validation` | “检查通用工具、技能和使用说明能否独立分发。排除 projects、本机配置、环境、凭据、报告和运行状态，再执行 tools/docs 检查。” | 分发检查结果；项目地图和历史产物不进入套件 Git。 |
 
 已有 Catalog、Actor、Bank、Galaxy、本地化、攻击波与触发器需求继续使用 [36个开发场景](development-conversations.md)和[触发器专用对话](../reference/trigger-agent-dialogue-examples.md)。新增能力不改变 GUI 优先、有效值调查或生成源码保护。
 
@@ -53,19 +50,15 @@
 
 **智能体：** 记录目录持久化与编译的 `Editor accepted`，保留桥梁、车辆和其他运行场景待验。下一次外部修改前确保地图已关闭，以最新保存版本重新绑定方案。
 
-### 模型分包与整合
+### 依赖诊断
 
-**用户：** “使用 `<provider>/<model>` 修复 `<已授权SC2任务>` 的一个独立子问题。”
+**用户** 哪个依赖改了这个单位？
 
-**智能体：** 确认范围、允许文件、现有依据和验收，在隔离副本提交一次，记录 request_id 与 task_id。
+**智能体** 先用 `dep-conflicts` 查看声明来源，再用 `unit-closure` 追踪继承引用。
 
-**用户：** “界面断开了，现在继续。”
+**用户** 能发布了吗？
 
-**智能体：** 查询原任务，不重复派发。取得候选后检查真实差异、源指纹、桥接事件及越界标记，运行独立验证，按同一事务流程整合达标内容。
-
-**用户：** “worker 说已经修好，可以写游戏验收通过吗？”
-
-**智能体：** 只报告实际证据对应的状态；静态检查最高为 `static validation passed`。编辑器保存/重开与游戏场景各自验证，不能由模型文字代替。
+**智能体** 这些结果只能定位候选覆盖。我会列出未解析的引用和仍需完成的验收。
 
 ## 命令与恢复
 
@@ -77,8 +70,6 @@ python tools/test-suite.py --ui-language zh-CN --scope tools
 python tools/sc2-terrain.py --ui-language zh-CN capabilities
 python tools/sc2-migrate.py --ui-language zh-CN --help
 python tools/sc2-local.py --ui-language zh-CN tools
-python tools/deepseek-task.py --ui-language zh-CN models
-python tools/harness2.py --ui-language zh-CN sc2-optimize --skill galaxy-language-fundamentals
 ```
 
-前两个检查不需要活动项目。共享 CLI 需要[本机独立环境](shared-tools.md)，模型分包还需要本机 Harness/provider；Harness2 优化需要[Linux/WSL 环境、Codex 登录与模型连接](harness2.md)，会消耗模型额度。自然语言示例不是自动确认部署、全局注册或任意外部写入的通行证；以当前用户授权的实际目标和范围执行。恢复使用对应任务/事务/实验的状态和指纹，不覆盖后续用户修改。
+[SC2 CLI/MCP](shared-tools.md)

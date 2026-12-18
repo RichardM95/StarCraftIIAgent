@@ -14,77 +14,57 @@ When an active dependency changes a production ability, command index or unit ID
 
 ### Batch-trained units (For example Zergling ×2)
 
-Game charges `CostResource × count`. Whether to modify the unit or ability depends on whether the ability InfoArray already has a `Resource` entry:
-
-- **InfoArray has an existing `Resource` entry** → `Subtract` from the ability resource
-- **InfoArray has NO existing `Resource` entry** → zero out the unit cost AND `Set` the ability resource
-
-```xml
-<!-- Zergling: zero unit cost first, then set ability batch cost -->
-<EffectArray Operation="Subtract" Reference="Unit,Zergling,CostResource[Minerals]" Value="25"/>
-<EffectArray Operation="Set" Reference="Abil,LarvaTrain,InfoArray[Train2].Resource[Minerals]" Value="25"/>
-```
-
-Key ability→unit mapping:
-- `LarvaTrain InfoArray[Train2]` → Zergling ×2 (no prior Resource — zero unit + Set ability)
-
----
+Trace the effective unit count, unit cost, ability adjustments and `IgnoreUnitCost` before changing the price of a batch. Measure the total paid per order. A missing `InfoArray.Resource` alone gives no reason to zero a shared unit cost. For an intentional price change, check other producers, discounts, cancellation and refunds.
 
 ## Command-Card Cost Display for Train/Build Buttons
 
-Prefer the native cost display over writing minerals, vespene, build time, or supply into the button tooltip text. It matches Blizzard's native campaign presentation and remains accurate when upgrades modify unit costs.
+### Missing native cost on a working command
 
-Native cost strip display (mineral icon + cost, vespene icon + cost, supply icon, and build/cooldown time) relies on three synchronized layers in XML:
+When a command spends resources but its hover lacks the mineral or gas icons, **compare the two effective `Requirements` fields first**. A duplicated command-card requirement can suppress the native cost row while the ability still charges correctly.
 
-1. **Ability Layer (`AbilData.xml`)**:
-   - Each `InfoArray` entry on `CAbilTrain` and `CAbilWarpTrain` must have explicit `<Resource index="Minerals" value="..."/>` and `<Resource index="Vespene" value="..."/>` (when > 0) matching the unit's cost.
-   - For batch units (e.g. Swarmlings ×3 or Civilians ×2), `InfoArray.Resource` reflects the total batch cost.
+1. Reproduce on the exact producer, form, page and slot. Record the hover and the resource delta for one successful order, with income and other spending isolated. If the deduction itself is wrong, trace the price sources below.
+2. Follow the effective `LayoutButtons.Face` and `AbilCmd` to the producer's `AbilArray`, exact `InfoArray[TrainX]` or `InfoArray[BuildX]`, `Button.DefaultButtonFace` and immediate product. Resolve inherited fields and map overrides. Compare a working command with the same production stages.
+3. Compare `LayoutButtons.Requirements` with `InfoArray.Button.Requirements`, including the effective Show and Use conditions. If the card only repeats the ability gate, keep the ability gate and test an explicit `Requirements=""` on that card entry. Omitting the attribute can restore an inherited condition. Preserve the existing index, command, face and position.
+4. Keep independent visibility, faction and stacked-slot conditions. When the gates differ, verify what each one controls before changing either. Test locked and unlocked states and check the other buttons sharing the slot. Avoid bulk clearing by button name.
+5. If the row is still absent, check effective `CButton.TooltipFlags` for `ShowResources`, `ShowSupply`, `ShowTime` and `ShowCooldown`, plus mismatched faces or overlapping entries. Compare one difference at a time. A missing local flag may already be enabled by inheritance. `Universal` alone does not establish a fix.
 
-2. **Button Layer (`ButtonData.xml`)**:
-   - Custom unit production buttons require `<Universal value="1"/>` to tell the SC2 command-card engine to bind universal context for tooltips and hotkeys.
-   - Enable tooltip flags: `<TooltipFlags index="ShowResources" value="1"/>`, `<TooltipFlags index="ShowSupply" value="1"/>`, `<TooltipFlags index="ShowTime" value="1"/>`, and `<TooltipFlags index="ShowCooldown" value="1"/>`.
-
-3. **Command-Card & Unit Layer (`UnitData.xml`)**:
-   - **Indexed Card Bounds**: On worker build submenus (`PBl1`, `TBl1`, `ZBl1`) and producer cards, command buttons must be wired within the unit's authoritative indexed slots (0..11). Duplicate or unindexed `<LayoutButtons>` entries appended outside the native array stack over slot coordinates and break the engine's build/train ability cost header resolution.
-   - **Cost Definition**: The produced unit must have authoritative `<CostResource index="Minerals" value="..."/>`, `<CostResource index="Vespene" value="..."/>`, `<Food value="..."/>`, and `<CostCategory value="Army"/>` (or `Technology`).
+Example of an existing slot with a redundant card condition cleared. The original ability and price remain intact.
 
 ```xml
-<!-- AbilData.xml -->
-<CAbilTrain id="MyGatewayTrain">
-    <InfoArray index="Train6" Time="38">
-        <Resource index="Minerals" value="100"/>
-        <Button DefaultButtonFace="MyCommando" Requirements="MyTrainCommando"/>
-        <Unit value="MyCommando"/>
-    </InfoArray>
-</CAbilTrain>
-
-<!-- ButtonData.xml -->
-<CButton id="MyCommando">
-    <Icon value="Assets\Textures\btn-unit-terran-marine.dds"/>
-    <AlertIcon value="Assets\Textures\btn-unit-terran-marine.dds"/>
-    <EditorCategories value="Race:Terran"/>
-    <Universal value="1"/>
-    <TooltipFlags index="ShowResources" value="1"/>
-    <TooltipFlags index="ShowSupply" value="1"/>
-    <TooltipFlags index="ShowTime" value="1"/>
-    <TooltipFlags index="ShowCooldown" value="1"/>
-</CButton>
+<!-- UnitData.xml: existing producer card -->
+<LayoutButtons index="4" Face="TrainExample" Type="AbilCmd" AbilCmd="ExampleTrain,Train3" Row="0" Column="0" Requirements=""/>
+<!-- AbilData.xml: corresponding entry inside ExampleTrain -->
+<InfoArray index="Train3">
+    <Button DefaultButtonFace="TrainExample" Requirements="ExampleUnlocked"/>
+    <Unit value="ExampleUnit"/>
+</InfoArray>
 ```
 
-Checklist for custom train/build entries:
+### Price sources and multi-stage production
 
-- The producer has the ability in `AbilArray`.
-- The ability slot has `InfoArray[TrainX].Unit` or `InfoArray[BuildX].Unit` with explicit `Resource` costs.
-- The producer command card button is `Type="AbilCmd"` and its `AbilCmd` exactly matches that InfoArray command.
-- For the six Protoss production structures (`Gateway`, `WarpGate`, `RoboticsFacility`, `RoboticsFacilityWarp`, `Stargate`, `StargateWarp`), every faction train button must have an existing unit/faction requirement both on the ability button (`InfoArray/Button Requirements`) and on the command-card `LayoutButtons` row. Stacked buttons share command-card slots, so a missing or invalid requirement can remain enabled and block the intended lower button.
-- Utility morph buttons restored onto overridden producer command cards, such as Gateway <-> Warp Gate, also need explicit `Type="AbilCmd"` and fixed `Row`/`Column`; inherited/default values are not reliable after masking or replacing card entries by index.
-- Structure command-card additions on inherited indexed cards must use an explicit `LayoutButtons index="N"` on a free slot. Unindexed `LayoutButtons` rows between indexed inherited slots are dropped on Editor save.
-- Worker build cards (`PBl1`, `TBl1`, `ZBl1`) must modify inherited slot indices directly (e.g. `index="3"` for Gateway on Probe) rather than appending unindexed rows.
-- The command-card `Face` and ability `DefaultButtonFace` use the same button ID with `<Universal value="1"/>`.
-- The produced unit has `CostResource[Minerals]` / `CostResource[Vespene]` and does not hide resources (`FlagArray[ShowResources]=1`).
-- Campaign train commands also need `TechTreeUnitAllow(player, "UnitID", true)` when the unit is normally locked by campaign tech.
+- Inspect the immediate product's `CostResource`, the command's `InfoArray.Resource`, `IgnoreUnitCost`, batch count and active upgrades. Ability resources can add to unit costs. An ability can also charge for a zero-cost cocoon. Keep the working price source and its consumers, including automatic production and refunds.
+- Preserve the native resource row. Do not copy the price between catalogs, change `IgnoreUnitCost`, or insert resource icons and numbers into `Tooltip` or `TooltipAppender` to repair a missing row.
+- For a train-then-hatch chain, distinguish the paid command, hatch time and charge cooldown. Where supported, use `TooltipTimeOverrideAbilCmd` pointing to the hatch command for the native time. Verify it independently of the cost. Reuse accurate unit descriptions and put shared bonuses in a separate localized `TooltipAppender`. Check old lifetime and ability text against the current production source.
 
-`InfoArray.Resource` is **not** a harmless display field. It is an additive cost adjustment on top of the produced unit's cost. Only use it for special cases such as batch units, refunds, or morph deltas after confirming the existing ability data.
+### Verification and evidence
+
+Compare before and after with the same dependencies and unlock state. Capture the native icons and values in game and independently measure the debit. Cover a mineral-only and a mixed price where available. For a timing change, measure order to product and check cooldown separately. Exercise relevant price or speed upgrades when claiming coverage. Static checks, a screenshot and a successful order answer different questions. Report which commands were observed and which were only inspected.
+
+For two-stage training with zero-cost cocoons, check whether a redundant card condition hides the native price row. Keep ability fees unchanged while testing that condition. See [common command-card regressions](catalog-rules.md#common-command-card-regressions).
+
+### Batch and morph measurements
+
+Use one identifiable producer or source unit per sample. Record the active tech, current form, effective product count, unit and order costs, adjustments and game-time sampling interval. Keep unrelated income and spawns out of the sample.
+
+- Read the native hover separately from the resource and used-supply deltas. Capture the baseline before creating the source, then sample before the order, during the egg or morph, and after the verified product appears. Preserve fractional precision. Compare the batch total with the per-unit value and distinguish an existing source's supply from the extra supply charged on morph.
+- Compare displayed seconds with effective duration and elapsed **game** time from order to product. Separate cooldown and queue delay. A rounded display or a late sample alone cannot justify a balance change.
+- For cancellation or discounts, measure the initial debit, subsequent refund and final balance separately. Confirm the order started. A rejected order with zero debit provides no evidence about price. If another unit could have supplied the counted product, repeat with the source isolated.
+
+### Other production checks
+
+- Keep mutually exclusive faction gates on stacked Gateway, Warp Gate, Robotics Facility and Stargate variants. Verify each active page on the normal and warp producers.
+- On inherited producer and worker build cards (`PBl1`, `TBl1`, `ZBl1`), edit the intended indexed slot. For utility morph commands such as Gateway to Warp Gate, keep explicit `Type="AbilCmd"`, `Row` and `Column`. Verify the effective card after an Editor save when applicable.
+- For campaign-locked commands, check the existing `TechTreeUnitAllow` path and campaign permissions.
 
 ### Inherited InfoArray fields and Editor canonicalization
 
@@ -265,7 +245,7 @@ For LotV campaign production structures, prefer static XML button stacks over ru
 - If inherited vanilla buttons conflict with project buttons, hide them with data requirements that become false when the project upgrades are granted. Avoid `CatalogFieldValueSet` command-card rewrites for production UI.
 - Keep names/tooltips anchored on real `CButton` and train ability data. Runtime-only strings are vulnerable to SC2 Editor pruning.
 - Keep custom `CButton` rows in `ButtonData.xml`, not broad `GameData.xml`. If an Editor save regenerates typed `ButtonData.xml` rows for buttons moved to `GameData.xml`, treat that as a canonicalization signal and remove the duplicate entry.
-- Let production button faces use the Editor-normalized icon-only shape (`Icon`, `AlertIcon`, `EditorCategories`, plus any non-cost display flags such as cooldown/autocast) **and** direct `Name`/`Tooltip` fields pointing at `Button/Name/{id}` and `Button/Tooltip/{id}`. After adding new train/build `CButton` rows, run `python tools/audit-gamestrings-anchors.py`; after an Editor save, use `--fill` to restore keys that still exist in `ObjectStrings.txt`.
+- Resolve the original button's effective `Name`, `Tooltip` and appenders first. Reuse accurate keys even when they differ from the face ID. Scope corrections to the affected variant. Follow the [training text guidance](../../../skills/sc2-data-naming-and-text/references/writing-patterns.md#训练说明分工) and [localization workflow](../../../skills/sc2-localization/SKILL.md) for per-locale checks and anchor audits.
 - If `GameStrings.txt` loses a key that is still referenced by `Name`, `Tooltip`, or `Description` XML, restore the key or remove the stale XML reference. If the lost key is only helper/editor metadata, prefer `ObjectStrings.txt` or no player-facing anchor.
 
 For Drone build submenus, use the vanilla submenu IDs when adding buttons:

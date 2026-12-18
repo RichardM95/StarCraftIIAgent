@@ -1,10 +1,12 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: cc2b5fab237a0deedc1e6adedb5f4781a2d479821b6cea0cb51f80b8dff0f5aa -->
+<!-- translation-source: AGENTS.md; sha256: a969a3ee51f4db081936b86fbdd4bd679c6388cbc42361028923d4b44835dfe3 -->
 ## Offline-first authoring and validation
 
-Default order: offline generation, checks and task-required runtime acceptance → `agent-desktop` → `computer-use`. Start GUI trigger work with editable source; use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. When generation is unsupported, diagnose and attempt to extend the generator first, add regressions and validate the current project, then resume the offline workflow. If evidence is insufficient, the extension remains blocked, or native samples are needed, state the reason and perform the necessary Editor step through the handoff. Explicit native requests and specific Editor acceptance may enter that branch directly. Stop when offline evidence satisfies the task; desktop controllers are fallbacks. [Offline workflow](wiki/guides/offline-testing.en.md)
+For disposable Components copies, allocate one directory per task with `python tools/runtime-storage.py start "<name>" --purpose development --ui-language en`. Use `validation`, `offline-test` or `diagnostics` where appropriate. Keep related candidates together. After delivery and all readers have finished, run `finish <id>` with `--failed` on failure. Store only reproducible material and use `pin <id>` before finishing to retain it. Historical directories are inventory-only. See [temporary copies](docs/agents/project-data.en.md#temporary-copies).
+
+Generate offline, check and run as needed. Edit GUI source and use CLI or MCP for queries and previews. Use `sc2_validate_run_test` to build, package and launch maps. Diagnose and extend unsupported generation first, then run regressions and recheck the project. Explain any remaining blocker or missing native evidence before handoff through `agent-desktop` then `computer-use`. Explicit native requests and Editor acceptance can go directly to handoff. Stop when offline evidence suffices. See [offline testing](wiki/guides/offline-testing.en.md).
 
 `Editor accepted` is an optional branch. An offline run may advance from `static validation passed` directly to scoped `packaged runtime passed`, without claiming Editor acceptance. Ledgers with `Validation Route: offline` require `Offline Validation` and runtime evidence; legacy ledgers default to `editor`.
 
@@ -21,6 +23,8 @@ Follow [language selection](wiki/guides/agent-language.en.md): explicit instruct
 
 When given a primary Components .SC2Mod directory and asked to initialize/select, run `python tools/init-project.py "<primary-mod-components-path>"` directly. It infers SC2/Mods/Maps, resolves recursive dependencies and writes agent-config.json. Do not require manual JSON editing. Ask only for missing paths that cannot be derived from a nonstandard layout. Verify project identity from the chosen component; never guess Bank, Library ID or prefixes.
 
+For known local CASC paths, prefer `python tools/sc2-official-cache.py extract --asset "<virtual-path>" --output "<new-file>" --ui-language en` with bundled native x64 CascLib. Keep the MCP managed library separate. See [local CASC](wiki/reference/official-casc-cache.en.md).
+
 For unresolved official components during initialization, follow [official CASC dependency diagnosis](wiki/reference/official-casc-cache.en.md#unresolved-official-dependencies-during-initialization) to check built-in sources and cache coverage. A component absent from the cache is not evidence that the game lacks the dependency. Restore tool-readable evidence, then retry strict initialization.
 
 After initialization follow project.source_mode: in_place edits the configured primary source; workspace_copy edits project.source_mod, resolved relative to the workspace or absolute. Missing copy stops writes. Deploy using tools/deploy-mod.py in the verified direction. Never edit publish/.
@@ -31,11 +35,11 @@ Suite wiki/ stores reusable rules/references. Project design, mechanisms and cro
 
 The Editor route follows reported → root cause confirmed → source fixed → static validation passed → Editor accepted → packaged runtime passed. Before numeric changes record local object, parent, inherited value and intended override. Before text edits identify world hover, selection panel, command card, tooltip or Editor text. Report only the exact highest proven gate. Static checks cannot establish Editor accepted without reload/save evidence or packaged runtime passed without in-game steps/results.
 
-Ask for missing information when needed. If repeated research no longer narrows the issue, stop and summarize findings. Ingest project design into docs/design/ with provenance in docs/sources.md after selecting a project. Only reusable findings with scope/evidence enter suite wiki/.
+Check local evidence first. When searches stall, try another source and ask only if a material fact remains missing. Ingest project design into docs/design/ with provenance in docs/sources.md after selecting a project. Only reusable findings with scope/evidence enter suite wiki/.
+
+When design and implementation disagree, use the [evidence rules](docs/agents/retrospective.en.md#when-design-and-implementation-disagree) to distinguish implemented behavior, pending verification and superseded proposals. Check editable source and matching acceptance evidence before deciding whether documentation, tests or implementation need work. A historical proposal alone does not justify editing game content.
 
 ## Repository purpose and routes
-
-A starting workspace for SC2 custom campaign development with AI assistance (CCM community): WoL/HotS/LotV DataEditorXML exports, XSD schemas, static linters, bounded Catalog tools and structured references.
 
 For SC2 asset discovery, cross-file references, impact or Galaxy call chains, start with [sc2-graph](skills/sc2-graph/SKILL.md). Keep direct edits and effective values with domain tools. Use CodeGraph for toolkit code.
 
@@ -43,35 +47,21 @@ Implementation tasks load skills/sc2-project-entry/SKILL.md, then relevant speci
 
 The selected project comes from local config; only absence means unselected. Inspect actual config/Triggers/component identity. No fixed campaign, Bank, library or prefix is assumed.
 
-| Path | Purpose |
-|---|---|
-| AUTHORS.md | Unified attribution |
-| agent-config.json | Portable workspace/install/Mods/maps/source/dependency paths |
-| wiki/index.md | Task router |
-| wiki/catalog.md | Full page inventory, only when routing is insufficient |
-| wiki/log.md | General decision reasons; project decisions belong in project data |
-| wiki/design/ | Project-data location guidance |
-| wiki/implementation/ | Construction patterns, localization and pitfalls |
-| wiki/reference/ | Lookups, Actors and SC2 references |
-| wiki/guides/ | Handoff, multiple computers and simulated Bank tests |
-| skills/ | One skill tree: root routers plus Galaxy/sc2data sub-skills |
-| skills/galaxy/ | 13 API sub-skills, after sc2-galaxy-scripting |
-| skills/sc2data/ | Six XML schema sub-skills, after sc2-catalog-xml |
-| tools/ | Unified tests, static validators and Catalog queries |
-| tools/schemas/sc2-xsd/ | Catalog/GameData/SC2Layout schemas |
-| DataEditorXML/ | Query/grep before XML edits |
-| DesignDocument.md | General capability sources; project sources stay in project docs |
-| publish/ | Packaging only; never an editing source |
-
-Configured Mods contains dependencies; configured Maps/Campaign contains campaign maps (for example void/paiur01.SC2Map). tools/project-paths.py returns docs/index/report/temp locations without creating them. Exports cover WoL, HotS and LotV; for Nova/Co-op/custom bases request the relevant export and update wiki/reference/data-editor-xml.md.
+Use DesignDocument.md for general capability sources and wiki/log.md for reusable decisions.
 
 For patch-helper os error 206 or string replacement failures, follow wiki/implementation/agent-context-efficiency.md (English technical reference). Use precise replacements, preserve encoding/newlines and run affected tools/docs/mod checks.
 
 ## Rules before code changes
 
-Prefer editable GUI events/conditions/actions for new or converted triggers. Use only a minimal embedded Custom Script for logic GUI cannot reasonably express. Standalone Galaxy is for explicit Galaxy requests or existing hand-written source maintenance. Generated scripts remain read-only.
+For new work, changes, fixes and refactors, [check the Data Editor first](skills/sc2-catalog-xml/SKILL.md#implementation-choice). Prefer Catalog data for every part it can implement reliably. Before using triggers, identify the data chain checked, its specific gap and the remaining GUI responsibility. Apply each benefit once.
 
-Maps call exported mod GUI actions as the conservative handoff practice. Check generated calls; the [Editor evidence boundary](wiki/reference/trigger-knowledge.en.md#editor-behavior-evidence-boundary) distinguishes practice from proven linker behavior.
+**Production maps, mods and changes intended for them** must use editable trigger GUI for logic beyond Catalog data. Follow the [GUI guide](skills/sc2-map-triggers/references/gui-first.md) through project definitions, native GUI, custom GUI definitions, editable XML and tool repairs. Report unresolved operations and finish independent work. Never bypass this rule through script expressions, hidden nodes or standalone Galaxy. Convert affected legacy logic to data or GUI and preserve unrelated scripts.
+
+**Dedicated test maps may use Custom Script without a separate request.** Follow the [test map boundary](skills/sc2-map-triggers/references/gui-first.md#test-maps). Production changes in a test copy still follow production rules. Exclude test injections before merging, audit against the production baseline and verify the implementation being delivered.
+
+Group and localize additions. Regenerate the baseline from current Triggers and compare ordering and script changes. For direct XML edits run the [audit](wiki/guides/trigger-author.md#gui-脚本审计) with the original baseline.
+
+Production maps call exported mod GUI actions as the conservative handoff practice. Check generated calls; the [Editor evidence boundary](wiki/reference/trigger-knowledge.en.md#editor-behavior-evidence-boundary) distinguishes practice from proven linker behavior.
 
 Before XML edits run tools/sc2-catalog-query.py; inspect exact exports or tools/sc2-reference-query.py for field shapes. Names/IDs are case-sensitive; samples do not prove active loading. Validate actual changed components; tools/docs use their own scopes.
 
@@ -81,7 +71,7 @@ Follow the [data naming and player text skill](skills/sc2-data-naming-and-text/S
 
 XML comments/attributes use ASCII. AbilAutoCmd is not a valid SC2 button type; CBehaviorBuff does not support InitEffect. Pure-comment Catalog files are rejected. Check existing dependencies for validators/entities before adding duplicates.
 
-Galaxy locals belong at the start of the function, before executable statements. Conservatively use while and explicit assignment (i = i + 1); this is a workspace policy, not proof all other syntax is invalid. Query target language/API/generated evidence. Include relative paths without extensions, such as include "Scripts/MyScript". Write in mod source blocks or Base.SC2Data/Scripts/, not MapScript.galaxy.
+Galaxy locals belong at the start of the function, before executable statements. Conservatively use while and explicit assignment (i = i + 1); this is a workspace policy, not proof all other syntax is invalid. Query target language/API/generated evidence. Include relative paths without extensions, such as include "Scripts/MyScript". Write test scripts in the editable source of the isolated test map. Generated MapScript.galaxy and Lib*.galaxy remain read-only.
 
 ## Editor operations and precautions
 
@@ -103,6 +93,8 @@ This directory owns its Git, ignores, tools, skills and suite docs. Relative use
 | Mod/map changes spanning components | Select checks for the affected components. Use `--scope mod` on the explicit target when broad static coverage is needed. |
 | Shared tools/full tests | Tool/docs plus necessary actual target checks; without project run tools and docs separately |
 | Deployment/recovery | Perform when requested/needed within authorization; keep path protections and recovery |
+
+**Multi-item work and resumption.** Track original requests and revisions using [per-item delivery](skills/sc2-tools-validation/SKILL.md#multi-item-delivery). Resume unfinished work first. Distinguish candidates, source integration, deployment and observed acceptance. Identify blockers and untested cases. Leave deferred or cancelled work alone unless the user reopens it or new evidence warrants review.
 
 Reuse unchanged rules/evidence. Recheck changed source/config/implementation, preserving freshness and prepublication checks. Do not rerun passing checks with identical inputs without a reason. Report scope. Execute directly with sufficient information; plan when substantial choices require it.
 

@@ -39,6 +39,26 @@ def fixture(tmp_path):
     return root, mods
 
 
+def test_independent_empty_groups_for_each_record(tmp_path):
+    root, mods = fixture(tmp_path)
+    tree = E.parse(root/'Triggers')
+    doc = tree.getroot()
+    libs = mods/'Core.SC2Mod/Base.SC2Data/TriggerLibs'
+    native = libs/'NativeLib.TriggerLib'
+    defs = E.parse(native)
+    defs.getroot().append(E.fromstring('<Element Type="FunctionDef" Id="00000104"><Identifier>UnitGroupEmpty</Identifier><FlagCall/><FlagNative/><ReturnType><Type Value="unitgroup"/></ReturnType></Element>'))
+    defs.write(native, encoding='utf-8')
+    with (libs/'natives.galaxy').open('a') as f:
+        f.write('\nnative unitgroup UnitGroupEmpty();\n')
+    doc.find('./Element[@Id="20000003"]/VariableType/Type').set('Value', 'unitgroup')
+    param = doc.find('./Element[@Id="20000005"]')
+    param[:] = [E.fromstring('<FunctionCall Type="FunctionCall" Id="CAFE4001"/>')]
+    doc.append(E.fromstring('<Element Type="FunctionCall" Id="CAFE4001"><FunctionDef Type="FunctionDef" Library="Ntve" Id="00000104"/></Element>'))
+    tree.write(root/'Triggers', encoding='utf-8')
+    source = Generator(target_for(root, str(mods))).generate()['source']
+    assert 'gv_Patrollers[initIndex].lv_Current = UnitGroupEmpty();' in source
+
+
 def test_record_arrays_and_member_defaults(tmp_path):
     root, mods = fixture(tmp_path)
     gen = Generator(target_for(root,str(mods)))

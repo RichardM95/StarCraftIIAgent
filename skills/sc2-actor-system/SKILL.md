@@ -5,6 +5,8 @@ description: StarCraft II actor system (events, terms, messages, parents) for th
 
 # SC2 Actor System
 
+For muzzle drift, rotating attachments or persistent beam endpoints, check [mount geometry and launch sites](../sc2-m3-modeling/references/mounts.md). For a crash after a model change, use [model triage](../sc2-m3-modeling/references/acceptance.md).
+
 ## When to Use
 
 Load this skill when the task involves actor XML in `ActorData.xml` (or any `CActor*` catalog object): creating or modifying unit actors (`CActorUnit`), action/attack actors (`CActorAction`), model actors (`CActorModel`), beams, sounds, ranges, splats, or morph transition visuals. Also load when debugging invisible units, missing VFX/audio, broken texture swaps, or "more than one CActorUnit persisting in the same unit scope" warnings, and when extracting actors from inactive dependency XML.
@@ -108,6 +110,12 @@ Removing a declaration can make the unwanted selection stop resolving, but it al
 Do **not** use a bare `UnitConstruction.<unit>` term at either index, and do **not** put `.Start` at index 5. The latter overwrites the inherited finish handler and can leave two persistent models or a fallback warp sphere. A `BuildModel` alone cannot correct a shifted event override. After an Editor round trip, audit all project `CActorUnit` rows for these exact suffixes because the Editor may rematerialize inherited indexed events.
 
 ## Morph Transition Presentation Actors
+
+Check source actor teardown and destination creation against the actual morph event and both unit IDs. Compare the world model, hover name, selection panel, wireframe and portrait independently. Test both manual and automatic costs, supply at cap, remaining timed life, ownership and summon capacity across the transition.
+
+For sliding units, compare a working unit with the same rig. Inspect model animation sequences, inherited movement start/stop events, animation groups and playback rate. Observe idle → walk → turn → stop and check limb motion alongside displacement.
+
+For root placement follow the target command to `PlaceUnit`, its effective footprint and the unit actor bound to that exact preview ID. Check `Model`, `PlacementModel`, `PlacementActorModel` and `PlaceholderActorModel` separately. A child unit may inherit a footprint without an actor binding. Verify [placement in game](../../wiki/guides/offline-testing.md#实机证据边界).
 
 For project-owned visual-only morph transitions, prefer `CActorModel parent="ModelAdditionNoAnims"` hosted on `_Selectable` through inheritance. Create it on `AbilMorph.*.Start`, play the desired morph animation on `ActorCreation`, destroy it on morph finish, and include `ActorOrphan -> Destroy` as a fallback.
 

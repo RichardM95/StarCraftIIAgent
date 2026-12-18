@@ -13,6 +13,7 @@ from sc2_dependencies import build_dependency_graph, dependency_problems, resolv
 from sc2_paths import load_project_config
 
 
+INHERITANCE_WARNINGS = {"missing_catalog_parent", "catalog_class_changed", "unknown_removed_value"}
 LAYOUT = re.compile(r"CardLayouts\[([^\]]+)\](?:\.LayoutButtons\[([^\]]+)\])?\.(.+)")
 CATALOGS = ("Unit", "Abil", "Requirement", "RequirementNode")
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +64,55 @@ def _negated_operand(identifier, inspect):
     return None
 
 
+def _native_overlap(left, right, inspect):
+    """Recognize native command states only after mount and requirement checks."""
+    if any(b["type"] != "AbilCmd" or b["card_index"] != "0" or b["card_id"]
+           for b in (left, right)):
+        return None
+    abilities = [inspect("Abil", b["ability"]) for b in (left, right)]
+    if any(w["code"] in INHERITANCE_WARNINGS for obj in abilities for w in obj["warnings"]):
+        return "needs_runtime", "uncertain_ability_inheritance"
+    signatures = {(obj["class"], b["command_index"], b["face"]): (b, obj)
+                  for b, obj in zip((left, right), abilities)}
+    slot = left["row"], left["column"]
+    if slot == ("0", "4") and signatures.keys() == {
+        ("CAbilAttack", "Execute", "Attack"), ("CAbilMove", "AcquireMove", "AcquireMove")
+    }:
+        return "intentional_overlap", "attack_and_acquire_move"
+    if slot != ("2", "4"):
+        return None
+    if signatures.keys() == {
+        ("CAbilQueue", "CancelLast", "Cancel"), ("CAbilBuildable", "Cancel", "CancelBuilding")
+    }:
+        return "intentional_overlap", "queue_and_construction_cancel"
+
+    # An enabled progress flag is not proof that the command is visible
+    # during this unit's merge. Check the transition in a running map.
+    rally = signatures.get(("CAbilRally", "Rally1", "Rally"))
+    merge = signatures.get(("CAbilMerge", "SelectedUnits", "AWrp"))
+    if rally and merge:
+        if (rally[1]["fields"].get("Flags[ShowWhileMerging]", {}).get("value") == "1"
+                and merge[1]["fields"].get("CmdButtonArray[SelectedUnits].State", {}).get("value") == "Restricted"):
+            return "needs_runtime", "progress_rally_during_merge"
+
+    cast_cancel = ("CAbilEffectTarget", "Cancel", "Cancel")
+    if cast_cancel in signatures and len(signatures) == 1:
+        return "needs_runtime", "competing_active_cast_cancels"
+    # A morph's Cancel is a progress command. Idle units use the same
+    # bottom-right slot for Burrow or Unburrow. Verify the native face too.
+    for face in ("BurrowDown", "BurrowMove", "BurrowUp"):
+        morph = signatures.get(("CAbilMorph", "Execute", face))
+        expected = "BurrowUp" if face == "BurrowUp" else "BurrowDown"
+        if not morph or morph[1]["fields"].get(
+                "CmdButtonArray[Execute].DefaultButtonFace", {}).get("value") != expected:
+            continue
+        if ("CAbilMorph", "Cancel", "Cancel") in signatures:
+            return "intentional_overlap", "morph_cancel_and_burrow"
+        if cast_cancel in signatures:
+            return "needs_runtime", "cast_cancel_and_burrow_priority"
+    return None
+
+
 def _collision(left, right, inspect, complete):
     if complete and False in (left["mounted"], right["mounted"]):
         return "inactive", "ability_not_mounted"
@@ -89,6 +139,10 @@ def _collision(left, right, inspect, complete):
     if (complete and all(button["mounted"] and button["command_declared"] for button in (left, right))
             and left["ability"] != right["ability"]
             and all(condition["resolved"] and not condition["show"] for group in conditions for condition in group)):
+        if not any(conditions):
+            native = _native_overlap(left, right, inspect)
+            if native:
+                return native
         return "confirmed_conflict", "distinct_mounted_commands_without_show_gates"
     return "needs_runtime", "insufficient_visibility_evidence"
 
@@ -127,7 +181,85 @@ def _button(layout, index, fields, mounted, inspect):
     }
 
 
-def audit_component(target, units, mods_dir=None):
+def basic_commands(unit, mounted, buttons, entries, inspect, policy, complete):
+    """Advisory only. A declared command cannot prove runtime visibility."""
+    expected = set(policy.get("require", []))
+    roles = defaultdict(list)
+    hidden = set()
+    for ability in mounted:
+        data = inspect("Abil", ability) or {}
+        role = {"CAbilMove": "move", "CAbilAttack": "attack", "CAbilStop": "stop"}.get(
+            data.get("class")) or {"move": "move", "attack": "attack", "stop": "stop",
+                                   "burrowedStop": "stop"}.get(ability)
+        if role:
+            roles[role].append(ability)
+        if re.search(r"Burrow.*Up$|Unburrow$|Uproot$", ability, re.I):
+            expected.add(ability + ",Execute")
+        for key, record in data.get("fields", {}).items():
+            match = re.fullmatch(r"CmdButtonArray\[([^\]]+)\]\.Flags\[Hidden\]", key)
+            if match and record["value"] in ("1", "true"):
+                hidden.add(ability + "," + match[1])
+    for ability in roles["move"]:
+        for cmd in ("Move", "HoldPos", "Patrol"):
+            expected.add(ability + "," + cmd)
+        if not roles["attack"]:
+            expected.add(ability + ",AcquireMove")
+    for ability in roles["stop"] or (["stop"] if roles["move"] else []):
+        expected.add(ability + ",Stop")
+    for ability in roles["attack"]:
+        expected.add(ability + ",Execute")
+
+    required = expected.copy()
+    # Inherited attack buttons can be intentionally inactive on immobile forms.
+    for button in buttons:
+        if button["card_index"] == "0" and button["face"] and button["ability"] in (
+                "move", "attack", "stop", "burrowedStop") and not button["mounted"]:
+            expected.add(button["command"])
+    gaps = []
+    previous = -1
+    for i in sorted(int(idx) for page, idx in entries if page == "0" and idx.isdecimal()):
+        if i > previous + 1:
+            gaps.append([previous + 1, i - 1])
+        previous = i
+    checks = []
+    for command in sorted(expected):
+        ability = command.partition(",")[0]
+        matches = [b for b in buttons if b["command"] == command and b["card_index"] == "0"]
+        visible = []
+        for b in matches:
+            fields = _values(entries[("0", b["button_index"])])
+            if (b["face"] and b["type"] in ("AbilCmd", "AbilCmdSlot")
+                    and fields.get("Hidden") not in ("1", "true")
+                    and fields.get("Flags[Hidden]") not in ("1", "true") and command not in hidden):
+                visible.append(b)
+        gates = sorted({c["id"] for b in visible for c in b["conditions"].values() if c})
+        if command in policy.get("ignore", []):
+            status = "exception"
+        elif command not in required:
+            status = "unmounted_button"
+        elif ability not in mounted:
+            status = "missing_ability"
+        elif not matches:
+            status = "missing_main_button"
+        elif not visible:
+            status = "hidden_or_inactive"
+        elif gates and all(any(b["conditions"].values()) for b in visible):
+            status = "check_locked_and_unlocked"
+        else:
+            status = "present"
+        checks.append({"command": command, "status": status, "requirements": gates,
+                       "mount_source": mounted.get(ability),
+                       "indices": [b["button_index"] for b in matches]})
+    # Custom return abilities may have arbitrary names. Do not guess their target.
+    returns = []
+    for form, pattern in (("Burrowed", r"Burrow.*Up|Unburrow"), ("Rooted", "Uproot")):
+        if unit.endswith(form) and not any(re.search(pattern, c, re.I) for c in expected):
+            returns.append(form)
+    return {"advisory": True, "complete_inheritance": complete, "checks": checks,
+            "main_index_gaps": gaps, "review_return_for": returns}
+
+
+def audit_component(target, units, mods_dir=None, *, basic=None):
     config = load_project_config(REPO_ROOT)
     if mods_dir:
         mods = resolve_dependency_root(REPO_ROOT, target, config, mods_dir)
@@ -173,6 +305,11 @@ def audit_component(target, units, mods_dir=None):
                     layout.update(CardId=record["value"], source=record["source"])
             buttons = [_button(layouts[page], index, fields, mounted, inspect)
                        for (page, index), fields in entries.items()]
+            if basic is not None:
+                advice = basic_commands(unit, mounted, buttons, entries, inspect, basic.get(unit, {}),
+                                        complete and _inheritance_known(obj))
+                advice["removed_buttons"] = [r for r in obj["removed"]
+                                             if r["path"].startswith("CardLayouts[0].LayoutButtons[")]
         except SC2Error as exc:
             unit_reports.append({"unit": unit, "found": True, "error": exc.as_dict(), "buttons": [], "collisions": []})
             continue
@@ -180,8 +317,7 @@ def audit_component(target, units, mods_dir=None):
         for button in buttons:
             if button["face"] and None not in (button["row"], button["column"]):
                 slots[(button["card_index"], *_position(button))].append(button)
-        unresolved = [warning for warning in obj["warnings"] if warning["code"] in {
-            "missing_catalog_parent", "catalog_class_changed", "unknown_removed_value"}]
+        unresolved = [warning for warning in obj["warnings"] if warning["code"] in INHERITANCE_WARNINGS]
         collisions = []
         for occupants in slots.values():
             for left, right in combinations(occupants, 2):
@@ -191,6 +327,8 @@ def audit_component(target, units, mods_dir=None):
                                        left["button_index"], right["button_index"]]})
         unit_reports.append({"unit": unit, "found": True, "inheritance": obj["inheritance"],
                              "warnings": unresolved, "buttons": buttons, "collisions": collisions})
+        if basic is not None:
+            unit_reports[-1]["basic_commands"] = advice
     return {"component": str(target), "evidence_scope": "declared_catalog",
             "declared_dependencies": declarations,
             "dependencies_complete": complete, "dependency_problems": problems,

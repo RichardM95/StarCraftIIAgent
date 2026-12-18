@@ -603,6 +603,61 @@ class MigrationTests(unittest.TestCase):
         unit=ET.parse(package/'Base.SC2Data/GameData/UnitData.xml').find('./CUnit')
         self.assertEqual([x.get('Face') for x in unit.iter('LayoutButtons')],['NativeButton'])
 
+    def test_filtered_command_page_preserves_later_submenu_and_compact_button(self):
+        source = component(self.root, 'Cards', '''
+          <CUnit id="Root">
+            <CardLayouts><LayoutButtons Face="Omitted"/></CardLayouts>
+            <CardLayouts CardId="Main"><LayoutButtons Type="Submenu" SubmenuCardId="Skills">
+              <!--keep menu binding--><Face value="Menu"/>
+            </LayoutButtons></CardLayouts>
+            <CardLayouts CardId="Skills"><LayoutButtons index="2">
+              <Face value="SwarmStimulant"/><Type value="AbilCmd"/>
+              <AbilCmd value="SwarmStimulant,Execute"/><Requirements value=""/>
+              <Row value="1"/><Column value="0"/>
+            </LayoutButtons></CardLayouts>
+            <CardLayouts index="5"><LayoutButtons Face="Omitted"/></CardLayouts>
+          </CUnit><CButton id="Menu"/><CButton id="Omitted"/>
+          <CAbilEffectInstant id="SwarmStimulant"/><CButton id="SwarmStimulant"/>''')
+        selection = {'only': True, 'units': {'Root': source.name},
+                     'omit_campaign_attachments': {'buttons': ['Omitted']}}
+        plan = self.plan(selection, source=source, id_policy='preserve-unless-conflict')
+        package = self.root / 'cards-package'
+        export_package(plan, package)
+        raw = (package / 'Base.SC2Data/GameData/UnitData.xml').read_text(encoding='utf-8')
+        pages = ET.fromstring(raw).findall('./CUnit/CardLayouts')
+        self.assertEqual([(p.get('index'), p.get('CardId')) for p in pages],
+                         [('1', 'Main'), ('2', 'Skills'), ('5', None)])
+        self.assertEqual(pages[0].find('LayoutButtons').get('SubmenuCardId'), pages[1].get('CardId'))
+        expected = ('<LayoutButtons index="2" Face="SwarmStimulant" Type="AbilCmd" '
+                    'AbilCmd="SwarmStimulant,Execute" Requirements="" Row="1" Column="0"/>')
+        self.assertIn(expected, raw)
+        self.assertEqual(pages[1].find('LayoutButtons').attrib, ET.fromstring(expected).attrib)
+        self.assertIn('<!--keep menu binding-->', raw)
+        self.assertEqual(pages[0].find('LayoutButtons/Face').get('value'), 'Menu')
+        apply_import(preview_import(package), apply=True)
+        imported = (self.target / 'Base.SC2Data/GameData/UnitData.xml').read_bytes()
+        self.assertIn(b'<!--keep menu binding-->', imported)
+
+    def test_migration_exports_button_hotkey_to_its_own_table(self):
+        source = component(self.root, 'HotkeySource', '''
+          <CUnit id="Root"><CardLayouts index="0">
+            <LayoutButtons index="0" Face="ActivateStasisWard" Type="Passive"/>
+          </CardLayouts></CUnit>
+          <CButton id="ActivateStasisWard"><Hotkey value="Button/Hotkey/ActivateStasisWard"/></CButton>''')
+        text = source / 'enUS.SC2Data/LocalizedData'
+        text.mkdir(parents=True)
+        (text / 'GameStrings.txt').write_text('Button/Name/ActivateStasisWard=Stasis\n'
+                                             'Button/Hotkey/ActivateStasisWard=T /// T\n', encoding='utf-8')
+        plan = self.plan({'only': True, 'units': {'Root': source.name}}, source=source,
+                         id_policy='preserve-unless-conflict')
+        package = self.root / 'hotkey-package'
+        export_package(plan, package)
+        output = package / 'enUS.SC2Data/LocalizedData'
+        self.assertEqual((output / 'GameHotkeys.txt').read_text(encoding='utf-8'),
+                         'Button/Hotkey/ActivateStasisWard=T /// T\n')
+        self.assertEqual((output / 'GameStrings.txt').read_text(encoding='utf-8'),
+                         'Button/Name/ActivateStasisWard=Stasis\n')
+
     def test_behavior_predicate_binds_target_status_without_importing_its_tech_tree(self):
         source=component(self.root,'PredicateSource','''
           <CUnit id="Root"/><CActorUnit id="View" unitName="Root">

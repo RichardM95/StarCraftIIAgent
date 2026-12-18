@@ -41,7 +41,7 @@ FIELDS = {
     'TargetFind': 'TargetFind', 'TargetSort': 'TargetSort',
 }
 ASSET = re.compile(r'\.(?:m3|m3a|dds|tga|png|jpg|ogg|wav|mp3|anim)$', re.I)
-TEXT_FIELD = re.compile(r'(?:Name|Description|Tooltip|Text|Label|Hotkey|EditorPrefix|EditorSuffix)$')
+TEXT_FIELD = re.compile(r'(?:Name|Description|Tooltip|Text|Label|Hotkey|EditorPrefix|EditorSuffix|EditorDescription)$')
 TEXT_REF = re.compile(r'<s\s+[^>]*?(?:text|ref|val)\s*=\s*["\'](?!@@@[A-Za-z0-9_]+["\'])([^"\']+)["\']', re.I)
 DATA_REF = re.compile(r'<d\s+[^>]*?ref\s*=\s*["\']([^"\']+)["\']', re.I)
 ACTOR_PATTERNS = (

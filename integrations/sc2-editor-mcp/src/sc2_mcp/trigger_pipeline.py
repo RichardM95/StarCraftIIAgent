@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import uuid
 from .agent_bridge import root as workspace, project_runtime
+from runtime_storage import matching_build, output_directory, use_build
 from .errors import SC2Error
 from .storage import safe_path, digest, write_json, guard_absolute_path
 from .trigger_writer import plan_write, validate_editor_library_layout
@@ -26,17 +27,41 @@ def target_for(root, mods_dir=None, *, record=None, generation_context=None, _na
     return target
 
 
-def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_dir=None):
+def audit_candidate(root, changes, locale, gui_mode, gui_reason, documents=None):
+    from xml.etree import ElementTree as ET
+    from sc2_gui_audit import audit, localized_names
+    try:
+        if documents is None:
+            original = ET.parse(safe_path(root, 'Triggers')).getroot()
+            candidate = ET.fromstring(changes['Triggers']) if 'Triggers' in changes else original
+        else:
+            original, candidate = documents
+        safe_path(root, f'{locale}.SC2Data/LocalizedData/TriggerStrings.txt')
+        report = audit(candidate, original, names=localized_names(root, locale, changes),
+                       mode=gui_mode, reason=gui_reason)
+    except (ValueError, ET.ParseError) as exc:
+        raise SC2Error('trigger_gui_invalid', str(exc)) from exc
+    if report['blocked']:
+        raise SC2Error('trigger_gui_policy', 'GUI policy rejected custom script', gui_audit=report)
+    return report
+
+
+def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_dir=None,
+          gui_mode='prefer',gui_reason=None):
+    report_data = {}
     def plan(root,roots,context):
         from sc2_triggers import Document, check
         changes=plan_write(root,operations,expected_sha256,locale)
-        if not changes:return {}
+        if not changes:
+            report_data.update(audit_candidate(root, changes, locale, gui_mode, gui_reason))
+            return {}
         target=target_for(root,mods_dir,record=service.record(project_id)[0])
         # Overlay the candidate in the same dependency-aware checker, without disk writes.
         old=next((d for d in target.documents if d.path==root/'Triggers'),None)
         if old is None:raise SC2Error('trigger_source_missing','registered Triggers source required')
         new=Document(old.path,raw=changes.get('Triggers',old.path.read_bytes()))
         validate_editor_library_layout(new.root)
+        report_data.update(audit_candidate(root, changes, locale, gui_mode, gui_reason, (old.root, new.root)))
         target.documents=[new if d is old else d for d in target.documents]
         for key,providers in list(target.providers.items()):
             target.providers[key]=[(d,e) for d,e in providers if d is not old]
@@ -45,7 +70,8 @@ def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_
         report=check(target)
         if report['errors']:raise SC2Error('trigger_validation_failed','candidate GUI validation failed',diagnostics=report['errors'])
         return changes
-    return service.prepare_domain(project_id,'trigger_write',plan)
+    result = service.prepare_domain(project_id,'trigger_write',plan)
+    return {**result, 'gui_audit': report_data}
 
 
 def controlled_files(target, skip_generated=False):
@@ -190,6 +216,33 @@ def generation_context(target, *, catalog_only=False):
     return files,sources,external,headers,official_init,bindings
 
 
+def tactical_call_sites(files):
+    """Type-check only the reviewed Core call sites, never put these in the map."""
+    from hashlib import sha256
+    expected = {
+        'triggerlibs/tactical/tactterrai.galaxy': '6ac9d254b4d48aeaf9b421326c6c7ac193d6607647ae4d220b9d62f24b3e4e2f',
+        'triggerlibs/tactical/tactprotai.galaxy': '77c03eac4bc41e6b76087b89f2f69e3b29ca673fb92b3c12176c3a9a1c9c8314',
+    }
+    for path, expected_hash in expected.items():
+        raw = files.get(path, '').encode('utf-8')
+        if not any(sha256(prefix + raw).hexdigest() == expected_hash for prefix in (b'', b'\xef\xbb\xbf')):
+            return ''
+    # Call-site types from build 98370. These are not an engine ABI declaration.
+    groups = {
+        'int p, string link': ('Ghost','NukeEffect','Cloak','NukeAbilLink','CloakAbilLink'),
+        'int p, fixed value': ('CloakRegenRate','CloakCost'),
+        'int p, int value': ('NukeCastTime',),
+        'int p, fixed a, fixed b': ('Damage','RadiusClose','RadiusMedium','RadiusFar'),
+    }
+    names = {'AISetNuke'+name: args for args, suffixes in groups.items() for name in suffixes}
+    names['AISetFilterEnergy'] = 'aifilter filter, int minimum, int maximum'
+    # Don't let local code rely on missing globals from the tactical library.
+    pattern = re.compile(r'\b('+'|'.join(names)+r')\s*\(')
+    if any(pattern.search(text) for path, text in files.items() if path not in expected):
+        return ''
+    return ''.join(f'native void {name}({args});\n' for name,args in names.items())
+
+
 def assemble_generated(target, generated, files, headers, official_init):
     """One in-memory entry assembly for coverage checks and production builds."""
     entry='agentgenerated.galaxy'
@@ -202,6 +255,11 @@ def assemble_generated(target, generated, files, headers, official_init):
     offset=len(headers)
     for m in generated['source_map']:m['start']+=offset;m['end']+=offset
     files[entry]=prefix+generated['source']
+    if any(r.get('kind') == 'CustomAI' for r in generated.get('resource_inputs',{}).values()):
+        tactical = tactical_call_sites(files)
+        if tactical:
+            files['agent_native_supplement.galaxy'] = supplement + '\n' + tactical
+            evidence.append({'name':'Core tactical AI', 'scope':'98370 reviewed call sites; compile only'})
     return evidence
 
 
@@ -271,7 +329,6 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     trigger_runtime_libraries.verify(target,compiled_libraries,library_runtime)
     folder=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/uuid.uuid4().hex)
     if folder.is_relative_to(root):raise SC2Error('unsafe_build_root','build artifacts cannot be in source')
-    folder.mkdir(parents=True,exist_ok=False)
     manifest={'schema':2,'project_id':project_id,'root':str(root),'entry':entry,'complete':True,'mods_dir':str(target.graph['mods_dir']),
               'generation_context':target.generation_context,'context_fingerprint':target.context_fingerprint,
               'capability_fingerprint':capability,'context_overrides':{'mods_dir':str(Path(mods_dir).resolve())} if mods_dir is not None else {},
@@ -295,8 +352,13 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
         raise SC2Error('galaxy_build_stale','generator capability changed during generation; regenerate')
     if context_fingerprint(resolve_context(root,mods_dir,record=service.record(project_id)[0]))!=target.context_fingerprint:
         raise SC2Error('galaxy_build_stale','project generation context changed during generation; regenerate')
-    write_json(folder/'manifest.json',manifest)
-    (folder/'AgentGenerated.galaxy').write_text(files[entry],encoding='utf-8')
+    previous = matching_build(root, folder.parent, manifest)
+    if previous:
+        folder = previous
+    else:
+        with output_directory(root, folder):
+            write_json(folder/'manifest.json',manifest)
+            (folder/'AgentGenerated.galaxy').write_text(files[entry],encoding='utf-8')
     result={'build_id':folder.name,'manifest':str(folder/'manifest.json'),'complete':True,
             'generation_context':target.generation_context,'context_fingerprint':target.context_fingerprint,'capability_fingerprint':capability,
             'status':manifest['status'],'runtime_marker':manifest['runtime_marker']}
@@ -322,6 +384,11 @@ def check_build(service,project_id,build_id,*,graph_symbols=False):
     record,root=service.record(project_id)
     if not re.fullmatch('[0-9a-f]{32}',build_id):raise SC2Error('galaxy_build_invalid','invalid build ID')
     p=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/build_id/'manifest.json')
+    with use_build(root, p.parent):
+        return _check_manifest(service, project_id, record, root, p,graph_symbols=graph_symbols)
+
+
+def _check_manifest(service, project_id, record, root, p,*,graph_symbols=False):
     manifest=json.loads(p.read_text('utf-8'))
     if manifest['root']!=str(root) or manifest.get('project_id')!=project_id or not manifest['complete']:raise SC2Error('galaxy_build_invalid','incomplete or foreign build')
     if not all(manifest.get(k) for k in ('generation_context','context_fingerprint','capability_fingerprint')):

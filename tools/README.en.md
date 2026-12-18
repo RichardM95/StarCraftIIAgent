@@ -1,8 +1,9 @@
 # Custom campaign tools
 
+[中文](README.md)
+
 For asset providers, cross-file references, change impact and Galaxy calls, run `python tools/sc2-local.py --ui-language en graph --help`. See the [SC2Graph guide (Chinese)](../wiki/guides/sc2graph.md) and use per-action help such as `graph search --help`.
 
-[中文](README.md)
 Maintenance helpers, static checks, bounded Catalog/GUI queries and test entry points. Paths come from agent-config.json and resolve relative to the workspace. Explicit targets win; SC2_MODS_PATH is a fallback only without a configured primary. Missing configured sources never fall back to same-name copies. workspace_copy requires source_mod. Dependency source-lint scope follows validation.include_dependencies/exclude_mods or explicit overrides; loading resolution is separate.
 
 Terrain Module tools: `python tools/sc2-terrain.py --ui-language en capabilities` shows basic drawing requirements, optional extensions and current coverage. See the [terrain guide](../wiki/guides/sc2-terrain-editing.en.md) for scan, inspect, render, plan, apply, diff, undo, redo and controlled Editor experiments. Implemented operations edit isolated Components copies; Editor and game acceptance are reported separately.
@@ -22,7 +23,7 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 | Source validation | `python tools/validate-mod.py` | Formal Catalog XSD plus layout/Galaxy static patterns |
 | Dependencies | `python tools/inspect-mod-dependencies.py --json` | Actual component declarations/rules, recursive by default |
 | Offline GUI generation coverage | `python tools/sc2-trigger-coverage.py --ui-language en --target "<map-or-mod>"` | Repeat `--target` to scan multiple components for the first generation failure per declaration. Use `--check-static` to check the complete dependency closure in memory. [Coverage guide (Chinese)](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
-| CASC | `python tools/sc2-official-cache.py probe --casc-dll "<DLL>"` | Explicit probe/sync only; sync preview unless --apply |
+| CASC | `python tools/sc2-official-cache.py probe --ui-language en` | Bundled x64 CascLib for probe, single-file extract and sync. Sync previews until --apply |
 | Unit data-chain migration | `python tools/sc2-migrate.py plan --source "<Source.SC2Mod>" --target "<Target.SC2Mod>"` | [Analysis, selection, packages and transactional import](../wiki/guides/unit-migration.en.md); explicit --apply writes |
 | Catalog | `python tools/sc2-catalog-query.py <cmd>` | Bounded objects/references/chains |
 | Raw example | `python tools/sc2-reference-query.py object Unit:Marine --component liberty` | --max-chars bounds XML |
@@ -114,12 +115,67 @@ Extract playtest logs only when authorized, using project reports or explicit --
 
 ## Shared local tools and MCP
 
-See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `sc2-local.py` and `deepseek-task.py` use isolated environments; MCP and CLI share business code and project state. Use `sc2-integration.py` for installation, diagnosis and global registration.
+[SC2 CLI/MCP](../wiki/guides/shared-tools.en.md)
 
-## Harness2
+## SC2 CLI
 
-`python tools/harness2.py --ui-language en demo --k 2` runs the official local demo through WSL. See the [Harness2 guide](../wiki/guides/harness2.en.md) for the environment, model configuration and scope.
+`python tools/sc2.py --help`
 
-`sc2-optimize --skill <ID>` or `sc2-optimize --batch <JSON-manifest>` validates professional Skills through real Codex calls; no selection options retain the localization flow. The [24-Skill registry](harness2-skills.json) defines group order and acceptance profiles. Candidates use restricted on-demand reference reads, with all selection and solving input tokens included in the benefit measure. After independent cases and primary-agent diff review, use `sc2-apply` to merge a group and `sc2-restore` with its experiment directory for guarded recovery.
+### Resume work and check IDs
 
-<!-- translation-source: tools/README.md; sha256: 33ba0bc317dd51d9dbca330f3fb8a56a0d9999e73b17bcd766a11bb63b3f4f8c -->
+`start --query PassiveBack` shows up to five matching issues from the end of the active ledger. `record --query PassiveBack --status "static validation passed"` searches headings and text, returning source lines, routes and scope. Use `--ledger PATH` with `record` to inspect another ledger. Neither command creates records.
+
+`issues --issue ISSUE-056` audits one exact ID. Omit `--issue` for the full ledger, including named IDs and Chinese colons. A single passing issue says nothing about the rest of the project.
+
+`find-id Zergling Roach --family Unit --json` looks up several case-sensitive IDs in a single dependency scan. Default target is the configured editing source. Use `--target PATH --mods-dir PATH` to inspect a separate Components tree. Layer and ordinal are zero-based. Results are declarations, including removal markers. Check effective fields separately. A partial result (exit 1) cannot establish absence. `unmatched` is relative to the selected family and scanned sources.
+
+Use `python tools/sc2.py sc2graph trace --help` for Galaxy call chains through the shared CLI. The existing `python tools/sc2.py graph --help` command builds the Catalog graph. Even without an issue ledger, `start --query "Galaxy call chain"` suggests a tool and reports missing evidence. Other direct routes include `validate`, `links`, `map-deps` and `bugreport`.
+
+
+`where` / `start` show source and project records. `doctor --scope workspace|project|deliverable` checks local evidence. `rules` lists checker coverage. `check --change tools|docs|mod --target PATH` dispatches validation.
+
+`dep-conflicts --target PATH` compares declarations in load order. `unit-closure --target PATH --unit ID` follows typed outgoing links. `diff-dep --baseline A --current B` hashes files. `ref-check --baseline A --current B --mapping FILE` accepts TSV (table, old_id, new_id, dependency) or migration JSON (id_mapping). Counts cover local definitions and references. Generated script matches are advisory. Neither matching counts nor a partial graph proves runtime behavior.
+
+Use `--json --limit 20 --ui-language en` with diagnostics. Design reference: [SuperQuail/sc2-agent-dev-kit](https://github.com/SuperQuail/sc2-agent-dev-kit).
+
+### Dependency conflicts and renames
+
+Inspect load order, field conflicts and sources with `dep-conflicts`. Trace affected units with `unit-closure`. Unconfirmed order cannot establish final values. Substitute the actual paths, preview fingerprint and backup path in these examples.
+
+```powershell
+python tools/sc2.py where
+python tools/sc2.py rename-map --mapping Project/rename.tsv --add Old=New --table CUnit --dependency Other.SC2Mod
+python tools/sc2.py rename-id --target Source.SC2Mod --mapping Project/rename.tsv --json
+python tools/sc2.py rename-id --target Source.SC2Mod --mapping Project/rename.tsv --apply --fingerprint "PREVIEW_HASH"
+python tools/sc2.py ref-check --baseline "BACKUP" --current Source.SC2Mod --mapping Project/rename.tsv
+python tools/sc2.py rename-map --mapping Project/rename.tsv --done Old --table CUnit
+python tools/sc2.py diff-dep --semantic --baseline "BACKUP" --current Source.SC2Mod
+```
+
+Keep the mapping under project data. With no edit flags, `rename-map` lists entries. Commented TSV, concrete catalog types and migration JSON are supported. Rename selects pending TSV rows or changed JSON mappings. Mark verified TSV rows with `--done`. Verification covers all rows. Old definitions and references must disappear and the new count must cover both previous counts.
+
+Preview the editable mod selected by `where`. Review files, fields and references before applying its fingerprint. Caller discovery covers the configured campaign maps directory. Resolve cross-component, dynamic and handwritten script hits first. Generated Galaxy is advisory and must be rebuilt. Use `python tools/sc2-archive.py restore "BACKUP" --apply` to restore the original.
+
+`diff-dep --semantic` accepts Components directories and MPQ archives. It preserves action, array and dependency order while ignoring reordered independent declarations. Members over 16 MiB use sizes and hashes. Parse failures retain file differences. Inspired by [SC2Diff](https://github.com/SuperQuail/SC2Diff).
+
+### Static rules and GUI candidates
+
+```powershell
+python tools/sc2.py rules --json
+python tools/sc2.py start --query GUI --limit 2 --json
+python tools/sc2.py check --rule trigger.coverage --target Example.SC2Mod
+python tools/sc2.py storage audit --compare
+python tools/sc2.py check --rule trigger.ids --target Map.SC2Map/Triggers
+python tools/sc2.py trigger-ids Map.SC2Map/Triggers --id ABCDEF12 --apply --output candidate.xml
+python tools/sc2.py check --rule wave.scaling --baseline before.xml --target after.xml
+python tools/sc2.py wave-verify before.xml after.xml --details
+python tools/sc2.py check --rule cards.effective --target Example.SC2Mod --id Zergling
+```
+
+The rule registry supplies both the listing and the argument templates for `check --rule`. A null invocation requires separate evidence. Review commands produce findings for interpretation. Use `check --change` for suite scopes.
+
+`trigger-ids` previews by default. Add `--check` to fail on collisions (1) or ambiguity (2). Repeat `--id` to select groups and use `--library` to select a scope. Only typed Param and FunctionCall references can move. Named collisions and unresolved bindings need manual investigation. `--apply` requires a new standalone file outside Components. The source stays unchanged. Recheck the full candidate and integrate only in an isolated copy.
+
+`wave-verify` checks the AeonOfIhanrii 75% ceiling transform on two Triggers files. The baseline is already wrapped and unscaled. The candidate must contain one scaling marker. The checker compares integer leaves, parameter bindings and unrelated content. Unsupported expressions and empty coverage fail. Use the wrapping script’s `--check` separately for newly wrapped quantities. Static results do not establish runtime behavior.
+
+<!-- translation-source: tools/README.md; sha256: fb67746e00543f44e5bd28832803e5d5772bc40b8b397fd018ea064d6f0fa6a8 -->

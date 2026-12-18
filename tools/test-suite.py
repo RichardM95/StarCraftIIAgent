@@ -133,9 +133,18 @@ def run_integrations(args):
         return 2
     from sc2_integration_runtime import runtime_command
     command = runtime_command("sc2-editor-mcp", "pytest", ["-q", "-rs"])
-    runtime = REPO_ROOT/'.runtime'
-    runtime.mkdir(exist_ok=True)
-    base = Path(tempfile.mkdtemp(prefix='integration-tests-',dir=runtime))
+    from runtime_storage import Store
+    store = Store()
+    task = store.start('pytest', 'integration-tests')
+    result = 1
+    try:
+        result = _integration_groups(args, suite, command, Path(task['path']))
+        return result
+    finally:
+        store.finish(task['id'], failed=result != 0)
+
+
+def _integration_groups(args, suite, command, base):
     paths = [suite/'src', suite/'.venv/Lib/site-packages', REPO_ROOT/'tools']
     environment = {'PYTHONPATH':os.pathsep.join(map(str,paths))}
     counter = 0
@@ -188,6 +197,10 @@ def main() -> int:
         help="Select integration for shared CLI/MCP collection and grouped tests, or all/tools/docs/mod for workspace checks.",
     )
     parser.add_argument("--official-cache", type=Path, help="Read-only official cache; verifies hashes/XML without authoring lint")
+    parser.add_argument('--gui-mode', choices=('report','prefer','pure'), default='prefer')
+    parser.add_argument('--gui-baseline', help='Original Components directory or Triggers file')
+    parser.add_argument('--gui-reason', help='Justification for a necessary script exception')
+    parser.add_argument('--gui-owner', help='Scope the GUI audit to Library/Type/Id')
     parser.add_argument('--locale', default='enUS',
                         choices=('enUS', 'zhCN', 'zhTW', 'koKR', 'deDE', 'esES', 'esMX', 'frFR', 'itIT', 'plPL', 'ptBR', 'ruRU'),
                         help='Localization directory to audit (default: enUS)')
@@ -341,6 +354,13 @@ def run_scoped(args):
     trigger_command = [sys.executable, 'tools/sc2-trigger-query.py', '--target', mod_dir, *dependency_options]
     trigger_command.append('check')
     steps.insert(3, ('GUI Trigger Dependency Validator', trigger_command))
+    audit_command = [sys.executable, 'tools/sc2_gui_audit.py', '--target', mod_dir,
+                     '--locale', args.locale, '--gui-mode', args.gui_mode]
+    for flag, value in [('--baseline', args.gui_baseline), ('--gui-reason', args.gui_reason),
+                        ('--gui-owner', args.gui_owner)]:
+        if value:
+            audit_command.extend([flag, value])
+    steps.insert(4, ('GUI Script Audit', audit_command))
 
     primary_static_index = next(
         index for index, (name, _) in enumerate(steps) if name == "Static XML & Galaxy Script Validator"

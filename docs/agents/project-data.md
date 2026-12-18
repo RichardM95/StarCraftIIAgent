@@ -2,6 +2,16 @@
 
 [English](project-data.en.md)
 
+## 临时副本
+
+用 `python tools/runtime-storage.py <命令> --ui-language zh-CN` 管理可重建的临时内容。
+
+- `start "天赋调整" --purpose development` 默认选用当前项目，可传 `--source <Components目录>`。返回任务 `id` 和 `path`，按项目、用途、日期、序号、名称分组。用途还可选 `validation`、`offline-test`、`diagnostics`。同一任务内的副本共用父目录，工具状态放在该任务的 `_state` 下。
+- 交付、恢复资料和正式源码留在任务目录之外。需要长期保留时执行 `pin <id>`，取消用 `unpin <id>`。确认所有使用者退出后执行 `finish <id>`，失败或中断后用 `finish <id> --failed`。未结束的任务不会自动删除。
+- `list` 查看登记记录，`usage --inventory` 只读统计历史目录及来源。总量按文件逻辑大小计算，跳过链接，部分无法访问的目录列入 `incomplete`。历史分类仅供人工复查。使用 `cleanup --dry-run` 预览，`cleanup --apply` 重新核对并回收符合条件的登记目录。
+- 开始和结束任务时按项目自动回收，每种用途保留最近 3 次成功结果，超过 20 GiB 时优先清理旧结果，各用途至少留最近一次。失败保留 7 天，成功的集成测试夹具立即释放。被固定、仍在使用、发生变化、含恢复文件或无法确认归属的目录受保护。超限查看 `projects` 和 `skipped`。
+- 普通离线打包校验后释放组装目录，运行探针保留到最终状态，以支持稍后启动。带运行标记的构建不复用。旧项目 ID 与历史产物路径保持有效。
+
 套件保存通用规则、工具、技能和参考；项目事实跟随项目资料目录，运行文件集中到 runtime/。
 
 ## 定位与初始化
@@ -33,3 +43,7 @@ Catalog 构建与查询共用默认路径，--out、--db、--graph 继续允许�
 `audit-issue-lifecycle.py --ledger "<文件>"` 检查明确账本；未指定时检查活动项目账本，尚未建立则显示 SKIP。显式缺失文件是错误。纯 docs scope 只检查套件文档/技能，mod 或完整检查包含项目账本审计。
 
 历史备份、旧报告与旧索引不自动移动或删除；部署恢复文件继续遵循原工具位置约定。没有项目归属证据的资料保留，等待明确范围后处理。
+
+## 本地缓存复核
+
+将 \`python tools/runtime-storage.py audit\` 的 JSON 输出以 UTF-8 保存。用 \`cleanup --manifest FILE --dry-run\` 预览，改用 \`--apply\` 复核后只清除 tools 或 skills 下有源码、超过一天且未变化的字节码。历史目录与受管任务分别统计。不同测试地图中的纹理即使哈希相同也不能单独删除。

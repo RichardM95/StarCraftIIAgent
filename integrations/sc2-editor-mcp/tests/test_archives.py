@@ -858,13 +858,14 @@ def test_export_cancellation_after_publication_does_not_claim_cancelled(monkeypa
     token.report_progress = lambda value, message=None: progress.append(value)
     _fake_export_backend(monkeypatch, {'DocumentInfo': b'original'},
                          lambda path, entries, cancel=None: _fake_mpq(path))
-    original_link = archives.os.link
+    operation = 'rename' if archives.os.name == 'nt' else 'link'
+    original_publish = getattr(archives.os, operation)
 
     def publish_then_cancel(source, target):
-        original_link(source, target)
+        original_publish(source, target)
         token.set()
 
-    monkeypatch.setattr(archives.os, 'link', publish_then_cancel)
+    monkeypatch.setattr(archives.os, operation, publish_then_cancel)
     result = archives.export_archive(root, destination, cancel=token)
     assert result['verified'] and destination.is_file() and token.is_set()
     assert progress == [10, 50, 95]

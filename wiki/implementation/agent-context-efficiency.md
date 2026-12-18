@@ -57,7 +57,7 @@ Local XML parsing does not catch Editor schema warnings, missing active rows, wr
 
 ## Practical Rules
 
-- Never edit auto-generated editor files (`MapScript.galaxy`, `Lib*.galaxy`, `ComponentList.xml`). New triggers are GUI-first; if the user explicitly requests a standalone Galaxy implementation or an existing script needs maintenance, keep hand-written code in `*_ScriptBlock.galaxy` or `Base.SC2Data/Scripts/`.
+- Never edit auto-generated editor files (`MapScript.galaxy`, `Lib*.galaxy`, `ComponentList.xml`). Follow [implementation routing](../../skills/sc2-project-entry/SKILL.md#task-routing). Confirm the source entry before scripting an [isolated test map](../../skills/sc2-map-triggers/references/gui-first.md#test-maps).
 - Never paste or load whole raw XML dumps into the model context.
 - Validate XML and Galaxy syntax against engine rules before editor handoff: `python tools/test-suite.py`.
 - Avoid reading `sc2-catalog-graph-out/graph.json` or `catalog.sqlite` directly; use `tools/sc2-catalog-query.py`.

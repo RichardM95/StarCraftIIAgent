@@ -283,6 +283,81 @@
       "default_local_tool": null
     },
     {
+      "operation": "sc2_graph_analyze",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_status",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_build",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_refresh",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_search",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_resolve",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_references",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_explore",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_impact",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_preview",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_symbols",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_trace",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_examples",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_similar",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_recommend",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
       "operation": "sc2_assets_search",
       "ownership": "shared",
       "default_local_tool": null
@@ -487,6 +562,5 @@
       "ownership": "shared",
       "default_local_tool": null
     }
-  ],
-  "deepseek_entry": "connected MCP, otherwise deepseek-task run in an owned exec session"
+  ]
 }

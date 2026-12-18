@@ -20,10 +20,48 @@ from unittest.mock import Mock, patch
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 import sc2_casc as native
+import sc2_casc_view as view
 import sc2_official as official
 from sc2_dependencies import build_dependency_graph, dependency_state, official_research_allowed
 from sc2_catalog_inputs import index_inputs, inventory, save_manifest, changed_input
 from sc2_triggers import Target, check
+
+
+class LocalArchiveViewTests(unittest.TestCase):
+    def setUp(self):
+        self.key = bytes(range(16))
+        self.index = bytearray(58)
+        self.index[8:10] = b'\x07\0'
+        self.index[12:16] = bytes((4, 5, 9, 30))
+        self.index[32:36] = (18).to_bytes(4, 'little')
+        self.index[40:49] = self.key[:9]
+        self.index[49:54] = ((30 << 30) + 480).to_bytes(5, 'big')
+        self.index[54:58] = (36).to_bytes(4, 'little')
+
+    def test_archive_offset_and_bad_index(self):
+        self.assertEqual(view.locate(self.index, self.key), (30, 480, 36))
+        self.assertIsNone(view.locate(self.index, b'x' * 16))
+        for broken in (self.index[:-1], bytes(58), b''):
+            with self.assertRaises(ValueError):
+                view.locate(broken, self.key)
+
+    def test_verified_record_only(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(view, 'sparse'):
+            obj = view.LocalView.__new__(view.LocalView)
+            obj.source = Path(tmp)
+            obj.data = obj.source / 'copy'
+            obj.data.mkdir()
+            obj.indices, obj.staged = [self.index], set()
+            original = obj.source / 'data.030'
+            record = bytes(7) + self.key[:9][::-1] + bytes(14) + b'BLTEok'
+            original.write_bytes(b'x' * 480 + record + b'tail')
+            self.assertEqual(obj.stage(self.key), record)
+            self.assertEqual((obj.data / original.name).read_bytes(), bytes(480) + record)
+            self.assertEqual(original.read_bytes(), b'x' * 480 + record + b'tail')
+            obj.staged.clear()
+            original.write_bytes(b'x' * 516)
+            with self.assertRaisesRegex(ValueError, 'Invalid SC2 archive'):
+                obj.stage(self.key)
 
 
 class VerifiedTreeTests(unittest.TestCase):

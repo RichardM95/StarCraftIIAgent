@@ -84,9 +84,9 @@ To make an ability autocast (AI-controlled casting), configure it in the Data Ed
 
 1. **Enable autocast:** In `Stats - Flags`, check `Auto Cast`. Check `Auto Cast (On)` if it should be enabled by default.
 2. **Targeting filters:** Set `Auto Cast Filters` to restrict who the ability targets (e.g. `Enemy`, `Visible`, `Biological`). Filters only check general attributes (alliance, structure status) — not specific unit types.
-3. **Conditional grouping (Validators):** Use `Auto Cast Validators` for rules the ability cannot express through filters alone — e.g. "only cast when 3+ enemies are in range". Create a `UnitCount` or `UnitFilter` validator and attach it here.
+3. **Target eligibility:** Check the autocast validators, the unit they evaluate, search range and native command conditions. For a group threshold, verify where the count is evaluated and which units qualify. The effect's area alone describes what is hit and does not establish the autocast threshold.
 
-For area effects, set the radius in the ability's Search Area effect to define what counts as a "group".
+When automatic reacquisition immediately undoes a release, first confirm that the release succeeded. If the design calls for a grace period, prefer a temporary exclusion keyed to the releasing caster and released target. Preserve the native release effect, existing validators and manual targeting. Apply the exclusion only to automatic selection on the intended forms. Check a second eligible target during protection and the original target after expiry. Keep project-specific durations and form exceptions in the project standard.
 
 Recent bug pattern: filters alone are usually too broad for custom campaign abilities. If autocast could drain/heal/buff the wrong family of unit, add validators for the exact target set and keep a Galaxy handler guard when the ability has a scripted side effect. When handling a cast in Galaxy, prefer `EventUnit()` and `EventUnitTargetUnit()` from the ability event over "nearest unit" inference.
 
@@ -319,13 +319,71 @@ Most catalog fields require child XML elements with a `value="..."` attribute ra
   </CUnit>
   ```
 
-### 2. Card Layout 37 Format
-Command card button slots use `CardLayout37` with `LayoutButtons` index arrays:
-```xml
-<CardLayout37>
-    <LayoutButtons index="0" Ability="Stimpack" AbilityCmd="Execute" Row="2" Column="0"/>
-</CardLayout37>
-```
+### 2. Unit command cards
+Use `CardLayouts` and write simple `LayoutButtons` entries on one line.
+The [Catalog skill](../../../skills/sc2-catalog-xml/SKILL.md#command-card-layout)
+shows how to write a button, preserve explicit empty fields, move an inherited
+button and remove it by its array index.
+
+Rules that decide whether a command-card edit renders as intended:
+
+- `Row` is 0-2 and `Column` is 0-4 (both 0-based); spoken or screenshot
+  coordinates are 1-based, so 第2行第5列 is `Row="1" Column="4"`.
+- `LayoutButtons index="N"` addresses position `N` of the array **below this
+  file in the merge chain**, not a line number in this file. Resolve `N` from
+  the merged dependency/parent state; a parent object rewritten in the same
+  layer rebases its children, so the child's effective base is the parent's
+  post-merge array.
+- Overwriting or moving an inherited button needs `index` plus the changed
+  fields. Adding a new button may omit `index`; it appends in file order.
+  Coordinate-only entries without `index` create a second button instead of
+  moving the inherited one.
+- Omitted fields inherit. `Row`, `Column` and `Type` require typed values.
+  Use explicit empty values for stale fields that allow them, such as `AbilCmd`,
+  `Requirements`, `Behavior`, `SubmenuCardId` and `SubmenuAbilState`. Check the
+  rebuilt button against the merged Catalog to catch inherited fields at its new
+  index. Use `removed="1"` at trailing inherited indices that should stay retired.
+- A blank button means no `Face` and no `AbilCmd`: either a coordinate-only
+  entry or `Face="" Type="Undefined"`. Both render unreadable empty cells and
+  are defects. `Type="Undefined"` with a `Face` is a legal display-only type.
+- One `CardLayouts` element per card per `CUnit`; a second element with the
+  same `CardId` merges as appended buttons and duplicates the page.
+- A submenu back button is `Type="CancelSubmenu"` with no `AbilCmd`. Do not
+  invent an ability (`AbilCmd="SomePageBack,Execute"`) for card navigation.
+- Trace each effective button through the active dependency and parent
+  layers and any map overrides. For active buttons, verify the ability
+  on that unit form's effective `AbilArray` and the native subcommand.
+  For gated buttons, verify the referenced requirement and the actual
+  upgrade it counts. Resolve submenu links from the root card and check
+  what each reachable page displays.
+
+For runtime acceptance, observe visibility, usability and the result of pressing the button. Record fixture changes such as restoring selection or granting an upgrade directly, along with which parts of normal initialization ran. See [command-card evidence](../../guides/offline-testing.en.md#command-card-evidence).
+
+Keep campaign-specific choices such as the location of passive menus and back
+buttons in the project's design notes. Use `tools/project-paths.py` to locate them.
+
+#### Common command-card regressions
+
+Apply these checks to the player-controlled forms that can occur in the target map. Include relevant campaign overrides and check how units become selectable or controllable.
+
+| Symptom | Check and repair |
+| --- | --- |
+| Training spends resources but the native cost row is missing | Compare the effective card and ability button `Requirements`. A duplicate can hide the price. Preserve independent and stacked-slot gates. See [native cost diagnosis](production.md#missing-native-cost-on-a-working-command). |
+| Correct Catalog coordinates, missing or displaced icon in game | Inspect effective `CardLayouts[N].LayoutButtons` indices in order. An interior index removed by an override can leave a gap. In the verified campaign build, later buttons could disappear or render in another cell, including cells already assigned to basic commands. Repack the affected suffix into consecutive indices, preserving the effective fields and screen coordinates of retained buttons. Retire leftover inherited indices at the end. Verify the changed card and dependent variants in the client. |
+| Visible skill cannot be issued, or appears only on some forms | Trace the exact `Ability,Subcommand` from the effective card through that form's `AbilArray`, the native command button and its requirements. `Undefined` can show a valid face without offering a command. Restore a manual entry only after confirming its intended role. Preserve native targeting, costs, unlocks and autocast. For reversible morphs, check the entry, destination type and reciprocal command on each form. |
+| One button covers another, or a toggle has no way back | Compare effective `Show` conditions and native command states separately from `Use` conditions. Entries with different upgrade IDs can still be visible together. Give independently visible entries separate cells. Keep mutually exclusive branches or engine-prioritized commands together only when both directions or priorities work in game. |
+| Passive entrance is grey, or opens an empty page | Trace `SubmenuCardId` to one effective destination and check that the page has relevant items and a working `CancelSubmenu`. Where the project requires zero-upgrade browsing, keep the entrance free of requirements and ability-state bindings. Test the reachable page with zero upgrades. A real applicable passive can serve as an always-visible preview when native child validation would otherwise disable the entrance. Its display has no effect on acquiring or applying the upgrade. |
+| A passive appears twice or describes the wrong unit | Compare page reachability, the effective requirement node, the way the upgrade is granted and its effect on this form. Shared names and shared upgrade IDs can still have different effects or campaign roles. Keep one copy in the project-defined location when the displays convey the same effect, preferring the unit-specific description. Confirm the intended location when campaign progression and mod progression share an upgrade. |
+| Morph starts but its progress icon is blank, purple or incorrect | Identify the exact command or scripted entry that runs. Follow the active train slot or morph phase to the queue, progress button and icon resource it actually consumes. A command-card icon can use a different source from the progress display. Compare a working case and capture progress plus the final product in the same run. See [offline command-card acceptance](../../guides/offline-testing.md#正式战役地图命令卡验收). |
+
+Use the local quick audit for malformed XML entries and the effective audit for merged fields and collision candidates. Interpret [static collision labels](../../../skills/sc2-tools-validation/SKILL.md#audit-actor-and-card-integritypy) separately from client observations.
+
+#### State transitions and shared abilities
+
+- Before editing a shared ability or parent card, list its effective consumers, including standing, burrowed and rooted forms. Check command and passive-page access, unlocks, costs and return types. Check disguised units, story variants and deliberately hidden commands individually. Recheck descendant indices after moving or removing inherited entries.
+- For each shared cell, record the expected occupant in each reachable state. Compare card and command `Show`, `Use`, native state and merged button order. Test neither, each and both upgrades where reachable. If a disabled command obscures a usable one, inspect effective order first. Verify any priority change by clicking through the transition, reversal and reuse of the cell.
+- Separate manual entry, default autocast, current toggle, target eligibility and actual effect. For two automatic actions, establish each alone, then enable both with targets inside and outside the overlapping range. Record cast starts, completion or interruption and resulting effects. Preserve existing priorities when competition cannot be reproduced. See [autocast configuration](#autocast-configuration).
+- Base the check on the observed failure. An immediate return to the previous state can result from a new automatic order even after a successful click. Compare the order, target and cargo before and after input. See [offline scenarios](../../guides/offline-testing.md#命令卡操作与证据).
 
 ### 3. Ability & Behavior Array Indexing
 Field arrays (such as `CmdButtonArray`, `InfoArray`, `CostResource`) require explicit index keys in array assignments.

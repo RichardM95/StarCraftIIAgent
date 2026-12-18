@@ -8,6 +8,14 @@ from sc2_mcp.trigger_pipeline import target_for
 from test_trigger_pipeline import gui_target
 
 
+def test_unsupported_gui_shape_points_to_structured_writer():
+    from sc2_mcp.trigger_author import fail
+    with pytest.raises(SC2Error) as error:
+        fail('edits[0].branches.unknown','unsupported branch role',candidates=['then'])
+    assert error.value.details['gui_fallback']['tool']=='sc2_trigger_write'
+    assert error.value.details['candidates']==['then']
+
+
 def author_case(tmp_path):
     root, mods = gui_target(tmp_path)
     fixtures = Path(__file__).parent/'fixtures/trigger-pipeline'
@@ -137,6 +145,10 @@ def test_author_validates_exact_candidate_and_reuses_transaction(tmp_path,monkey
     record=service.projects.open(str(root),True,search_roots=[str(mods)])
     pid=record['project_id'];request=spec(root,mods)
     result=author(service,pid,request,mode='candidate',mods_dir=str(mods))
+    assert result['gui_audit']['mode']=='prefer'
+    assert not result['gui_audit']['blocked']
+    with pytest.raises(SC2Error, match='request_id'):
+        author(service,pid,request,mode='candidate',mods_dir=str(mods),gui_mode='pure')
     assert result['validation']['status']=='static validation passed'
     assert result['candidate_fingerprint']
     assert (root/'Triggers').read_bytes()!=Path(result['validation']['copy']) .joinpath('Triggers').read_bytes()
@@ -385,7 +397,10 @@ def test_edit_ownership_uses_library_type_and_id(tmp_path,operation,selected_lib
     tree=ET.parse(root/'Triggers');doc=tree.getroot()
     library=ET.Element('Library',Id='AC100001')
     library.extend(copy.deepcopy(c) for c in doc)
-    for item in library.findall('Root/Item'):item.set('Library','AC100001')
+    registrations = library.findall('Root/Item') + library.findall("Element[@Type='Category']/Item")
+    for item in registrations:
+        if not item.get('Library'):
+            item.set('Library', library.attrib['Id'])
     doc.insert(0,library);tree.write(root/'Triggers',encoding='utf-8')
     other=doc if selected_library else library
     before=[ET.tostring(c) for c in other if c.tag!='Library']

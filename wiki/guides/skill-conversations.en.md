@@ -10,7 +10,7 @@ For layer-specific drawing, see [26 terrain scenarios and two multi-turn convers
 
 Describe the task normally, or explicitly request: “Read `skills/<skill-id>/SKILL.md` and follow its workflow.” Workspace skills may not appear in the host's global skill menu; explicit file loading works without that discovery. Use the host's selector if it already discovers the skill. Typing `$skill-name` alone does not install anything.
 
-Replace every `<...>` with actual input. An explicit map determines the terrain target. Mod initialization, temporary map investigation, model delegation and global registration are separate actions. Specify UI language independently of the SC2 data locale. Keep credentials out of chats, packets and Git.
+Replace every `<...>` with actual input. An explicit map determines the terrain target. Mod initialization, temporary map investigation and global registration are separate actions. Specify UI language independently of the SC2 data locale. Keep credentials out of chats, packets and Git.
 
 ## Copyable requests
 
@@ -29,11 +29,8 @@ Replace every `<...>` with actual input. An explicit map determines the terrain 
 | 11 | Official resources: `sc2-official-assets`, `sc2-actor-system` | “Find official model, portrait and audio chains for `<theme-or-skin>` on `<object-id>`. Distinguish a skin replacement from a coexisting unit variant; verify active dependencies and actual assets.” | Scoped index hits, Actor/resource chain and readability; a hit is not visual acceptance. |
 | 12 | MCP and local tools: `sc2-shared-tools` | “Investigate `<asset-reference/map-shell/region-environment/editor-warning>` for `<explicit-target>`. Read the current tool schema; prefer connected MCP, otherwise use the shared local implementation.” | Entry, target and business diagnosis; existing Catalog/GUI/terrain/localization workflows retain their tools. |
 | 13 | Uncertain transaction: `sc2-shared-tools` | “Connection dropped while applying `<candidate-id>`. Query the original transaction and source fingerprints first. Do not resubmit or switch CLI transport to bypass a refusal; continue or restore from confirmed state.” | Original task/transaction state, conflicts and recovery conditions; no unverified repeated write. |
-| 14 | Model delegation: `sc2-deepseek-tasks` | “List saved Harness provider/model IDs and use `<provider>/<model>` for `<independent-SC2-subtask>`. Allow only `<file-list>`; define goal, constraints and acceptance before isolated execution.” | Bounded packet, shared task ID, actual candidate diff and primary-agent validation; no exposed keys. |
-| 15 | Reconnect and cancel: `sc2-deepseek-tasks` | “Query original `<task-id>` without dispatching again. If still running, cancel it and identify unintegrated candidates.” | Original status and cancellation result; worker completion cannot establish Editor/runtime acceptance. |
-| 16 | Skill optimization: `sc2-tools-validation` and Harness2 | “Optimize `<registered-skill-id>` using existing Harness2. Freeze model/source fingerprints, establish baseline, run one parallel round and independent cases. Review the full diff; retain unchanged if benefit is unreliable.” | Cases, knowledge mapping and actual input tokens; grouped adoption requires an observed routing correction or at least 10% lower mean input including reference reads. |
-| 17 | Shared-tool setup: `sc2-shared-tools` | “Follow shared-tools to check Python 3.12 and my local Harness, install isolated environments, use my saved provider configuration, diagnose and register global entries. Preserve other MCP services and Hub ownership.” | Local setup, backups and diagnosis; report MCP available only after an actual client connection. |
-| 18 | Git distribution: `sc2-tools-validation` | “Check whether generic tools, skills and instructions distribute independently. Exclude projects, local configuration, environments, credentials, reports and runtime state, then run tools/docs checks.” | Distribution evidence; project maps and historical outputs stay outside suite Git. |
+| 14 | `sc2-shared-tools` | Check Python 3.12 and diagnose the local SC2 integration. |
+| 15 | Git distribution: `sc2-tools-validation` | “Check whether generic tools, skills and instructions distribute independently. Exclude projects, local configuration, environments, credentials, reports and runtime state, then run tools/docs checks.” | Distribution evidence; project maps and historical outputs stay outside suite Git. |
 
 Existing Catalog, Actor, Bank, Galaxy, localization, attack-wave and trigger tasks retain the [36 development scenarios](development-conversations.en.md) and [trigger conversations](../reference/trigger-agent-dialogue-examples.en.md). New capabilities preserve GUI-first, effective-value and generated-source boundaries.
 
@@ -53,19 +50,15 @@ Existing Catalog, Actor, Bank, Galaxy, localization, attack-wave and trigger tas
 
 **Agent:** Record `Editor accepted` for folder persistence/compilation, leaving bridge travel, vehicles and other scenarios open. Close the map before further external edits and bind the next plan to its latest saved state.
 
-### Model delegation and integration
+### Dependency diagnosis
 
-**User:** “Use `<provider>/<model>` for one independent subproblem in `<authorized-SC2-task>`.”
+**User** Which dependency changes this unit?
 
-**Agent:** Define scope, allowed files, evidence and acceptance; submit once against an isolated copy and retain request_id/task_id.
+**Agent** I’ll inspect the declared sources with `dep-conflicts` and trace inherited fields with `unit-closure`.
 
-**User:** “The interface disconnected. Continue now.”
+**User** Can we ship?
 
-**Agent:** Query the original task without redispatching. Review actual differences, fingerprints, bridge events and boundary flags; validate independently and integrate eligible changes through the same transaction workflow.
-
-**User:** “The worker says it is fixed. Can we report a game pass?”
-
-**Agent:** Report only the proven gate; static checks establish at most `static validation passed`. Editor save/reopen and game scenarios need their own evidence, which model prose cannot replace.
+**Agent** These results only identify candidate overrides. I’ll report unresolved references and the remaining validation steps.
 
 ## Commands and recovery
 
@@ -77,10 +70,8 @@ python tools/test-suite.py --ui-language en --scope tools
 python tools/sc2-terrain.py --ui-language en capabilities
 python tools/sc2-migrate.py --ui-language en --help
 python tools/sc2-local.py --ui-language en tools
-python tools/deepseek-task.py --ui-language en models
-python tools/harness2.py --ui-language en sc2-optimize --skill galaxy-language-fundamentals
 ```
 
-The first two checks need no active project. Shared CLI requires [local environments](shared-tools.en.md); delegation also needs the local Harness/provider. Harness2 optimization requires [Linux/WSL, Codex login and model connectivity](harness2.en.md) and consumes model quota. Examples do not grant unrelated deployment, registration or external writes; follow the user's actual authorized target/scope. Recovery uses the corresponding task/transaction/experiment state and fingerprints, preserving later user edits.
+[SC2 CLI/MCP](shared-tools.en.md)
 
-<!-- translation-source: wiki/guides/skill-conversations.md; sha256: ba8fdfd638fe787fc81bee2797aca2f3c9f418c921c787e3b9ec4a425563168c -->
+<!-- translation-source: wiki/guides/skill-conversations.md; sha256: 654e0376a277ceb3a325ccbb102804269046c6adcaf1e05ab0bea260bc0fa670 -->

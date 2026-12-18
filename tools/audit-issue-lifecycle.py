@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import re
+from sc2_ledger import parse_issues
 from sc2_paths import project_data_dir
 from sc2_components import component_exists
 import sys
@@ -29,6 +29,7 @@ def main() -> int:
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--ledger", type=Path, help="Explicit issue ledger; missing explicit files fail")
     selection.add_argument("--target", type=Path, help="Components target whose project ledger is checked")
+    parser.add_argument("--issue", help="Audit one exact issue ID")
     args = parser.parse_args()
     try:
         if args.target is not None and not component_exists(args.target):
@@ -36,20 +37,24 @@ def main() -> int:
         data = project_data_dir(REPO_ROOT, primary=args.target) if args.ledger is None else None
         ledger = args.ledger if args.ledger is not None else data / "docs/issues.md" if data else None
         if args.ledger is None and (ledger is None or not ledger.exists()):
+            if args.issue:
+                raise ValueError(f"{args.issue}: no active issue ledger")
             print(tr('SKIP Issue lifecycle audit: no active project or project ledger: {p0}', p0=str(ledger)))
             return 0
-        text = ledger.read_text(encoding="utf-8-sig").split("## Issue Template", 1)[0]
+        text = ledger.read_text(encoding="utf-8-sig")
     except (OSError, ValueError) as exc:
         print(tr('ERROR: {p0}', p0=str(exc)))
         return 1
-    sections = re.split(r"(?m)^### (?=ISSUE-\d+:)", text)[1:]
+    sections = parse_issues(text)
+    if args.issue:
+        sections = [section for section in sections if section.key == args.issue]
+        if len(sections) != 1:
+            print(tr("Expected one issue with ID {p0}, found {p1}.", p0=args.issue, p1=len(sections)))
+            return 1
     failures: list[str] = []
     for section in sections:
-        title = section.splitlines()[0].strip()
-        fields = {
-            match.group(1): match.group(2).strip()
-            for match in re.finditer(r"(?m)^- \*\*(.+?):\*\*[ \t]*([^\r\n]*)$", section)
-        }
+        title = f"{section.key}: {section.title}"
+        fields = section.fields
         for field in BASE_FIELDS:
             if not fields.get(field):
                 failures.append(f"{title}: missing {field}")

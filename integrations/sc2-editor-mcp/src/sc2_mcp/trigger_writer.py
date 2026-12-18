@@ -4,6 +4,7 @@ import re
 from bisect import bisect_right
 from xml.etree import ElementTree as ET
 from .errors import SC2Error
+from .localization import conventional_table
 from .storage import digest, safe_path
 
 TYPES = {'Category', 'Variable', 'FunctionDef', 'ParamDef', 'Trigger', 'FunctionCall', 'Param'}
@@ -47,6 +48,12 @@ def validate_editor_library_layout(root):
         entries=[('Library Root',item) for item in library.findall('Root/Item')]
         for category in library.findall('Element'):
             if category.get('Type')=='Category':
+                # B98370 reads an unqualified Category member as library zero,
+                # then removes it on load; the enclosing Library is not inherited.
+                for item in category.findall('Item'):
+                    if not item.get('Library'):
+                        fail('unsupported Editor library registration: explicit Library required',
+                             library=lib,owner=category.get('Id'),id=item.get('Id'))
                 entries.extend(('Category:'+str(category.get('Id')),item) for item in category.findall('Item'))
         by_key={}
         for owner,item in entries:
@@ -139,6 +146,9 @@ def plan_write(root, operations, expected_sha256=None, locale='zhCN'):
         for anchor,value in op.get('strings',{}).items():
             if not isinstance(anchor,str) or not anchor or any(c in anchor for c in '=\r\n\x00') or not isinstance(value,str) or any(c in value for c in '\r\n\x00'):
                 fail('invalid GameStrings anchor/value')
+            table = conventional_table(anchor)
+            if table and table != 'GameStrings':
+                fail('GameStrings anchor belongs to a different table', key=anchor, table=table)
             if anchor in game_strings and game_strings[anchor]!=value:fail('conflicting GameStrings values')
             game_strings[anchor]=value
         typ=op.get('type'); ident=op.get('id',''); lib=op.get('library','')

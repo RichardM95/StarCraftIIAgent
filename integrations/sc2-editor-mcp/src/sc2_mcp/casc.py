@@ -211,9 +211,11 @@ def extract_casc(installation: Path, paths: list[str], destination: Path, produc
     build = select_build(info, product, branch)
     _verify_vendor()
     helper = _TOOLS / "bin" / "Release" / "net6.0" / "Sc2Casc.dll"
+    if not helper.is_file():
+        helper = _TOOLS / "bin" / "Release" / "net8.0" / "Sc2Casc.dll"
     dotnet = shutil.which("dotnet")
     if not dotnet or not helper.is_file():
-        raise SC2Error("CASC_BACKEND_MISSING", "需要 .NET 6 和已经编译的独立后端。", build_command="dotnet build tools/casc/Sc2Casc.csproj -c Release")
+        raise SC2Error("CASC_BACKEND_MISSING", "需要已编译的独立后端和匹配的 .NET 6 或 8 运行时。", build_command="dotnet build tools/casc/Sc2Casc.csproj -c Release")
     output.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".sc2-casc-", dir=output.parent))
     request = {"installation": str(root), "destination": str(stage / "files"), "build_key": build["build_key"],
