@@ -1,5 +1,7 @@
 # Custom campaign tools
 
+For asset providers, cross-file references, change impact and Galaxy calls, run `python tools/sc2-local.py --ui-language en graph --help`. See the [SC2Graph guide (Chinese)](../wiki/guides/sc2graph.md) and use per-action help such as `graph search --help`.
+
 [中文](README.md)
 Maintenance helpers, static checks, bounded Catalog/GUI queries and test entry points. Paths come from agent-config.json and resolve relative to the workspace. Explicit targets win; SC2_MODS_PATH is a fallback only without a configured primary. Missing configured sources never fall back to same-name copies. workspace_copy requires source_mod. Dependency source-lint scope follows validation.include_dependencies/exclude_mods or explicit overrides; loading resolution is separate.
 
@@ -120,4 +122,4 @@ See [setup, calls, DeepSeek and recovery](../wiki/guides/shared-tools.en.md). `s
 
 `sc2-optimize --skill <ID>` or `sc2-optimize --batch <JSON-manifest>` validates professional Skills through real Codex calls; no selection options retain the localization flow. The [24-Skill registry](harness2-skills.json) defines group order and acceptance profiles. Candidates use restricted on-demand reference reads, with all selection and solving input tokens included in the benefit measure. After independent cases and primary-agent diff review, use `sc2-apply` to merge a group and `sc2-restore` with its experiment directory for guarded recovery.
 
-<!-- translation-source: tools/README.md; sha256: d7ea2b5100226afbc889b4f7f4a8ba1561f1c01edb22e6fc0498ad91b724571d -->
+<!-- translation-source: tools/README.md; sha256: 33ba0bc317dd51d9dbca330f3fb8a56a0d9999e73b17bcd766a11bb63b3f4f8c -->

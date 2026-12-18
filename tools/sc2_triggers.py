@@ -197,9 +197,28 @@ def registered_files(component: Path, *, official_absence=False) -> tuple[list[P
     return list(dict.fromkeys(p for p in files if p.is_file())), problems
 
 
+class _NativeHeader:
+    """Validate the whole XML and find every possible Ntve provider."""
+    def __init__(self):
+        self.depth = 0
+        self.native = False
+
+    def start(self, tag, attrs):
+        if self.depth == 1 and tag in ('Standard', 'Library') and attrs.get('Id') == 'Ntve':
+            self.native = True
+        self.depth += 1
+
+    def end(self, tag):
+        self.depth -= 1
+
+    def close(self):
+        return self.native
+
+
 class Target:
     def __init__(self, path: Path, mods: Path, campaigns: Path | None, *, official_cache: Path | None = None,
-                 allow_partial_official_cache=False, installation: Path | None = None):
+                 allow_partial_official_cache=False, installation: Path | None = None,
+                 _native_only=False, _native_inputs_only=False):
         self.path = path.resolve()
         if not component_exists(self.path):
             raise ValueError(f"Not a Components target: {path}")
@@ -210,6 +229,8 @@ class Target:
         self.problems = dependency_problems(self.graph)
         self.official_research = official_research_allowed(dependency_state(self.graph))
         self.documents = []
+        self.native_inputs = []
+        deferred = {}
         self.providers = defaultdict(list)
         self.routes = {str(self.path).casefold(): [str(self.path)]}
         pending = deque([self.graph["primary"]])
@@ -227,7 +248,17 @@ class Target:
                 files, errors = registered_files(component, official_absence=absence.get('status') == 'absent')
                 self.problems.extend(errors)
                 for p in files:
-                    d = Document(p)
+                    if _native_only:
+                        self.native_inputs.append(p.resolve())
+                        if _native_inputs_only:
+                            continue
+                        raw = p.read_bytes()
+                        if not ET.fromstring(raw, parser=ET.XMLParser(target=_NativeHeader())):
+                            deferred[p.resolve()] = hashlib.sha256(raw).hexdigest()
+                            continue
+                        d = Document(p, raw, localized_names={})
+                    else:
+                        d = Document(p)
                     self.documents.append(d)
                     if "Ntve" in d.libraries and (d.component.name.casefold() != "core.sc2mod"
                             or d.path != child_path(d.component, "Base.SC2Data/TriggerLibs/NativeLib.TriggerLib")):
@@ -242,7 +273,7 @@ class Target:
         for key, providers in self.providers.items():
             if len(providers) > 1:
                 self.problems.append(f"Ambiguous definition {key}: " + ", ".join(str(d.path) for d, _ in providers))
-        self.input_candidates = {d.path for d in self.documents}
+        self.input_candidates = {d.path for d in self.documents} | set(deferred) | set(self.native_inputs)
         for node in self.source_nodes.values():
             component = component_path(node["path"])
             for relative in ("ComponentList.SC2Components", node.get("info_component") or "DocumentInfo",
@@ -255,6 +286,9 @@ class Target:
             if official.get('engine') and official['engine'].get('path'):
                 self.input_candidates.add(Path(official['engine']['path']))
         self.inputs = inventory(sorted(p for p in self.input_candidates if p.is_file()))
+        for path, digest in deferred.items():
+            if self.inputs.get(path.as_posix(), {}).get('sha256') != digest:
+                raise ValueError(f"Target source changed while loading: {path}")
         for d in self.documents:
             if self.inputs[d.path.as_posix()]["sha256"] != d.sha256:
                 self.problems.append(f"Target source changed while loading: {d.path}")

@@ -1,5 +1,7 @@
 # 自定义战役工具指南
 
+查素材来源、跨文件引用、修改影响和 Galaxy 调用链时，运行 `python tools/sc2-local.py --ui-language zh-CN graph --help`。按[SC2Graph 指南](../wiki/guides/sc2graph.md)选择操作，使用 `graph search --help` 等命令查看对应参数。
+
 [English](README.en.md)
 
 本目录包含《星际争霸 II》自定义战役开发所需的维护助手、静态检查器、catalog 查询工具和自动化测试入口。

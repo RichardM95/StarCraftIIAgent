@@ -746,4 +746,96 @@ def create_operations(service):
         return {'path': str(source), 'format': 'png'}
 
 
+    def graph_call(project_id, action, background=False, **kwargs):
+        kwargs.pop('graph_call', None)
+        from .graph import execute
+        def run(cancel):
+            return execute(service, project_id, action, cancel=cancel, **kwargs)
+        return service.jobs.submit('graph_'+action,run) if background else run(None)
+
+    @register(True)
+    def sc2_graph_status(project_id: str, source_context_id: str|None=None) -> dict:
+        """检查索引 / Check ready and build identity for setup or stale data. Reuse a fresh project context between related queries."""
+        return graph_call(action='status', **locals())
+
+    @register(True)
+    def sc2_graph_build(project_id: str, force: bool=False, verify: bool=False, background: bool=True, source_context_id: str|None=None) -> dict:
+        """首次建库 / Create SC2Graph indexes explicitly. Use force only for a requested rebuild. Poll sc2_job_status for background jobs."""
+        return graph_call(action='build', **locals())
+
+    @register(True)
+    def sc2_graph_refresh(project_id: str, verify: bool=False, background: bool=True, source_context_id: str|None=None) -> dict:
+        """更新索引 / Refresh inventory after source changes. For initial setup use sc2_graph_build. Poll sc2_job_status if queued."""
+        return graph_call(action='refresh', **locals())
+
+    @register(True)
+    def sc2_graph_search(project_id: str, query: str='', kind: str|None=None, component: str|None=None, locale: str|None=None, scope: str='all', limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """查素材或对象 / Find paths by query or Catalog IDs with kind=object. Narrow scope to project, active, official or reference. Page with limit and offset."""
+        return graph_call(action='search', **locals())
+
+    @register(True)
+    def sc2_graph_resolve(project_id: str, target: str, locale: str|None=None, scope: str='all', limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """查资源来源 / Resolve a logical asset path (target) to providers and overrides. Check locale and ambiguity before selecting a file."""
+        return graph_call(action='resolve', **locals())
+
+    @register(True)
+    def sc2_graph_references(project_id: str, target: str, direction: str='incoming', scope: str='all', limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """谁引用了它 / Find direct declarations for object:Family:ID, asset:path or gui:Library:Type:ID. Default incoming. Use impact for transitive effects."""
+        return graph_call(action='references', **locals())
+
+    @register(True)
+    def sc2_graph_explore(project_id: str, target: str, direction: str='both', depth: int=3, scope: str='all', limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """对象关系 / Follow links from object:Family:ID, asset:path or gui:Library:Type:ID. Default direction=both. Bound depth and inspect truncation."""
+        return graph_call(action='explore', **locals())
+
+    @register(True)
+    def sc2_graph_impact(project_id: str, target: str, depth: int=3, scope: str='all', limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """修改影响 / Trace potential incoming dependencies of object:Family:ID, asset:path or gui:Library:Type:ID. Separate direct and indirect declarations from runtime behavior."""
+        return graph_call(action='impact', **locals())
+
+
+    @register(True)
+    def sc2_graph_preview(project_id: str, target: str, component: str|None=None,
+                          locale: str|None=None, source_context_id: str|None=None,
+                          animation: str|None=None, fps: int=24, team_color: str='3d83ff', animation_source: str|None=None, actor_terms: str|None=None, actor_timeline: dict|None=None, material_slot: int|None=None, effect_activation: str|list[dict]|None=None,
+                          background: bool=False) -> dict:
+        """预览资源 / Inspect M3 animations, images, audio, OGV and layouts by logical path. For MD34 mesh, particles or animated materials select animation and render in background. Local events use actor:ID and exact actor_terms."""
+        return graph_call(action='preview', **locals())
+
+    @register(True)
+    def sc2_graph_symbols(project_id: str, query: str, limit: int=20, offset: int=0, role: str|None=None,
+                          build_id: str|None=None, source_context_id: str|None=None) -> dict:
+        """定位 Galaxy 符号 / Find definitions, includes, calls or variable access by query. Filter role by definition, include, call, read, write or read_write."""
+        return graph_call(action='symbols', **locals())
+
+    @register(True)
+    def sc2_graph_trace(project_id: str, query: str, limit: int=20, offset: int=0, depth: int=3,
+                        build_id: str|None=None, source_context_id: str|None=None) -> dict:
+        """追踪 Galaxy 调用链 / Follow static callers and callees by symbol query (depth 1-10). Supply a verified build_id to map back to editable GUI."""
+        return graph_call(action='trace', **locals())
+
+    @register(True)
+    def sc2_graph_examples(project_id: str, query: str, limit: int=20, offset: int=0, source_context_id: str|None=None) -> dict:
+        """查物编案例 / Find reference Catalog classes by tag or Chinese mechanism keyword. Confirm active dependencies separately."""
+        return graph_call(action='examples', **locals())
+
+    @register(True)
+    def sc2_graph_similar(project_id: str, query: str, kind: str|None=None, limit: int=20, offset: int=0, source_context_id: str|None=None,
+                          mode: str='filename',scope: str='all',component: str|None=None) -> dict:
+        """相似素材 / Match filenames or use mode=visual with a unique texture path and analyzed features. Use mode=semantic for descriptive keywords."""
+        return graph_call(action='similar', **locals())
+
+    @register(True)
+    def sc2_graph_recommend(project_id: str, query: str, kind: str|None=None, limit: int=20, offset: int=0, source_context_id: str|None=None,
+                            mode: str='filename',scope: str='all',component: str|None=None) -> dict:
+        """推荐素材 / Rank candidates by project membership, active sources and filename. Narrow with kind, component or scope."""
+        return graph_call(action='recommend', **locals())
+
+    @register(True)
+    def sc2_graph_analyze(project_id: str, query: str='', kind: str='texture', scope: str='project',
+                          component: str|None=None, limit: int=20, offset: int=0,
+                          source_context_id: str|None=None, background: bool=True) -> dict:
+        """分析素材 / Explicitly cache preview features for a bounded page before visual similarity search. Narrow query, scope and limit."""
+        return graph_call(action='analyze', **locals())
+
     return operations

@@ -8,35 +8,58 @@ files are immutable candidates: every reuse verifies their complete inventory.
 from __future__ import annotations
 from .measurement import timed, profiled
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
 import tempfile
+import threading
 import time
 from xml.etree import ElementTree as ET
 
 from . import archives, casc, dependencies
 from .catalog import _CATALOGS
 from .errors import SC2Error
-from .storage import file_lock, guard_absolute_path, map_files
+from .storage import file_lock, guard_absolute_path, inventory_batches, map_files
 
 PARSER_VERSION = "source-context-5"
 RULES_VERSION = "catalog-rules-1"
 
 
-@timed('hashing')
 def _hash_file(path: Path) -> str:
-    guard_absolute_path(path)
-    with path.open("rb") as stream:
+    return _hash_guarded(guard_absolute_path(path))
+
+
+_hash_buffers = threading.local()
+
+
+@timed('hashing')
+def _hash_guarded(path: Path, *, opened=None, capture=None) -> str:
+    # A worker owns one buffer for its lifetime. Hash only the bytes returned
+    # by each read, including short reads and the last partial block.
+    buffer = getattr(_hash_buffers, 'view', None)
+    if buffer is None:
+        buffer = _hash_buffers.view = memoryview(bytearray(1024 * 1024))
+    with (path.open("rb", buffering=0) if opened is None else nullcontext(opened)) as stream:
+        if opened is None:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise SC2Error("unsafe_path", "来源条目不是普通文件", path=str(path))
+            if info.st_nlink > 1:
+                raise SC2Error("hardlinked_file", "文件含硬链接，请使用独立副本", path=str(path))
         from .progress import current
         token = current.get()
         hashed = hashlib.sha256()
-        while chunk := stream.read(1024*1024):
+        while size := stream.readinto(buffer):
             if token is not None and token.is_set(): raise SC2Error('cancelled','来源哈希检查已取消')
-            hashed.update(chunk)
+            hashed.update(buffer[:size])
+            if capture is not None:
+                capture.extend(buffer[:size])
         return hashed.hexdigest()
 
 
@@ -49,8 +72,38 @@ def _context_id(context: dict) -> str:
                                     if key != "source_context_id"})).hexdigest()
 
 
-def _inventory(root: Path) -> dict[str, str]:
-    return {relative: _hash_file(path) for relative, path in map_files(root)}
+def _read_inventory(root, read):
+    """Bound disk and memory pressure. Preserve order and cancellation context."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        def batch(entries):
+            if len(entries) < 8:
+                for name, path in entries:
+                    yield name, read(name, path)
+                return
+            for offset in range(0, len(entries), 64):
+                pending = [(name, pool.submit(copy_context().run, read, name, path))
+                           for name, path in entries[offset:offset + 64]]
+                for name, future in pending:
+                    yield name, future.result()
+        return {name: value for entries in inventory_batches(root) for name, value in batch(entries)}
+
+
+def _inventory(root: Path, *, seeds=None) -> dict[str, str]:
+    if seeds is None:
+        return _read_inventory(root, lambda name, path: _hash_guarded(path))
+
+    # Parse the exact bytes hashed in this pass. Only keep requested component
+    # metadata until its Catalog closure has been resolved, never game assets.
+    def read(name, path):
+        data = bytearray() if name.casefold() in seeds else None
+        return _hash_guarded(path, capture=data), data
+
+    inventory = {}
+    for name, (digest, data) in _read_inventory(root, read).items():
+        inventory[name] = digest
+        if data is not None:
+            seeds[name.casefold()] = (name, bytes(data))
+    return inventory
 
 
 def _relative(raw: str) -> str:
@@ -60,7 +113,7 @@ def _relative(raw: str) -> str:
 def _find_local_dependency(relative: str, origin: Path, search: list[Path]) -> Path | None:
     candidates = [relative] if Path(relative).suffix else [relative, relative + ".SC2Mod", relative + ".SC2Map"]
     for candidate in candidates:
-        for base in [origin, origin.parent, *search]:
+        for base in dict.fromkeys((origin, origin.parent, *search)):
             found = dependencies._resolve_ci(base, candidate)
             if found is not None:
                 return found.resolve()
@@ -421,6 +474,8 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
     nodes, edges, order, missing, cycles, incomplete = [], [], [], [], [], []
     nodes_by_key = {}
     components, inventories, fingerprints = {}, {}, {}
+    component_info = {}
+    seed_keys = tuple(name.casefold() for name in _seed_names(locale))
     published = None
     if official_cache and not install:
         raise SC2Error("official_cache_invalid","显式官方缓存需要选择安装目录")
@@ -453,15 +508,30 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
         if actual and actual.is_dir():
             if cache == actual or cache.is_relative_to(actual):
                 raise SC2Error("source_cache_in_source", "缓存不能写入已解析的来源组件", path=str(cache), boundary=str(actual))
-            inventory = _inventory(actual)
+            seeds = dict.fromkeys(seed_keys)
+            inventory = _inventory(actual, seeds=seeds)
+            if seeds['documentinfo'] is not None:
+                component_info[actual] = seeds['documentinfo']
             inventories[str(actual)] = inventory
             fingerprints.update({str(actual / name): digest for name, digest in inventory.items()})
+            present = {name.casefold(): name for name in inventory}
             def read_many(names):
                 found = {}
                 for name in names:
-                    target = dependencies._resolve_ci(actual, name)
-                    if target and target.is_file():
-                        found[name.casefold()] = (target.relative_to(actual).as_posix(), target.read_bytes())
+                    lookup = name.replace('\\', '/').casefold()
+                    if lookup not in present:
+                        continue
+                    item = seeds.get(lookup)
+                    if item is None:
+                        # Nested includes are discovered only after seed parsing.
+                        # Use the actual spelling from the collision-checked inventory.
+                        rel = present[lookup]
+                        target = guard_absolute_path(actual / rel)
+                        raw = target.read_bytes()
+                        if hashlib.sha256(raw).hexdigest() != inventory[rel]:
+                            raise SC2Error('source_changed', '读取期间来源文件变化', path=str(target))
+                        item = seeds[lookup] = (rel, raw)
+                    found[name.casefold()] = item
                 return found
             _selected, issues = _catalog_closure(read_many, locale)
             return actual, "component", issues
@@ -476,7 +546,7 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
             expected = {p[len(prefix):]: row["sha256"] for p,row in published.data["files"].items() if p.startswith(prefix)}
             # OfficialCache has just hashed these payloads. Enumerate to detect
             # extra files; the final freshness check independently rehashes them.
-            if {name for name, _ in map_files(component)} != expected.keys():
+            if {name for name, _ in map_files(component, inventory=True)} != expected.keys():
                 raise SC2Error("source_cache_tampered","缓存组件文件与已验证清单不一致",component=virtual)
             inventory = expected
             inventories[str(component)] = inventory
@@ -556,7 +626,10 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
             return key
         components[key] = component
         incomplete.extend({"path": key, "reason": issue.get("code"), "detail": issue} for issue in issues)
-        metadata = dependencies._resolve_ci(component, "DocumentInfo")
+        captured = component_info.pop(component, None)
+        metadata = None
+        if source_kind != "official_cache":
+            metadata = component / captured[0] if captured else dependencies._resolve_ci(component, "DocumentInfo")
         values, declarations = [], []
         metadata_complete = False
         if source_kind == "official_cache":
@@ -567,7 +640,7 @@ def prepare_source_context(root: Path, search_roots: list[Path], cache_root: Pat
             declarations = [{"source":str(metadata),"ordinal":i,"line":None} for i in range(len(values))]
         elif metadata and metadata.is_file():
             try:
-                raw = metadata.read_bytes()
+                raw = captured[1] if captured else metadata.read_bytes()
                 text, _ = dependencies._decode_xml(raw, metadata)
                 parsed = dependencies._parse_document_info(text, metadata)
                 values, declarations = parsed["values"], parsed["declarations"]
@@ -699,26 +772,62 @@ def assert_source_context_current(context: dict) -> dict:
     This checks file additions/deletions as well as byte changes. It does not
     refresh in place; callers prepare a new context after stale-source errors.
     """
+    _check_sources(context, _inventory)
+    return {"source_context_id": context["source_context_id"], "current": True, "validation": "sha256"}
+
+
+def _check_sources(context, read_inventory, *, map_roots=None):
     if not isinstance(context, dict) or context.get("source_context_id") != _context_id(context):
         raise SC2Error("invalid_source_context", "SourceContext ID 与内容不匹配")
     if context.get("parser_version") != PARSER_VERSION or context.get("rules_version") != RULES_VERSION:
         raise SC2Error("source_context_stale", "解析器或规则版本已变化")
     changed = []
-    checked_files = {}
-    for root, inventory in context.get("inventories", {}).items():
+
+    def inspect(root):
         path = guard_absolute_path(Path(root))
-        current = _inventory(path) if path.is_dir() else None
-        checked_files.update({str(path/name):value for name,value in (current or {}).items()})
-        if current != inventory:
+        current = read_inventory(path) if path.is_dir() else None
+        return root, current
+
+    inventories = context.get("inventories", {})
+    checked_files = {}
+    external_done = False
+
+    def cover(root, files):
+        prefix = os.path.join(root, "")
+        checked_files.update((prefix + name.replace("/", os.sep), digest) for name, digest in files.items())
+
+    def external():
+        # Each inventory is independently required to match in full. This
+        # lets the main thread check other fingerprints while workers scan.
+        nonlocal external_done
+        for root, files in inventories.items():
+            cover(root, files)
+        changed.extend(_check_external_sources(context, checked_files))
+        external_done = True
+
+    results = map_roots(inspect, inventories, external) if map_roots else map(inspect, inventories)
+    for root, current in results:
+        if not external_done:
+            cover(root, current or {})
+        if current != inventories[root]:
             changed.append(root)
+    if not external_done:
+        changed.extend(_check_external_sources(context, checked_files))
+    if changed:
+        raise SC2Error("source_context_stale", "来源内容、文件清单或构建已变化", paths=sorted(set(changed)))
+
+
+def _check_external_sources(context, checked_files):
+    changed = []
     for raw_path, expected in context.get("fingerprints", {}).items():
         if raw_path in checked_files and checked_files[raw_path] == expected:
             continue
         path = guard_absolute_path(Path(raw_path))
         if not path.is_file() or _hash_file(path) != expected:
             changed.append(raw_path)
+    search = [Path(path) for path in context.get("search_roots", [])]
     for check in context.get("resolution_checks", []):
-        current = _find_local_dependency(check["relative"], Path(check["origin"]), [Path(path) for path in context["search_roots"]])
+        current = _find_local_dependency(check["relative"], Path(check["origin"]), search)
         if current is None:
             current, _ignored = _find_install_component(check["relative"], Path(context["build"]["installation"]) if context.get("build") else None)
         if (str(current) if current else None) != check["selected"]:
@@ -731,6 +840,4 @@ def assert_source_context_current(context: dict) -> dict:
             changed.append(str(path))
         if not config.is_file() or _hash_file(config) != build["build_config_sha256"]:
             changed.append(str(config))
-    if changed:
-        raise SC2Error("source_context_stale", "来源内容、文件清单或构建已变化", paths=sorted(set(changed)))
-    return {"source_context_id": context["source_context_id"], "current": True, "validation": "sha256"}
+    return changed

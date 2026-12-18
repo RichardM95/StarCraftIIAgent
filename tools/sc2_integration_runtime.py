@@ -32,20 +32,32 @@ def runtime_base():
     return Path(override).resolve() if override else WORKSPACE / '.runtime/integrations'
 
 
-def project_runtime(target):
+def runtime_location(target):
+    """Resolve the integration state without initializing a project directory."""
     target = Path(target).resolve()
     key = hashlib.sha256(str(target).casefold().encode()).hexdigest()[:20]
     if os.environ.get('SC2_AGENT_RUNTIME_ROOT'):
         return runtime_base() / 'projects' / key
-    from sc2_paths import project_data_dir, load_project_config, ensure_project_data
+    from sc2_paths import project_data_dir, load_project_config
     if target.is_relative_to(WORKSPACE):
+        from runtime_storage import task_parent
+        task = task_parent(target, WORKSPACE / '.runtime')
+        if task:
+            return task / '_state' / key / 'runtime/integrations'
         data = WORKSPACE.with_name(WORKSPACE.name + '-data') / 'projects' / key
     else:
         data = project_data_dir(WORKSPACE, load_project_config(WORKSPACE), primary=target)
     if data is None:
         raise ValueError('An explicit Components project is required')
-    ensure_project_data(data)
     return data / 'runtime/integrations'
+
+
+def project_runtime(target):
+    runtime = runtime_location(target)
+    if not os.environ.get('SC2_AGENT_RUNTIME_ROOT') and not runtime.is_relative_to(WORKSPACE):
+        from sc2_paths import ensure_project_data
+        ensure_project_data(runtime.parents[1])
+    return runtime
 
 
 def guard_source_changes(root, paths):

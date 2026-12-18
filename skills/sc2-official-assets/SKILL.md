@@ -5,6 +5,8 @@ description: Find official SC2 skins, models, Actors, icons, sounds and campaign
 
 # Official SC2 assets
 
+For a rebuildable inventory of named CASC paths and local providers use [sc2-graph](../sc2-graph/SKILL.md). Keep the curated snapshot as the sole source of bundled knowledge.
+
 Follow [shared-tool routing](../sc2-shared-tools/SKILL.md). Open the explicit project read-only, then use `sc2_official_assets_search`, `sc2_official_assets_explain` and `sc2_official_assets_audit`. The CLI calls the same operation names and accepts the same argument objects. The bundled `official-assets.json.gz` is the only maintained snapshot; do not create a second asset table.
 
 Search Skin/SkinPack and WarChest/WarChestSeason for skin families. A skin may replace a Unit's presentation without adding a Unit ID. Query Actor/Model, Sound and Button references for their respective resources; do not infer an independent icon or Doodad Catalog from a display label.

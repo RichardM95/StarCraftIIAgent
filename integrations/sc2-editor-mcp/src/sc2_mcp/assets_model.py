@@ -23,7 +23,7 @@ _SIZES = {"SEQS": {1: 96, 2: 92}, "ATT_": {1: 20},
 _RESOURCE = re.compile(r"(?i)\.(?:dds|tga|png|jpg|m3|m3a)$")
 
 
-def inspect_model(path: Path) -> dict:
+def inspect_model(path: Path, *, graph_padding=False) -> dict:
     """Inspect fixed MD34 metadata. Unsupported signatures remain unsupported.
 
     Structural corruption raises ``invalid_model``. Unknown metadata versions
@@ -89,7 +89,10 @@ def inspect_model(path: Path) -> dict:
         if section["tag"] != expected or entries > section["count"]:
             raise SC2Error("invalid_model", "MD34 引用类型或数量错误", offset=offset, expected=expected, section=section)
         if flags:
-            report["unsupported"].append({"reason": "reference_flags", "offset": offset, "flags": flags})
+            note = {"reason": "reference_flags", "offset": offset, "flags": flags, "target":expected}
+            # Preserve opaque flags separately from structural coverage. A flagged
+            # link must still pass the same target, length and type checks.
+            report.setdefault("observations" if graph_padding else "unsupported", []).append(note)
         return {**section, "count": entries}
 
     def string(offset, material_name=False):
@@ -101,7 +104,15 @@ def inspect_model(path: Path) -> dict:
             return None
         data(section, 1)
         value = raw[section["offset"]:section["offset"] + section["count"]]
+        if graph_padding and value.endswith(b"\0\0") and b"\0" not in value.rstrip(b"\0"):
+            report.setdefault("observations",[]).append({"reason":"zero_padded_string","section":section})
+            value = value.rstrip(b"\0")+b"\0"
         if material_name and value.endswith(b"\0") and b"\0" in value[:-1]:
+            if graph_padding:
+                prefix,tail=value.split(b"\0",1)
+                report.setdefault("observations",[]).append({"reason":"embedded_nul_material_name",
+                    "section":section,"trailing_bytes":len(tail),"tail_sha256":hashlib.sha256(tail).hexdigest()})
+                return prefix.decode('utf8')
             # Official collection portraits can contain stale bytes after the
             # first NUL in a material label. Do not guess the intended label or
             # reject unrelated, independently bounded texture references.
@@ -159,6 +170,9 @@ def inspect_model(path: Path) -> dict:
                     if layer:
                         layers.append(layer["index"])
                 report["materials"].append({"name": value, "version": section["version"], "layer_sections": layers})
+    if graph_padding:
+        from .graph_m3 import material_table
+        report['material_table']=material_table(raw,origin,model['version'],sections,reference,string,data,report)
     for section in sections:
         if section["tag"] == "CHAR" and section["version"] == 0:
             list(data(section, 1))
@@ -174,7 +188,8 @@ def inspect_model(path: Path) -> dict:
                 elif literal.lower().endswith(".m3"):
                     report["model_variants"].append(literal)
         elif section["tag"] in {"DIS_", "CMP_", "TER_", "VOL_", "HAI_", "CREP", "VON_", "STBM", "REF_", "LFLR", "MADD"} and section["count"]:
-            report["unsupported"].append({"reason": "material_family", "section": section})
+            if not graph_padding or section['index'] not in report['material_table']['decoded_sections']:
+                report["unsupported"].append({"reason": "material_family", "section": section})
     for field in ["textures", "external_animations", "model_variants", "literal_resource_references"]:
         report[field] = list(dict.fromkeys(report[field]))
     unknown_fields = {item.get("field") for item in report["unsupported"]}

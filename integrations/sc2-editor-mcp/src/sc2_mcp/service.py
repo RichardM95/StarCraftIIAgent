@@ -179,7 +179,7 @@ class Service:
     def save_source_context(self,project_id,context):
         write_json(self.state/'source-contexts'/(context['source_context_id']+'.json'),{'project_id':project_id,'context':context})
 
-    def prepare_dependencies(self,project_id,installation=None,locale=None,product=None,branch=None,official_cache=None):
+    def prepare_dependencies(self,project_id,installation=None,locale=None,product=None,branch=None,official_cache=None,*,_graph_scan=False):
         record,root=self.record(project_id)
         options=None
         overrides={key:value for key,value in {'installation':installation,'locale':locale,'product':product,'branch':branch,'official_cache':official_cache}.items() if value is not None}
@@ -187,7 +187,14 @@ class Service:
             selected=self.state/'source-selections'/(project_id+'.json')
             options=json.loads(selected.read_text('utf-8')) if selected.is_file() else {}
             options.update(overrides)
-        context=self._prepare_context(record,options=options)
+        if _graph_scan:
+            from .graph_changes import verify
+            from .graph_reuse import official_summaries
+            with official_summaries(self.state):
+                context=self._prepare_context(record,options=options,defer_final_check=True)
+                verify(context, self.state, project_id, seed=True)
+        else:
+            context=self._prepare_context(record,options=options)
         self.save_source_context(project_id,context)
         if options is not None:write_json(self.state/'source-selections'/(project_id+'.json'),options)
         return context
@@ -199,7 +206,7 @@ class Service:
         return dependencies.analyze_dependency_impact(root,values,[Path(p) for p in record['search_roots']],catalogs,limit,
             before_context=before,after_context=after)
 
-    def source_context(self,project_id,source_context_id):
+    def source_context(self,project_id,source_context_id,*,_graph_scan=False):
         from .source_context import assert_source_context_current
         if not isinstance(source_context_id,str) or not source_context_id or any(c not in 'abcdef0123456789' for c in source_context_id):
             raise SC2Error('invalid_source_context','来源上下文 ID 无效')
@@ -210,7 +217,11 @@ class Service:
         context=envelope['context']
         if envelope.get('project_id')!=project_id or context.get('source_context_id')!=source_context_id:
             raise SC2Error('source_context_mismatch','来源上下文不属于此项目')
-        assert_source_context_current(context)
+        if _graph_scan:
+            from .graph_changes import verify
+            verify(context, self.state, project_id)
+        else:
+            assert_source_context_current(context)
         return context
 
     def prepare_probe(self,project_id,template,parameters,source_context_id=None,change_id=None,assertions=None):

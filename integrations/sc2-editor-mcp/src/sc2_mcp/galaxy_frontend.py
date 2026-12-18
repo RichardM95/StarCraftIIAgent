@@ -12,7 +12,7 @@ from .storage import digest
 REVISION='95d1ff82b8e89fb0078c4b8e5e6622271b927b94'
 
 
-def check_files(files, entry, source_map=None, declarations=()):
+def check_files(files, entry, source_map=None, declarations=(), *, symbols=False, symbol_rows=False):
     if entry not in files:raise SC2Error('galaxy_entry_missing','entry is not in controlled file set')
     checked_entry=entry
     if declarations:
@@ -29,13 +29,16 @@ def check_files(files, entry, source_map=None, declarations=()):
     try:
         version=subprocess.run([node,'--version'],capture_output=True,text=True,timeout=10)
         if version.returncode or int(version.stdout.strip().lstrip('v').split('.')[0])<22:raise ValueError('Node 22+ required')
-        proc=subprocess.run([node,str(bridge)],input=json.dumps({'files':files,'entry':checked_entry}),
+        request={'files':files,'entry':checked_entry,'symbols':symbols}
+        if symbols and symbol_rows and not source_map:
+            request['symbolRows']=1
+        proc=subprocess.run([node,str(bridge)],input=json.dumps(request),
                             capture_output=True,text=True,encoding='utf-8',timeout=120)
         if proc.returncode:raise ValueError(proc.stderr[:2000])
         result=json.loads(proc.stdout)
     except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
         raise SC2Error('galaxy_frontend_unavailable',str(exc)) from exc
-    for diagnostic in result['diagnostics']:
+    for diagnostic in result['diagnostics']+result.get('symbols',[]):
         if diagnostic.get('file')==entry:
             matches=[m for m in source_map or [] if m['start']<=diagnostic['line']<=m['end']]
             if matches:diagnostic['gui']=matches[-1]

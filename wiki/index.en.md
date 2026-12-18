@@ -3,6 +3,8 @@
 [中文](index.md)
 Read [workspace rules](../AGENTS.en.md). The local agent-config.json identifies the selected project. Initialize only on request with a primary Components path and tools/init-project.py.
 
+- [SC2Graph asset and declaration indexes (Chinese)](guides/sc2graph.md) · [sc2-graph](../skills/sc2-graph/SKILL.md)
+
 - Art: [SC2 art router](../skills/sc2-art/SKILL.md) for icons, portraits and unit appearance. Names and tooltip wording: [data text skill](../skills/sc2-data-naming-and-text/SKILL.md).
 - [Language and personal preferences](guides/agent-language.en.md).
 - [Unified skill entry (English original)](../skills/sc2-project-entry/SKILL.md): one English technical skill tree, explained in the chosen language.
@@ -31,6 +33,6 @@ Read [workspace rules](../AGENTS.en.md). The local agent-config.json identifies 
 
 - Offline triggers: [GUI writing, Galaxy generation and static compilation](guides/trigger-pipeline.md), [coverage scans and the B98370 acceptance sample](guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界), [behavior authoring and bounded GUI modifications](guides/trigger-author.md). These guides are in Chinese.
 
-<!-- translation-source: wiki/index.md; sha256: 32aabb1410c2ed3a34a73d374e206ce077378668bb7995fe3474d5d40b7dc732 -->
+<!-- translation-source: wiki/index.md; sha256: ebe68836205ca71ddfccc77ae9b2f8e525f14309049db3b1f1270605ac8c80e5 -->
 
 - [Offline-first map smoke tests](guides/offline-testing.en.md): `sc2_validate_run_test` builds new scripts and collects run-bound results without the Editor.

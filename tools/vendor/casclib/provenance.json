@@ -1,0 +1,9 @@
+{
+  "name": "CascLib.dll",
+  "version": "1.50.0.206",
+  "architecture": "Windows x64",
+  "source": "user-supplied SC2EditorTool/CascLib.dll",
+  "upstream": "https://github.com/ladislav-zezula/CascLib",
+  "license": "MIT",
+  "sha256": "3b407d62a8e5e60a6ae613f7ae46428715c793adb88ce7e7d39d5fc1eea40088"
+}

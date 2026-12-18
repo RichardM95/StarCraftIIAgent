@@ -5,6 +5,8 @@ description: StarCraft II Galaxy scripting rules and gotchas for the selected pr
 
 # SC2 Galaxy Scripting
 
+Use [sc2-graph](../sc2-graph/SKILL.md) for definitions, reads, writes and static callers. Follow generated evidence back to editable GUI or handwritten source.
+
 ## When to Use
 
 Load this skill when the task involves Galaxy script (`.galaxy` files): writing trigger actions, bank persistence, dialog/UI code, unit events, or any custom script block. Also load when debugging "function not found", parse errors, or linker drops.

@@ -5,6 +5,8 @@ description: Route SC2 tasks between existing workspace tools and the shared CLI
 
 # Shared SC2 tools
 
+- Resource discovery, reverse references, impact and static Galaxy calls: use [sc2-graph](../sc2-graph/SKILL.md). CLI shortcut: `python tools/sc2-local.py --ui-language zh-CN graph --help`.
+
 Load [project entry](../sc2-project-entry/SKILL.md). Read the [integration guide](../../wiki/guides/shared-tools.md) or its English link for setup, exact commands, JSON arguments and state ownership.
 
 Follow the project entry task table for GUI behavior, physical terrain edits and mixed-task handoff. GUI work starts with sc2_trigger_context and sc2_trigger_author; terrain work starts with its capabilities and actual-map inspection. Existing Catalog effective-value queries, localization anchors and migration tools remain the default. Use the imported shared implementation for supplementary resources, source-context/asset audits, shell/region diagnostics, warnings and transactional candidates. Query its current `tools` schema instead of inventing parameters.

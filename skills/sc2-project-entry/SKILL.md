@@ -23,6 +23,8 @@ If initialization reports an unresolved official dependency, route to [official 
 
 ## Task Routing
 
+For resource discovery, cross-file references, change impact or Galaxy calls, use [sc2-graph](../sc2-graph/SKILL.md) on demand. Skip graph setup for simple field changes and effective values.
+
 After reading this skill, route to the appropriate deep skill based on the task. Sub-skills under `skills/galaxy/` and `skills/sc2data/` are loaded after the corresponding top-level router skill.
 The supplied map identifies the map task target even when agent-config.json selects a different mod. Resolve paths and preserve Hub task ownership before opening the project.
 

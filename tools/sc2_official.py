@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import hashlib
 import io
 import json
@@ -151,18 +153,34 @@ def validation_tree(raw: bytes, name: str) -> ET.Element:
 # two immutable values can be reused for the exact same verified bytes.
 _xml_summaries = OrderedDict()
 _summary_lock = Lock()
+# Optional, operation-local store supplied by read-only SC2Graph callers.
+# Only the XML projection is reusable. OfficialCache still verifies every byte,
+# the installation, registrations, dependency order and closure on every open.
+graph_summaries = ContextVar('graph_summaries', default=None)
 
 
 def _verified_tree(raw: bytes, name: str, digest: str) -> ET.Element:
     trigger = name.endswith(('/triggers', '.triggerlib', '.sc2lib'))
     key = (digest, trigger)
+    store = graph_summaries.get()
+    marker = ('trigger:' if trigger else 'catalog:') + digest
+    if store is not None:
+        saved = store.get(marker)
+        if (isinstance(saved, list) and len(saved) == 2 and isinstance(saved[0], str)
+                and (trigger or saved[0] == 'Catalog') and isinstance(saved[1], str)
+                and saved[1].isascii() and saved[1].isdigit()):
+            return ET.Element(saved[0], {'_entry_count': saved[1]})
     with _summary_lock:
         summary = _xml_summaries.get(key)
         if summary is not None:
             _xml_summaries.move_to_end(key)
+            if store is not None:
+                store[marker] = list(summary)
             return ET.Element(summary[0], {'_entry_count': summary[1]})
     tree = validation_tree(raw, name)
     if trigger or tree.tag == 'Catalog':
+        if store is not None:
+            store[marker] = [tree.tag, tree.attrib['_entry_count']]
         with _summary_lock:
             _xml_summaries[key] = (tree.tag, tree.attrib['_entry_count'])
             if len(_xml_summaries) > 2048:
@@ -300,6 +318,27 @@ def assess_component(files: dict[str, bytes], logical: str, parsed: dict, metada
                              if registration and registration.get('source_scope') == 'confirmed' else None)}
 
 
+def _verified_files(root, files):
+    """Keep verification independent of the XML summary store, in manifest order."""
+    def read(item):
+        relative, entry = item
+        path = safe_path(root, relative)
+        if not isinstance(entry, dict):
+            raise ValueError('Invalid official file inventory entry: ' + relative)
+        raw = path.read_bytes()
+        if (relative != relative.lower() or not wanted(relative) or hashlib.sha256(raw).hexdigest() != entry['sha256']
+                or path.stat().st_size != entry.get('size')
+                or entry.get('casc_path', '').replace('\\', '/').lower() != relative):
+            raise ValueError('Missing, damaged or disallowed official cache input: ' + relative)
+        return relative, entry, path, raw
+
+    if graph_summaries.get() is None or len(files) < 16:
+        yield from map(read, files.items())
+    else:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            yield from pool.map(read, files.items())
+
+
 class OfficialCache:
     def __init__(self, root: Path, install: Path, *, allow_partial=False):
         self.root = root.resolve()
@@ -352,16 +391,8 @@ class OfficialCache:
         elif self.data.get('bootstrap'):
             raise ValueError('Bootstrap evidence has no verified engine')
         raw_files, parsed = {}, {}
-        for relative, entry in files.items():
-            path = safe_path(self.root, relative)
-            if not isinstance(entry, dict):
-                raise ValueError('Invalid official file inventory entry: ' + relative)
-            raw = path.read_bytes()
+        for relative, entry, path, raw in _verified_files(self.root, files):
             raw_files[relative] = raw
-            if (relative != relative.lower() or not wanted(relative) or hashlib.sha256(raw).hexdigest() != entry['sha256']
-                    or path.stat().st_size != entry.get('size')
-                    or entry.get('casc_path', '').replace('\\', '/').lower() != relative):
-                raise ValueError('Missing, damaged or disallowed official cache input: ' + relative)
             if path.suffix in {'.xml', '.triggerlib', '.sc2lib', '.sc2components'} or path.name == 'triggers':
                 parsed[relative] = _verified_tree(raw, relative, entry['sha256'])
         self.assessments = {}

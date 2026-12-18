@@ -45,6 +45,8 @@
 
 主智能体默认执行。当前任务须经用户明确允许使用子代理，才可委派给原生子代理、CLI 或 MCP 工作者。许可仅适用于该任务。
 
+查 SC2 素材来源、跨文件引用、修改影响或 Galaxy 调用链时，优先按 [sc2-graph](skills/sc2-graph/SKILL.md) 选操作。简单改值和有效值核对沿用领域工具。CodeGraph 用于套件源码。
+
 ### 技能库
 统一技能库位于 `skills/`，采用 router + sub-skill 布局。SC2 模组/地图实现任务加载 `skills/sc2-project-entry/SKILL.md`，再按主题加载对应技能；普通文档或工具维护任务只读取相关规则与文件。布局概览见 [Wiki 路由](wiki/index.md)。
 

@@ -5,6 +5,8 @@ description: Read, create and modify editable SC2 GUI events, conditions, action
 
 # SC2 GUI triggers
 
+For cross-file GUI references or a static call chain, use [sc2-graph](../sc2-graph/SKILL.md) to locate candidates. Verify editable nodes in trigger context before authoring.
+
 ## Daily workflow
 
 The explicit map or mod is the target. Follow the project entry's task routing, then open that target through the shared CLI/MCP. Query-only work uses a read-only project. Choose its actual configured editing source for authorized changes.

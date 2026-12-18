@@ -53,13 +53,15 @@ def _safe(root: Path, relative: str) -> Path:
     return target
 
 
-def _files(root: Path):
+def _files(root: Path, *, suffix=None):
     root = Path(root).resolve()
     if not root.is_dir():
         raise SC2Error("missing_project", "地图组件目录不存在", path=str(root))
     for directory, dirs, files in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d.casefold() not in _EXCLUDED)
         for name in sorted(files):
+            if suffix is not None and not name.lower().endswith(suffix):
+                continue
             relative = (Path(directory) / name).relative_to(root).as_posix()
             yield relative, _safe(root, relative)
 

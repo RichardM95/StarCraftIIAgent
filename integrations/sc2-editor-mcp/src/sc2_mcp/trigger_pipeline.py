@@ -13,12 +13,14 @@ from .galaxy_frontend import check_files
 from .generation_context import resolve_context, fingerprint as context_fingerprint, capability_fingerprint
 
 
-def target_for(root, mods_dir=None, *, record=None, generation_context=None):
+def target_for(root, mods_dir=None, *, record=None, generation_context=None, _native_only=False,
+               _native_inputs_only=False):
     from sc2_triggers import Target
     resolved=resolve_context(root,mods_dir,record=record,overrides=generation_context)
     target=Target(root,Path(resolved['mods_dir']),Path(resolved['campaigns_dir']) if resolved.get('campaigns_dir') else None,
                   official_cache=Path(resolved['official_cache']) if resolved.get('official_cache') else None,
-                  installation=Path(resolved['installation']) if resolved.get('installation') else None)
+                  installation=Path(resolved['installation']) if resolved.get('installation') else None,
+                  _native_only=_native_only, _native_inputs_only=_native_inputs_only)
     target.generation_context=resolved
     target.context_fingerprint=context_fingerprint(resolved)
     return target
@@ -95,13 +97,7 @@ def registered_include_headers(target, files, *, catalog_only=False):
     return found
 
 
-def native_supplement(target, files):
-    """GUI-derived typing for known gaps, ONLY for static analysis.
-
-    DataTableInstance is int in the same build's generated NativeLib wrappers.
-    GUI types do not establish engine ABI. Never emit these into a runtime entry.
-    No unknown symbol or arbitrary GUI native is synthesized into a declaration.
-    """
+def missing_natives(files):
     names={'DataTableInstanceSetInt','DataTableInstanceGetInt','UnitSetInfoButtonTooltip',
            'UnitClearInfoButtonTooltip','StringToDateTime','UnitLootDropPoint',
            'CutsceneShow','CutsceneFade','PlayerOptionOverride',
@@ -110,8 +106,23 @@ def native_supplement(target, files):
     from .script import _strip_comments_strings
     declared=set()
     for text in files.values():
+        # Masking only replaces characters with spaces. It cannot introduce
+        # a native identifier absent from the original text.
+        if not any(name in text for name in names):
+            continue
         masked,_=_strip_comments_strings(text)
         declared.update(re.findall(r'(?m)^\s*(?!return\b)(?:native\s+)?\w+\s+(\w+)\s*\(',masked))
+    return names - declared
+
+
+def native_supplement(target, files, *, missing=None):
+    """GUI-derived typing for known gaps, ONLY for static analysis.
+
+    DataTableInstance is int in the same build's generated NativeLib wrappers.
+    GUI types do not establish engine ABI. Never emit these into a runtime entry.
+    No unknown symbol or arbitrary GUI native is synthesized into a declaration.
+    """
+    names = missing_natives(files) if missing is None else missing
     lines=[];evidence=[]
     def typ(element,tag,document,key,default=None):
         child=element.find(tag+'/Type');value=child.get('Value') if child is not None else default
@@ -130,7 +141,7 @@ def native_supplement(target, files):
         if d.standard!='Ntve':continue
         for key,e in d.elements.items():
             name=e.findtext('Identifier')
-            if key[1]!='FunctionDef' or name not in names or name in declared:continue
+            if key[1]!='FunctionDef' or name not in names:continue
             if e.find('FlagNative') is None:raise SC2Error('native_supplement_unsupported','official binding is not native')
             args=[]
             for i,ref in enumerate(e.findall('Parameter')):
@@ -307,7 +318,7 @@ def verify_generation_inputs(target, inputs, scripts, resources):
             raise SC2Error('trigger_inputs_changed','resource input changed during generation',path=path)
 
 
-def check_build(service,project_id,build_id):
+def check_build(service,project_id,build_id,*,graph_symbols=False):
     record,root=service.record(project_id)
     if not re.fullmatch('[0-9a-f]{32}',build_id):raise SC2Error('galaxy_build_invalid','invalid build ID')
     p=guard_absolute_path((getattr(service,'runtime_root',None) or project_runtime(root))/'galaxy-builds'/build_id/'manifest.json')
@@ -334,7 +345,7 @@ def check_build(service,project_id,build_id):
     if current.problems or current.inputs!=manifest['inputs'] or sources!=manifest['scripts']:
         raise SC2Error('galaxy_build_stale','dependency or script inventory changed')
     result=check_files(manifest['files'],manifest['entry'],manifest['source_map'],
-                       declarations=manifest.get('compile_only_files',()))
+                       declarations=manifest.get('compile_only_files',()),symbols=graph_symbols)
     result.update(generation_context=current.generation_context,context_fingerprint=current.context_fingerprint,
                   capability_fingerprint=manifest['capability_fingerprint'])
     current.refresh()

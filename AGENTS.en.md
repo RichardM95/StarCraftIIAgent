@@ -1,7 +1,7 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: e5308d2efbc8a7f3cff3670c061f0ea0fb347fa965d38908823e041888ee5dc0 -->
+<!-- translation-source: AGENTS.md; sha256: cc2b5fab237a0deedc1e6adedb5f4781a2d479821b6cea0cb51f80b8dff0f5aa -->
 ## Offline-first authoring and validation
 
 Default order: offline generation, checks and task-required runtime acceptance → `agent-desktop` → `computer-use`. Start GUI trigger work with editable source; use CLI or MCP for ordinary queries, previews and static checks. For map runtime acceptance, default to `sc2_validate_run_test` to build and package offline, then launch the game directly. When generation is unsupported, diagnose and attempt to extend the generator first, add regressions and validate the current project, then resume the offline workflow. If evidence is insufficient, the extension remains blocked, or native samples are needed, state the reason and perform the necessary Editor step through the handoff. Explicit native requests and specific Editor acceptance may enter that branch directly. Stop when offline evidence satisfies the task; desktop controllers are fallbacks. [Offline workflow](wiki/guides/offline-testing.en.md)
@@ -36,6 +36,8 @@ Ask for missing information when needed. If repeated research no longer narrows 
 ## Repository purpose and routes
 
 A starting workspace for SC2 custom campaign development with AI assistance (CCM community): WoL/HotS/LotV DataEditorXML exports, XSD schemas, static linters, bounded Catalog tools and structured references.
+
+For SC2 asset discovery, cross-file references, impact or Galaxy call chains, start with [sc2-graph](skills/sc2-graph/SKILL.md). Keep direct edits and effective values with domain tools. Use CodeGraph for toolkit code.
 
 Implementation tasks load skills/sc2-project-entry/SKILL.md, then relevant specialists. Documentation/tool maintenance reads only relevant rules/files. Local AGENTS.md, config, skills and tool --help/source are the contract; global skills only locate this workspace. [Issue tracking](docs/agents/issue-tracker.en.md), [domain docs](docs/agents/domain.en.md) and [research](docs/agents/research.en.md) define their respective workflows.
 

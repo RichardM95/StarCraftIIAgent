@@ -5,6 +5,8 @@ description: StarCraft II GameData XML authoring for the selected project. Use w
 
 # SC2 Catalog XML Authoring
 
+Use [sc2-graph](../sc2-graph/SKILL.md) for incoming declarations, impact and examples. Confirm inheritance and effective values with Catalog tools.
+
 ## When to Use
 
 Load this skill when writing or editing GameData XML in `*.SC2Mod/Base.SC2Data/GameData/*.xml` — units, abilities, actors, behaviors, effects, weapons, upgrades, requirements, validators, footprints, or any catalog object.

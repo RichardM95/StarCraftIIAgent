@@ -40,6 +40,18 @@ Use Windows and Python 3.12 for the basic tools. For shared CLI/MCP operations i
 
 For English replies and CLI messages, choose English or pass `--ui-language en`. Use `--locale` separately for SC2 data language. [Language options](wiki/guides/agent-language.en.md)
 
+## Find sources and assess changes with SC2Graph
+
+Open the target map or mod and ask a question. The agent chooses the lookup from the task. Single-field edits and effective values still use the Catalog tools.
+
+| Try asking | What the agent checks |
+|---|---|
+| “Find five official Kerrigan models.” | Logical paths, providers and override order. |
+| “Which buttons and units could this ability change affect?” | References to the object ID, separating direct and indirect effects. |
+| “Who calls this Galaxy function?” | Static callers, source locations and links to editable GUI nodes when available. |
+
+Use the [shared CLI or MCP](wiki/guides/shared-tools.en.md). Run `python tools/sc2-local.py --ui-language en graph --help` to list commands. Galaxy symbols and call chains work independently of the asset index. If an asset query reports a missing index, follow the [SC2Graph guide](wiki/guides/sc2graph.md) to build it. Indexes and previews stay outside the project source.
+
 ## Recent updates
 
 - **Offline GUI generation** now handles more control flow, array initializers, supported struct shapes, threaded actions with parameters and literal Bank preloads. The new read-only scanner identifies the first failure in each declaration across a target map or mod and its active dependencies. [Trigger pipeline (Chinese)](wiki/guides/trigger-pipeline.md)
@@ -191,4 +203,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: d4b485bd0bae799aa6660e272a4a02b2683fb249419817a5d17eae03406eae39 -->
+<!-- translation-source: README.md; sha256: 9c15ced2971c69a58ac83b22910688436a379fe2b28e6341587905ec0e756c9c -->

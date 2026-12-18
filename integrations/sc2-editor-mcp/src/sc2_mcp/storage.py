@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path, PureWindowsPath
 
@@ -72,7 +73,78 @@ def safe_path(root: Path, relative: str) -> Path:
     return target
 
 
-def map_files(root: Path):
+def _inventory_stat(path: Path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise SC2Error("linked_path", "不通过符号链接或目录联接访问工作文件", path=str(path))
+    return info
+
+
+def _inventory_child(path: Path) -> Path:
+    """Check a leaf of a directory already guarded for this inventory pass."""
+    info = _inventory_stat(path)
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise SC2Error("hardlinked_file", "文件含硬链接，请使用独立副本", path=str(path))
+    return path
+
+
+def _inventory_directory(path: Path):
+    # All ancestors must already exist. One lstat per level checks both
+    # junctions and symlinks without probing each Windows path several times.
+    for member in (path, *path.parents):
+        if not stat.S_ISDIR(_inventory_stat(member).st_mode):
+            raise SC2Error("path_collision", "路径的父级被文件占用", path=str(member))
+
+
+def inventory_batches(root: Path, *, check_directory=None, native_paths=False):
+    """Yield sorted directory batches. Readers must check link count on the
+    opened file (Windows directory entries do not supply a usable link count).
+    Consume each batch synchronously before requesting the next directory.
+    Native readers can use scandir's absolute strings without a Path round trip.
+    """
+    check_directory = check_directory or _inventory_directory
+    root = guard_absolute_path(Path(root)).resolve()
+    if not root.is_dir():
+        raise SC2Error("project_missing", "地图组件目录不存在", path=str(root))
+    pending = [(root, '')]
+    while pending:
+        directory, prefix = pending.pop()
+        check_directory(directory)
+        seen, dirs, files = set(), [], []
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    folded = name.casefold()
+                    if folded in EXCLUDED and entry.is_dir(follow_symlinks=False):
+                        continue
+                    if folded in seen:
+                        raise SC2Error("case_collision", "地图目录中存在大小写冲突", path=str(directory))
+                    seen.add(folded)
+                    normalize_relative_path(name)
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise SC2Error("linked_path", "不通过符号链接或目录联接访问工作文件", path=entry.path)
+                    if stat.S_ISDIR(info.st_mode):
+                        dirs.append(name)
+                    elif stat.S_ISREG(info.st_mode):
+                        files.append((prefix + name, entry.path if native_paths else directory / name))
+                    else:
+                        raise SC2Error("unsafe_path", "来源条目不是普通文件", path=entry.path)
+        except OSError as exc:
+            raise SC2Error("snapshot_failed", "不能完整读取地图目录", error=str(exc)) from exc
+        if files:
+            yield sorted(files)
+        check_directory(directory)
+        pending.extend((directory / name, prefix + name + '/') for name in sorted(dirs, reverse=True))
+
+
+def map_files(root: Path, *, inventory=False):
+    if inventory:
+        for batch in inventory_batches(root):
+            for rel, path in batch:
+                yield rel, _inventory_child(path)
+        return
     root = guard_absolute_path(Path(root)).resolve()
     if not root.is_dir():
         raise SC2Error("project_missing", "地图组件目录不存在", path=str(root))

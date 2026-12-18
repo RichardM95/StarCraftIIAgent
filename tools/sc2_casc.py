@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import ctypes as C
+import hashlib
 import json
 import os
 import queue
@@ -11,6 +12,18 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+
+
+BUNDLED_DLL = Path(__file__).resolve().parent / 'vendor' / 'casclib' / 'CascLib.dll'
+BUNDLED_SHA256 = '3b407d62a8e5e60a6ae613f7ae46428715c793adb88ce7e7d39d5fc1eea40088'
+
+
+def native_dll(override: Path | None = None) -> Path:
+    """Use only the pinned native library or a caller-specified replacement."""
+    dll = (override or BUNDLED_DLL).resolve(strict=True)
+    if dll == BUNDLED_DLL.resolve() and hashlib.sha256(dll.read_bytes()).hexdigest() != BUNDLED_SHA256:
+        raise ValueError('Bundled CascLib.dll SHA-256 mismatch')
+    return dll
 
 
 def pe_bits(path: Path) -> int:
@@ -123,6 +136,15 @@ class CascProcess:
     def names(self):
         return self.request('list')['files']
 
+    def asset_batches(self):
+        op = 'assets'
+        while True:
+            rows = self.request(op)['rows']
+            if not rows:
+                break
+            yield rows
+            op = 'assets_next'
+
     def close(self):
         if self.process.poll() is None:
             try:
@@ -145,7 +167,9 @@ class CascProcess:
 
 
 class NativeCasc:
-    def __init__(self, dll, install, encoding):
+    view = None
+
+    def __init__(self, dll, install, encoding, view=None):
         if os.name != 'nt':
             raise ValueError('This CascLib DLL adapter requires Windows')
         self.dll = C.WinDLL(str(dll), use_last_error=True)
@@ -163,6 +187,13 @@ class NativeCasc:
         for name in ('CascFindFirstFile', 'CascFindNextFile'):
             getattr(self.dll, name)  # Probe verifies enumeration exports before opening storage.
         self.handle = C.c_void_p()
+        if view:
+            from sc2_casc_view import LocalView
+            self.view = LocalView(install, Path(view), self.dll, self._decode)
+            install = view
+            info = self.dll.CascGetFileInfo
+            info.argtypes = [C.c_void_p, C.c_uint32, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t)]
+            info.restype = C.c_bool
         path = str(install).encode('mbcs') if encoding == 'ansi' else str(install)
         if not self.dll.CascOpenStorage(path, 0xFFFFFFFF, C.byref(self.handle)):
             raise ValueError(f'CascOpenStorage ({encoding}) failed: {C.get_last_error()}')
@@ -175,7 +206,15 @@ class NativeCasc:
             if C.get_last_error() in {2, 3}:
                 return None
             raise ValueError(f'CascOpenFile {name}: {C.get_last_error()}')
+        return self._decode(handle, name, stage=True)
+
+    def _decode(self, handle, name, stage=False):
         try:
+            if stage and self.view:
+                key, length = C.create_string_buffer(16), C.c_size_t()
+                if not self.dll.CascGetFileInfo(handle, 1, key, 16, C.byref(length)) or length.value != 16:
+                    raise ValueError('CASC file EKey unavailable: ' + name)
+                self.view.stage(key.raw)
             size = C.c_uint64()
             if not self.dll.CascGetFileSize64(handle, C.byref(size)):
                 error = C.get_last_error()
@@ -200,6 +239,9 @@ class NativeCasc:
             self.dll.CascCloseFile(handle)
 
     def names(self):
+        return sorted({name for name, _ in self.entries() if wanted(name)}, key=str.casefold)
+
+    def entries(self):
         class FindData(C.Structure):
             _fields_ = [('name', C.c_char * 260), ('ckey', C.c_ubyte * 16), ('ekey', C.c_ubyte * 16),
                         ('tags', C.c_uint64), ('size', C.c_uint64), ('plain', C.c_char_p),
@@ -209,7 +251,6 @@ class NativeCasc:
         first.argtypes = [C.c_void_p, C.c_char_p, C.POINTER(FindData), C.c_void_p]
         first.restype = C.c_void_p
         next_.argtypes, next_.restype = [C.c_void_p, C.POINTER(FindData)], C.c_bool
-        result = []
         data = FindData()
         handle = first(self.handle, b'*', C.byref(data), None)
         if handle in {None, 0, C.c_void_p(-1).value}:
@@ -217,30 +258,40 @@ class NativeCasc:
         try:
             while True:
                 name = data.name.decode('ascii', errors='strict').replace('\\', '/')
-                if wanted(name):
-                    result.append(name)
+                yield name, data
                 if not next_(handle, C.byref(data)):
                     if C.get_last_error() not in {0, 18}:
                         raise ValueError('CASC enumeration interrupted: ' + str(C.get_last_error()))
                     break
         finally:
             self.dll.CascFindClose(handle)
-        return sorted(set(result), key=str.casefold)
+
+    def assets(self):
+        for name, data in self.entries():
+            key = name.lower()
+            if key.startswith(('mods/', 'campaigns/')) and '.sc2assets/' in key:
+                yield name, data.size if data.size < 2**63 else None, bytes(data.ckey).hex(), data.locale
 
     def close(self):
         self.dll.CascCloseStorage(self.handle)
 
 
-def worker(dll, install, encoding):
+def worker(dll, install, encoding, view=None):
     store = None
+    assets = None
     try:
-        store = NativeCasc(dll, install, encoding)
+        store = NativeCasc(dll, install, encoding, view) if view else NativeCasc(dll, install, encoding)
         print(json.dumps({'ready': True}), flush=True)
         for line in sys.stdin:
             try:
                 request = json.loads(line)
                 if request['op'] == 'list':
                     result = {'files': store.names()}
+                elif request['op'] in ('assets', 'assets_next'):
+                    from itertools import islice
+                    if request['op'] == 'assets':
+                        assets = store.assets()
+                    result = {'rows': list(islice(assets, 2048))}
                 elif request['op'] == 'read':
                     data = store.read(request['name'])
                     result = {'missing': True} if data is None else {'data': base64.b64encode(data).decode('ascii')}
@@ -252,6 +303,8 @@ def worker(dll, install, encoding):
     except Exception as exc:
         print(json.dumps({'error': str(exc)}), flush=True)
     finally:
+        if assets is not None:
+            assets.close()
         if store is not None:
             store.close()
 

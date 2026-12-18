@@ -6,10 +6,44 @@ import json
 from pathlib import Path
 import sys
 import time
+from typing import get_args, get_type_hints
 from .agent_bridge import runtime_base
 from sc2_i18n import UIArgumentParser
 from .dispatch import Dispatcher
 from .errors import SC2Error
+from .operations import create_operations
+
+
+def _activation(value):
+    return json.loads(value) if value.lstrip().startswith('[') else value
+
+
+def _graph_commands(commands):
+    """Expose the shared signatures without opening a project or starting jobs."""
+    graph = commands.add_parser('graph', help='SC2Graph 资源、引用与调用链 / assets, references and calls')
+    actions = graph.add_subparsers(required=True, metavar='ACTION')
+    for name, (fn, _) in create_operations(None).items():
+        if not name.startswith('sc2_graph_'):
+            continue
+        doc = inspect.getdoc(fn)
+        action = actions.add_parser(name.removeprefix('sc2_graph_'), help=doc, description=doc,
+                                    allow_abbrev=False)
+        hints = get_type_hints(fn)
+        fields = inspect.signature(fn).parameters
+        action.set_defaults(operation=name, graph_fields=tuple(fields))
+        for key, field in fields.items():
+            hint = hints[key]
+            types = get_args(hint) or (hint,)
+            options = dict(required=field.default is inspect.Parameter.empty, default=argparse.SUPPRESS)
+            if hint is bool:
+                options['action'] = argparse.BooleanOptionalAction
+            elif key == 'effect_activation':
+                options['type'] = _activation
+            elif dict in types:
+                options['type'] = json.loads
+            elif int in types:
+                options['type'] = int
+            action.add_argument('--' + key.replace('_', '-'), **options)
 
 
 def main(argv=None):
@@ -17,6 +51,7 @@ def main(argv=None):
     parser.add_argument('--state', type=Path, help='Explicit isolated state; otherwise use project runtime routing')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('capabilities')
+    _graph_commands(commands)
     tools = commands.add_parser('tools')
     tools.add_argument('--operation', help='Return only one operation schema')
     tools.add_argument('--names-only', action='store_true')
@@ -44,6 +79,8 @@ def main(argv=None):
             if not isinstance(arguments, dict):
                 raise SC2Error('invalid_request', '参数必须是 JSON 对象')
             operation = 'sc2_capabilities' if args.command == 'capabilities' else args.operation
+            if args.command == 'graph':
+                arguments = {key: vars(args)[key] for key in args.graph_fields if key in vars(args)}
             paths = {key: str(getattr(args,key).resolve()) for key in
                      ('mods_dir','campaigns_dir','official_cache','installation')
                      if args.command == 'call' and getattr(args,key) is not None}

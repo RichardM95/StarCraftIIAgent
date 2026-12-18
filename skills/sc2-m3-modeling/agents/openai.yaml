@@ -1,0 +1,4 @@
+interface:
+  display_name: "SC2 模型制作与验收"
+  short_description: "制作和改造星际争霸 II 模型，核对材质、动画、挂点、拼装及实机表现"
+  default_prompt: "使用 $sc2-m3-modeling 检查单位模型的武器挂点、转向和发射位置。"

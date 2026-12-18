@@ -40,6 +40,18 @@
 
 中文对话与工具提示可显式选择 `--ui-language zh-CN`。SC2 数据语言另外用 `--locale`。 [语言选项](wiki/guides/agent-language.md)
 
+## 用 SC2Graph 查来源和影响范围
+
+打开目标地图或模组后，直接描述要查的对象。智能体按问题选工具，单个字段改值和有效值核对仍走物编工具。
+
+| 你可以这样问 | 智能体会核对什么 |
+|---|---|
+| “找 Kerrigan 的官方模型，列出前五个候选。” | 逻辑路径、资源提供方和覆盖顺序。 |
+| “改这个技能会影响哪些按钮和单位？” | 按对象 ID 查引用，区分直接和间接影响。 |
+| “谁调用了这个 Galaxy 函数？” | 静态调用链和源码位置，能映射时回到可编辑的 GUI 节点。 |
+
+通过 [共享 CLI/MCP](wiki/guides/shared-tools.md) 接入。运行 `python tools/sc2-local.py --ui-language zh-CN graph --help` 查看命令。Galaxy 符号和调用链可独立查询。首次查素材时若提示缺少索引，按 [SC2Graph 指南](wiki/guides/sc2graph.md) 建库。索引和预览保存在项目源码之外。
+
 ## 近期更新
 
 - **GUI 离线生成**扩展了控制流、数组初始化、部分结构体、带参数的线程动作与字面 Bank 预载。新增的只读覆盖扫描可定位目标地图、模组及其活动依赖中各声明的首个失败点。 [触发器工具链](wiki/guides/trigger-pipeline.md)

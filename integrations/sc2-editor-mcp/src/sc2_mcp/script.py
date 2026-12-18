@@ -84,12 +84,16 @@ def _line_of(text: str, offset: int) -> int:
 # lexical guard: blank out comments and strings, keep offsets
 # ---------------------------------------------------------------------------
 
+_MASK_START = re.compile(r'//|/\*|"')
+
+
 def _strip_comments_strings(text: str) -> tuple[str, list[dict]]:
     out = list(text)
     diagnostics: list[dict] = []
     i = 0
     n = len(text)
-    while i < n:
+    while i < n and (opening := _MASK_START.search(text, i)):
+        i = opening.start()
         c = text[i]
         if text.startswith("//", i):
             j = text.find("\n", i)
