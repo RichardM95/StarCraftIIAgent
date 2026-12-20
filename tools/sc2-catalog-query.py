@@ -147,6 +147,8 @@ def refresh_lock(out: Path):
 
 @component_session
 def load_store(args: argparse.Namespace) -> CatalogStore:
+    if hasattr(args, "_snapshot"):
+        return args._snapshot
     from sc2_publication import staged_directory, publish_directory, PublicationRecoveryError
     try:
         context = auto_context(args)
@@ -626,7 +628,7 @@ class JsonCatalogStore(CatalogStore):
         return rows
 
 
-def stale_default_index_input(store: CatalogStore, *, manifest: dict | None = None, verify_hashes: bool = False, allow_incomplete_dependencies: bool = False, official_cache: Path | None = None, allow_partial_official_cache: bool = False, campaigns_dir: Path | None = None) -> Path | None:
+def stale_default_index_input(store: CatalogStore, *, session=None, manifest: dict | None = None, verify_hashes: bool = False, allow_incomplete_dependencies: bool = False, official_cache: Path | None = None, allow_partial_official_cache: bool = False, campaigns_dir: Path | None = None) -> Path | None:
     """Find a changed default-index input, including added or removed files."""
     if not isinstance(store, (SqliteCatalogStore, JsonCatalogStore)):
         return None
@@ -640,6 +642,7 @@ def stale_default_index_input(store: CatalogStore, *, manifest: dict | None = No
         raise ValueError("Recorded index workspace is missing: " + str(workspace))
     primary = Path(selection["primary"]) if selection.get("primary") else None
     mods = []
+    graph = None
     if primary:
         if campaigns_dir is not None and str(resolve_configured_path(ROOT, str(campaigns_dir))) != selection.get("campaigns_dir"):
             return manifest_path(store.path)
@@ -667,8 +670,9 @@ def stale_default_index_input(store: CatalogStore, *, manifest: dict | None = No
                 print(tr('WARNING: PARTIAL current dependency investigation: {p0}', p0="; ".join(state["problems"])), file=sys.stderr)
             mods = [Path(node["path"]) for node in {**graph['nodes'], **graph.get('research_nodes', {})}.values()]
     research = selection.get("official_research", False) or selection.get("allow_partial_official_cache", False)
-    paths = index_inputs(workspace, mods, official_research=research)
-    return changed_input(store.path, paths, verify_hashes=verify_hashes, expected_manifest=manifest)
+    known = session.prepare(store, manifest, mods, verify_hashes, graph) if session is not None else None
+    paths = index_inputs(workspace, mods, official_research=research, known=known)
+    return changed_input(store.path, paths, verify_hashes=verify_hashes, expected_manifest=manifest, known=known)
 
 
 @contextmanager
@@ -727,6 +731,10 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
         raise SystemExit(message)
     if isinstance(store, SqliteCatalogStore):
         try:
+            # Standalone SQLite indexes without an attached official base also
+            # need a single read transaction for every command in a batch.
+            if getattr(args, "_session", None) is not None and not store.conn.in_transaction:
+                store.conn.execute("BEGIN")
             row = store.conn.execute("SELECT value FROM metadata WHERE key='build_id'").fetchone()
             artifact_id = row[0] if row else None
         except sqlite3.Error:
@@ -792,7 +800,8 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
     stale_input = None
     try:
         with query_summaries(args, store):
-            stale_input = stale_default_index_input(store, manifest=manifest, verify_hashes=getattr(args, "verify_input_hashes", False),
+            stale_input = stale_default_index_input(store, session=getattr(args, "_session", None),
+                                                    manifest=manifest, verify_hashes=getattr(args, "verify_input_hashes", False),
                                                     allow_incomplete_dependencies=allow_partial, official_cache=getattr(args, "official_cache", None),
                                                     allow_partial_official_cache=getattr(args, 'allow_partial_official_cache', False),
                                                     campaigns_dir=getattr(args, 'campaigns_dir', None))
@@ -1241,6 +1250,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--locale", choices=("enUS", "zhCN"), help="Desired locale; otherwise reuse indexed locale, or enUS for a new index")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    service = sub.add_parser("serve", help="Read-only JSON Lines session over stdin/stdout")
+    service.add_argument("--verify-input-hashes", action="store_true", default=argparse.SUPPRESS,
+                         help="Require input hashes for every request")
     sub.add_parser("stats")
 
     find = sub.add_parser("find", help="Find graph nodes by substring")
@@ -1302,6 +1314,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "serve":
+        from sc2_graph_session import serve
+        if (args.db or args.graph or args.official_cache or args.campaigns_dir or args.locale
+                or args.allow_stale or args.allow_incomplete_dependencies or args.allow_partial_official_cache):
+            parser.error("serve requires the current default project and complete dependencies")
+        return serve(parser, load_store, dispatch, force_strict=args.verify_input_hashes)
+    return dispatch(args)
+
+
+def dispatch(args):
     commands = {
         "stats": command_stats,
         "find": command_find,

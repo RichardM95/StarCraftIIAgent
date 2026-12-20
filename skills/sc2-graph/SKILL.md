@@ -9,6 +9,8 @@ description: 查素材、谁引用了它、改动影响、官方案例、Galaxy 
 
 Use the connected sc2-editor MCP. After opening a new target, sc2_graph_prepare binds its sources and queues asset and symbol indexing. CLI: `python tools/sc2.py graph prepare --target PATH`. Check the returned job before treating missing references as absent. Read sc2_capabilities and open the explicit map/mod with sc2_project_open (writable=false) once. Reuse its project_id while the target stays unchanged. For direct field changes, inheritance or a known file extraction, go straight to the specialist tool.
 
+For repeated read-only Catalog CLI queries on an indexed project, keep one [graph serve](../../tools/SC2GRAPH.md) process open and send JSON Lines. Batch related commands for a single validated SQLite snapshot. Use strict input hashes for timestamp-preserving edits. On stale evidence refresh through the regular project flow before retrying.
+
 | User intent | First call and follow-up |
 |---|---|
 | 复合任务与风险 | sc2_graph_route combines agent-selected registry IDs with secondary intents. Supply intent=change only for requested edits. Pass shared, conflict or incomplete risks when discovered. Routes never authorize writes. |
