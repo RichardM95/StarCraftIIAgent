@@ -115,6 +115,7 @@ def inspect_range(target, ability, proposed=None):
     data = root / "Base.SC2Data" / "GameData"
     objects = defaultdict(list)
     sources = {}
+    area_sources = {}
     for path in sorted(data.rglob("*.xml")):
         if not path.resolve().is_relative_to(root):
             raise ValueError(f"External XML source: {path}")
@@ -125,6 +126,13 @@ def inspect_range(target, ability, proposed=None):
         for obj in ET.fromstring(raw):
             if obj.get("id"):
                 objects[obj.get("id")].append(obj)
+                if obj.tag in ("CEffectEnumArea", "CValidatorLocationEnumArea"):
+                    kind = "Effect" if obj.tag == "CEffectEnumArea" else "Validator"
+                    areas = obj.findall("AreaArray")
+                    if len(areas) == 1:
+                        area_sources[(kind, obj.get("id"))] = dict(
+                            source_sha256=sources[str(path.relative_to(root))],
+                            normalize=areas[0].get("index") is None)
 
     def one(ident, prefix):
         candidates = [obj for obj in objects.get(ident, ()) if obj.tag.startswith(prefix)]
@@ -212,7 +220,10 @@ def inspect_range(target, ability, proposed=None):
     graph = condition_graph(objects, obj, follow)
     derived = ({"blocked":"unresolved_modifiers"} if unknown else
                derive(root, objects, obj, graph, scenarios, validators, base, desired, sources))
-    return dict(condition_graph=graph, derived=derived,
+    bindings = {kind + ":" + name: area_sources[(kind, name)]
+                for kind, name in [("Effect", effect), *(("Validator", v) for v in validators)]
+                if (kind, name) in area_sources}
+    return dict(condition_graph=graph, derived=derived, area_sources=bindings,
                 change_plan=range_changes(fields, base, desired, scenarios, validators, objects, seen),
                 ability=ability, probe_plan=batches, probe_state="requires_isolated_map",
                 review_scope="validator candidates by matching local radius only",

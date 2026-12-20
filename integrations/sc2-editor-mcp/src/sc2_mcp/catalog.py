@@ -703,8 +703,9 @@ def _trace_rows(catalog,object_id,target,edges,missing,trace_warnings,direct=Fal
     visited = {(catalog, object_id)}
     pending = [(catalog, object_id)]
     adjacency: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for edge in edges:
-        adjacency[(edge["from"]["catalog"], edge["from"]["object_id"])].append(edge)
+    if not direct:
+        for edge in edges:
+            adjacency[(edge["from"]["catalog"], edge["from"]["object_id"])].append(edge)
     while pending and not direct:
         item = pending.pop()
         for edge in adjacency[item]:

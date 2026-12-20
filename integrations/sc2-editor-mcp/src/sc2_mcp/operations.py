@@ -235,16 +235,26 @@ def create_operations(service):
         """Inspect local ability ranges and predict isolated upgrade multipliers."""
         from sc2_mechanism import inspect_range
         from .gameplay_probe import prepare_gameplay_probe
-        context = service.prepare_dependencies(project_id) if proposed is not None else None
-        result = inspect_range(service.record(project_id)[1], ability, proposed)
-        if context is not None:
+        record, root = service.record(project_id)
+        if proposed is not None:
+            # Like effective reference queries, verify once after the complete read.
+            from .graph_reuse import official_summaries
+            with official_summaries(service.state):
+                context = service._prepare_context(record, defer_final_check=True)
+            from .script_references import mechanism_inputs
+            result = mechanism_inputs(service.state, context, root, ability, proposed)
+        else:
+            result = inspect_range(root, ability)
+        if proposed is not None:
             from .reference_index import validator_usages
             plan = result["change_plan"]
             plan["source_context_id"] = context["source_context_id"]
             plan["dependencies_complete"] = context["complete"]
             from sc2_decision import decide
             names = {key for row in plan["validator_review"] for key in row["upstream"]}
-            usages = validator_usages(service, project_id, context, sorted(names))
+            implicit = [b["validator"] for b in result["derived"].get("branches", []) if b["slot"] is None]
+            usages = validator_usages(service, project_id, context, sorted(names), implicit=implicit, graph_scan=True)
+            service.save_source_context(project_id, context)
             decide(result, usages, context["complete"])
         if probe_globals is not None:
             if not result["probe_plan"] or len(set(probe_globals.values())) != 2:

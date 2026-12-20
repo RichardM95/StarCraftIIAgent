@@ -137,10 +137,11 @@ class _Planner:
             if path not in library.files:
                 library.files.append(path)
             document = ET.fromstring(self.changes[path])
+            digest = hashlib.sha256(self.changes[path]).hexdigest()
             for child in document:
                 if _type_catalog(child.tag):
                     key = (path, child.tag, child.get("id"))
-                    replacements.setdefault(key, []).append(_Patch(child, path, self.root, self.root_layer, hashlib.sha256(self.changes[path]).hexdigest()))
+                    replacements.setdefault(key, []).append(_Patch(child, path, self.root, self.root_layer, digest))
         consumed = defaultdict(int)
         # Keep each original object's true include/patch order. Grouping the
         # original patches by file would reorder inline includes in Catalogs.
@@ -253,6 +254,73 @@ class _Planner:
         effective["_array_slots"] = {f"{name}[{node.index}]": node.removed for node in tree.children if node.tag == name}
         return name, index, effective
 
+    def set_area_radius(self, kind, identifier, operation):
+        """Only normalize a proven local singleton. No relaxation of generic array edits."""
+        from decimal import Decimal, InvalidOperation
+        from copy import copy
+        from collections import ChainMap
+
+        field = "AreaArray[0].Radius"
+        key = kind, identifier
+        tag = {"Validator": "CValidatorLocationEnumArea", "Effect": "CEffectEnumArea"}.get(kind)
+        patches = self.original.objects.get(key, ())
+        expected = operation.get("expected")
+        value = _value(operation.get("value"))
+        try:
+            radius = Decimal(value)
+            if not radius.is_finite() or not 0 <= radius <= 100000:
+                raise InvalidOperation
+        except InvalidOperation:
+            raise SC2Error("invalid_catalog_value", "范围必须是有限的非负数")
+        if (not tag or operation.get("field_path") != field or not isinstance(expected, str)
+                or len(patches) != 1 or patches[0].root != self.root or patches[0].node.tag != tag
+                or any(p.node.get("parent") or p.node.find("AreaArray") is not None
+                       for p in self.original.defaults.get(tag, ()))):
+            raise SC2Error("catalog_structure_unknown", "范围来源或默认数组不唯一")
+        patch = patches[0]
+        path = patch.file
+        if not path.resolve().is_relative_to((self.root / "Base.SC2Data").resolve()):
+            raise SC2Error("catalog_patch_locale_unsupported", "仅支持本地基础层")
+        if operation.get("source_sha256") != patch.sha256:
+            raise SC2Error("catalog_source_changed", "范围声明与计划指纹不符")
+        raw = self.read(path)
+        obj = _find_object(raw, tag, identifier)
+        slots = [c for c in obj.children if c.tag == "AreaArray"]
+        if (len(slots) != 1 or "parent" in obj.attributes or "removed" in obj.attributes
+                or "removed" in slots[0].attributes or slots[0].attributes.get("index", "0") != "0"):
+            raise SC2Error("ambiguous_unindexed_array", "不能证明唯一的本地第零项")
+        area = slots[0]
+        children = [c for c in area.children if c.tag == "Radius"]
+        if len(children) + int("Radius" in area.attributes) != 1:
+            raise SC2Error("ambiguous_catalog_field", "半径必须唯一且显式声明")
+        implicit = "index" not in area.attributes
+        if operation.get("normalize") is not implicit:
+            raise SC2Error("catalog_source_changed", "数组索引形状与计划不一致")
+
+        def fields(data):
+            # Re-evaluate in the same defaults, replacing only this exact declaration.
+            span = _find_object(data, tag, identifier)
+            node = ET.fromstring(data[span.start:span.end])
+            model = copy(self.original)
+            replacement = _Patch(node, path, self.root, patch.layer, patch.sha256, patch.sequence)
+            model.objects = ChainMap({key: [replacement]}, self.original.objects)
+            result = model.inspect(*key, reference_only=True)
+            return {k: v["value"] for k, v in result["fields"].items()}
+
+        before = fields(raw)
+        if before.get(field) != expected:
+            raise SC2Error("catalog_expected_mismatch", "有效范围与计划不符")
+        if implicit:
+            offset = area.start + len(b"<AreaArray")
+            raw = raw[:offset] + b' index="0"' + raw[offset:]
+            if fields(raw) != before:
+                raise SC2Error("catalog_structure_unknown", "显式索引改变了有效字段")
+        write_field = "AreaArray[0].@Radius" if "Radius" in area.attributes else field
+        result = _set(raw, _find_object(raw, tag, identifier), write_field, value)
+        if fields(result) != {**before, field: value}:
+            raise SC2Error("catalog_patch_shadowed", "范围以外的有效字段发生变化")
+        self.save(path, result)
+
     def apply(self, operation):
         if not isinstance(operation, dict):
             raise SC2Error("invalid_catalog_operation", "每项操作需要对象参数")
@@ -263,6 +331,8 @@ class _Planner:
         kind, identifier = _catalog_name(raw_kind), operation.get("object_id")
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier):
             raise SC2Error("invalid_catalog_id", "对象 ID 格式不受支持")
+        if action == "set_area_radius":
+            return self.set_area_radius(kind, identifier, operation)
         if action not in {"set", "append", "remove", "restore", "create", "clone"}:
             raise SC2Error("unsupported_catalog_operation", "未知 Catalog 结构操作", operation=action)
         if action == "clone":
