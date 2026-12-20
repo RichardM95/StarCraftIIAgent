@@ -15,6 +15,18 @@
 
 ---
 
+## 环境恢复
+
+Windows x64 使用 Python 3.12、Node.js 22 以上和 pnpm。全新安装需要可访问的包源。先运行 `python tools/sc2.py env --json --ui-language zh-CN` 检查，再用 `python tools/sc2.py env --repair --ui-language zh-CN` 恢复。解释器未被发现时可指定 `--python`、`--node`、`--pnpm`。系统 Python 缺少 lxml 时可直接用 `integrations/sc2-editor-mcp/.venv/Scripts/python.exe` 运行验证工具。
+
+常规 `python tools/sc2.py start --ui-language zh-CN` 和 `graph prepare` 默认检查、按需安装锁定依赖并编译前端。轻量路由、`--route-only` 和普通查询不会自动安装。设置 `SC2_AGENT_AUTO_REPAIR=0` 可关闭自动恢复。离线时使用 `--offline --wheelhouse <目录>`，或设置 `SC2_AGENT_OFFLINE=1` 及 `SC2_AGENT_WHEELHOUSE`。准备全部锁定的 Windows x64 Python 3.12 轮包和对应 pnpm 缓存，含包元数据。环境工具只使用本机已有的解释器和包管理器。
+
+已配置项目会按本机游戏构建查找官方缓存。未选项目时可加 `--target "<主模组目录>" --mods-dir "<Mods目录>"`。自检验证已有缓存，修复仅在目标缓存目录缺失时从本机 CASC 生成，保存在工作区旁的 `<工作区名>-data/reference/casc/`。发现已有缓存损坏时保留现场并报告。
+
+迁移时保留源码与锁文件，虚拟环境与前端产物可在目标机重新生成。修复前的生成目录保留在 `.runtime/recovery/`，替换失败时回退。缺失的原生 DLL 从本仓库 HEAD 按固定摘要恢复，已存在但摘要不符的文件需要人工核对。ZIP 缺文件时重新获取完整源码。
+
+`ok` 表示必需工具可用。另看 `project`、`registration`、`managed_casc` 和 `host_xsd`。项目未选时按下方流程初始化。不自动改写项目、全局配置或安装游戏。需要切换注册工作区时先运行 `python tools/sc2-integration.py --ui-language zh-CN stage-registration` 审阅差异。
+
 ## ⚡ 快速开始清单
 
 源码 ZIP 或 Git 克隆提供通用技能、工具和参考资料。安装 Python 3.12 后，从仓库根目录运行 `python tools/check-source-download.py --ui-language zh-CN`。基础自检使用随附的只读样本，随后可按需初始化你自己的项目。项目配置、虚拟环境、凭据和运行记录由各用户在本机建立。

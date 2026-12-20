@@ -28,7 +28,10 @@ if __name__ == "__main__":
     parser.add_argument("--target", type=Path, required=True)
     parser.add_argument("--ui-language", choices=["zh-CN","en"])
     try:
-        result = prepare(parser.parse_args().target)
+        target = parser.parse_args().target
+        from sc2_environment import ensure_start
+        ensure_start()
+        result = prepare(target)
     except (OSError, RuntimeError, ValueError) as exc:
         result = {"ok": False, "error": {"message": str(exc)}}
     print(json.dumps(result, ensure_ascii=False))

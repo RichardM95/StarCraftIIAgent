@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,32 +46,9 @@ def configure(args):
 
 
 def install(args):
-    if sys.version_info < (3, 12):
-        raise ValueError('Python 3.12 or newer is required')
-    env = {**os.environ, 'PYTHONUTF8': '1', 'PIP_DISABLE_PIP_VERSION_CHECK': '1'}
-    uv = shutil.which('uv')
-    for name in ('sc2-editor-mcp',):
-        root = WORKSPACE / 'integrations' / name
-        python = package_python(name)
-        if not python.exists():
-            subprocess.run([sys.executable, '-m', 'venv', str(root / '.venv')], env=env, check=True)
-        pip = [uv, 'pip', 'install', '--python', str(python)] if uv else [str(python), '-m', 'pip', 'install']
-        if args.index_url:
-            pip += ['--index-url', args.index_url]
-        if args.wheelhouse:
-            pip += ['--find-links', str(Path(args.wheelhouse).resolve())]
-        if args.offline:
-            pip += ['--offline'] if uv else ['--no-index']
-            subprocess.run([*pip, '-r', str(root / 'requirements.agent.lock')], env=env, check=True)
-        builds = WORKSPACE / 'temp/integration-editable-builds' / name
-        builds.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(python), '-X', 'utf8', '-c',
-            'import setuptools.build_meta as b,sys; b.build_editable(sys.argv[1])', str(builds)],
-            cwd=root, env=env, check=True)
-        wheels = list(builds.glob('*.whl'))
-        if len(wheels) != 1:
-            raise ValueError('Expected one editable wheel; inspect ' + str(builds))
-        subprocess.run([*pip, '--no-deps', str(wheels[0])], env=env, check=True)
+    from sc2_environment import ensure_python, local, STATE
+    with process_lock(local(STATE / "environment.lock"), timeout=120):
+        ensure_python(args)
     return {'installed': True, 'runtimes': [str(package_python('sc2-editor-mcp'))]}
 
 
@@ -211,6 +187,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     installer = commands.add_parser('install')
     installer.add_argument('--index-url')
+    installer.add_argument('--python', default=os.getenv('SC2_AGENT_PYTHON'))
     installer.add_argument('--wheelhouse', type=Path)
     installer.add_argument('--offline', action='store_true')
     commands.add_parser('configure')

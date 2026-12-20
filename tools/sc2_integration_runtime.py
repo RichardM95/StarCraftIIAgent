@@ -86,9 +86,28 @@ def run_module(package, module, arguments):
     return subprocess.call(runtime_command(package, module, arguments), env=env)
 
 
+def venv_base(environment):
+    # Resolve the actual interpreter paired with this venv, even when a
+    # different checkout was the last one registered with the desktop host.
+    try:
+        for line in (environment / 'pyvenv.cfg').read_text(encoding='utf-8-sig').splitlines():
+            key, _, value = line.partition('=')
+            if key.strip() == 'home':
+                python = Path(value.strip()) / 'python.exe'
+                if python.is_absolute() and python.is_file():
+                    return str(python)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def runtime_command(package, module, arguments):
-    python = user_config().get('base_python', getattr(sys, '_base_executable', sys.executable))
     environment = WORKSPACE / 'integrations' / package / '.venv'
+    python = venv_base(environment)
+    if not python:
+        python = user_config().get('base_python') or getattr(sys, '_base_executable', sys.executable)
+        if not Path(python).is_file():
+            python = getattr(sys, '_base_executable', sys.executable)
     return [str(python), '-E', '-S', '-X', 'utf8', str(WORKSPACE / 'tools/sc2_integration_bootstrap.py'),
             '--environment', str(environment), '-m', module, *arguments]
 

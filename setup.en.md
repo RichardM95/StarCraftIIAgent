@@ -1,9 +1,21 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: bb0cc0dae8e684e46c65dd5aaa8108a8ade557c2f37b0d75fe744930f50e4dcf -->
+<!-- translation-source: setup.md; sha256: 2c64a5b30acaa678a3dc3675cc868e819a550f374292e9ad7504134739f7bded -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
+
+## Environment recovery
+
+Use Windows x64, Python 3.12, Node.js 22+ and pnpm. The first install needs package sources. Inspect with `python tools/sc2.py env --json --ui-language en` and restore with `python tools/sc2.py env --repair --ui-language en`. Override discovery with `--python`, `--node` and `--pnpm`. If the host lacks lxml, run validation through `integrations/sc2-editor-mcp/.venv/Scripts/python.exe`.
+
+Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and build the frontend as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels and the matching pnpm cache including package metadata. Supply interpreters and package managers locally.
+
+Configured projects use the matching local game build. Without a selection pass `--target "<primary mod>" --mods-dir "<Mods directory>"`. Inspection verifies the existing snapshot. Repair builds missing snapshots from local CASC under the sibling `<workspace>-data/reference/casc/` directory. Damaged existing snapshots are preserved and reported.
+
+Move source and lockfiles. Rebuild generated environments on the destination machine. Previous generated directories stay under `.runtime/recovery/` and failed replacement rolls back. Missing native DLLs can be restored from the local Git HEAD after digest verification. Inspect mismatched binaries manually. Obtain a complete archive if a ZIP lacks files.
+
+`ok` covers required tools. Check `project`, `registration`, `managed_casc` and `host_xsd` separately. Select a project as described below. Recovery leaves projects and global configuration untouched and does not install the game. To switch registrations, review `python tools/sc2-integration.py --ui-language en stage-registration` first.
 
 ## Quick-start checklist
 

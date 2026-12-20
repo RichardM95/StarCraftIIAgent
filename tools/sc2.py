@@ -39,7 +39,7 @@ COMMANDS = {
     "terrain": "sc2-terrain.py", "migrate": "sc2-migrate.py",
     "strings": "audit-gamestrings-anchors.py", "cards": "audit-actor-and-card-integrity.py",
     "tests": "test-suite.py", "init": "init-project.py", "deploy": "deploy-mod.py",
-    "integration": "sc2-integration.py",
+    "integration": "sc2-integration.py", "env": "sc2_environment.py",
 }
 
 
@@ -197,6 +197,12 @@ def inspect(args):
             if args.route_only:
                 return [dict(route=plan, checks=plan["suggestions"])], []
         info = diag.location(ROOT)
+        if (command == "start" and (not plan or plan["prepare_graph"])
+                and (info.get("source") or not info["ready"])):
+            from sc2_environment import ensure_start
+            restored = ensure_start()
+            if restored and not info["ready"] and not (ROOT / "agent-config.json").exists():
+                return [dict(environment="ready", project="unselected", route=plan)], ["No project selected"]
         problems = [] if info["ready"] else ["source unavailable"]
         if plan:
             info.update(route=plan, checks=plan["suggestions"])

@@ -6,6 +6,7 @@ site-packages preserves dependency isolation without that redirector process.
 """
 from __future__ import annotations
 import argparse
+import os
 from pathlib import Path
 import runpy
 import site
@@ -24,6 +25,11 @@ def main():
     if not packages.is_dir():
         raise ValueError('Isolated packages are missing: ' + str(packages))
     sys.prefix = sys.exec_prefix = str(environment)
+    # Prefer the checkout owning this launcher over a stale editable install.
+    source = environment.parent / 'src'
+    if (source / 'sc2_mcp/__init__.py').is_file():
+        sys.path.insert(0, str(source))
+        os.environ["SC2_AGENT_WORKSPACE"] = str(environment.parents[2])
     site.addsitedir(str(packages))
     sys.argv = [args.module, *remaining]
     runpy.run_module(args.module, run_name='__main__', alter_sys=True)
