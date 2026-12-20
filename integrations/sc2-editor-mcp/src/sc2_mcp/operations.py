@@ -225,29 +225,28 @@ def create_operations(service):
         """Inspect local ability ranges and predict isolated upgrade multipliers."""
         from sc2_mechanism import inspect_range
         from .gameplay_probe import prepare_gameplay_probe
+        context = service.prepare_dependencies(project_id) if proposed is not None else None
         result = inspect_range(service.record(project_id)[1], ability, proposed)
-        if proposed is not None:
-            from .reference_index import query
-            context = service.prepare_dependencies(project_id)
+        if context is not None:
+            from .reference_index import validator_usages
             plan = result["change_plan"]
             plan["source_context_id"] = context["source_context_id"]
             plan["dependencies_complete"] = context["complete"]
+            usages = validator_usages(service, project_id, context,
+                                      [row["validator"] for row in plan["validator_review"]])
             for row in plan["validator_review"]:
-                try:
-                    trace = query(service, project_id, "Validator", row["validator"],
-                                  context["source_context_id"], "direct")
-                except SC2Error as exc:
-                    if exc.code in ("source_context_stale", "source_changed"):
-                        raise
+                trace = usages[row["validator"]]
+                if "error" in trace:
                     row["status"] = "unknown"
-                    row["error"] = exc.code
+                    row["error"] = trace["error"]
                     continue
                 row["incoming"] = trace["incoming"]
                 if len({(edge["from"]["catalog"], edge["from"]["object_id"])
                         for edge in trace["incoming"]}) > 1:
                     row["status"] = "shared"
-                elif not context["complete"] or trace["warnings"]:
-                    row["status"] = "unknown"
+                elif row["status"] != "shared":
+                    uncertain = not context["complete"] or trace["warnings"] or not trace["incoming"]
+                    row["status"] = "unknown" if uncertain else "review_branch"
         if probe_globals is not None:
             if not result["probe_plan"] or len(set(probe_globals.values())) != 2:
                 raise SC2Error("invalid_gameplay_probe", "Require a range case and two distinct GUI observations")
@@ -834,7 +833,13 @@ def create_operations(service):
                     execute(service, project_id, "build", source_context_id=generation, cancel=cancel)
                 execute(service, project_id, "symbols", query="", limit=1,
                         source_context_id=generation, cancel=cancel)
-                return dict(project_id=project_id, source_context_id=generation, core_ready=core_ready or current.get("storage") == "unified")
+                core_ready = core_ready or current.get("storage") == "unified"
+                references = "standalone"
+                if core_ready:
+                    from .reference_index import warm_references
+                    references = warm_references(service, project_id, context, cancel)
+                return dict(project_id=project_id, source_context_id=generation,
+                            core_ready=core_ready, effective_references=references)
 
         from .storage import file_lock, write_json
         import json

@@ -23,7 +23,7 @@
 
 智能体先根据目标从 `integrations/CAPABILITIES.json` 选择任务 ID，再用 `sc2_graph_route` 或 `python tools/sc2.py start --task icon --task references --intent change --risk shared --json` 核对。可重复传入任务和风险，查询中的其他意图也会保留。命中共享引用、依赖冲突或证据不足时扩展分析。路由结果没有写入权限。项目身份和可写范围由实际写入操作核对，来源版本不一致先重新生成候选。
 
-`doctor --scope project` 显示声明库的构建版本、官方绑定数和分区。分区存在只代表曾经建立，使用前还要核对当前来源上下文。不要把部分依赖下的空查询解读成独占使用。三层影响查询达到 10000 条时检查 `traversal_limit_reached`，缩小方向和组件范围后复查。
+`doctor --scope project` 显示声明库的构建版本、官方绑定数和分区。完整项目在素材和符号就绪后后台补全有效引用，项目有效引用数据页最多使用 511 MiB，另预留回滚空间。分区存在只代表曾经建立，使用前还要核对当前来源上下文。不要把部分依赖下的空查询解读成独占使用。三层影响查询达到 10000 条时检查 `traversal_limit_reached`，缩小方向和组件范围后复查。
 
 ## 范围验证
 

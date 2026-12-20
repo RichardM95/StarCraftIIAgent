@@ -6,7 +6,7 @@
 
 **本文件是工作区规则入口。** 需要项目路径时读取 `agent-config.json`；需要领域文档时从 [wiki/index.md](wiki/index.md) 路由，仅在路由器未覆盖时打开 [wiki/catalog.md](wiki/catalog.md)。[README.md](README.md) 是面向人类的概述，[wiki/reference/editor-guide.md](wiki/reference/editor-guide.md) 是 SC2 Editor 工作流笔记。
 
-先按[能力注册表](integrations/CAPABILITIES.json)拆分任务，区分游戏技能与智能体技能。按需直达工作流和专题，合并重复检查。查询只读。明确的修改任务自动完成范围内必要的联动修改、验证和修复。涉及其他玩法、公共系统、重大设计变化或不可逆操作时，说明影响和选项，确认后再扩大范围。
+先按[能力注册表](integrations/CAPABILITIES.json)拆分任务，区分游戏技能与智能体技能。复合任务把识别出的任务 ID 和风险传给 `sc2_graph_route` 或 [CLI 路由](tools/SC2GRAPH.md#路由与校验)，按返回的工作流与检查项执行。按需直达工作流和专题，合并重复检查。查询只读。明确的修改任务自动完成范围内必要的联动修改、验证和修复。涉及其他玩法、公共系统、重大设计变化或不可逆操作时，说明影响和选项，确认后再扩大范围。
 
 ## 使用语言
 

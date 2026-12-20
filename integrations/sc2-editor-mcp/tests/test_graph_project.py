@@ -76,3 +76,45 @@ def test_alias_pagination_equivalence():
         index_aliases(db)
         assert page() == previous
         assert previous["total"] == 2 and previous["items"][0]["target"] == "next"
+
+
+def test_validator_usages_cold_and_cached(tmp_path, monkeypatch):
+    from sc2_mcp.service import Service
+    root = tmp_path / "Abilities.SC2Map"
+    data = root / "Base.SC2Data/GameData"
+    data.mkdir(parents=True)
+    (root / "DocumentInfo").write_text("<DocInfo/>")
+    (data / "ValidatorData.xml").write_text("""<Catalog>
+        <CValidatorCombine id="Test"><CombineArray value="Near"/><CombineArray value="Far"/></CValidatorCombine>
+        <CValidatorLocationEnumArea id="Near"/>
+        <CValidatorLocationEnumArea id="Far"/>
+        </Catalog>""")
+    service = Service(tmp_path/"state")
+    try:
+        pid = service.projects.open(str(root))["project_id"]
+        ctx = service.prepare_dependencies(pid)
+        identifiers = ["Near", "Far"]
+        with monkeypatch.context() as simulated:
+            simulated.setattr(reference_index, "assert_source_context_current", lambda _: None)
+            incomplete = reference_index.validator_usages(service, pid, dict(ctx, complete=False), identifiers)
+            assert incomplete["Near"]["error"] == "incomplete_dependencies"
+        cold = reference_index.validator_usages(service, pid, ctx, identifiers)
+        assert cold["Near"]["incoming"][0]["from"]["object_id"] == "Test"
+        from threading import Event
+        stop = Event()
+        stop.set()
+        with pytest.raises(SC2Error) as caught:
+            reference_index.warm_references(service, pid, ctx, stop)
+        assert caught.value.code == "cancelled"
+        assert reference_index.warm_references(service, pid, ctx) == "refreshed"
+        assert reference_index.warm_references(service, pid, ctx) == "hit"
+        monkeypatch.setattr(service, "_query_library", lambda *_: pytest.fail("cache miss"))
+        warm = reference_index.validator_usages(service, pid, ctx, identifiers)
+        assert [x["from"] for x in warm["Far"]["incoming"]] == [x["from"] for x in cold["Far"]["incoming"]]
+        def stale(_):
+            raise SC2Error("source_context_stale", "changed")
+        monkeypatch.setattr(reference_index, "assert_source_context_current", stale)
+        with pytest.raises(SC2Error, match="changed"):
+            reference_index.validator_usages(service, pid, ctx, identifiers)
+    finally:
+        service.jobs.shutdown()

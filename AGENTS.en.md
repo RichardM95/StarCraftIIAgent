@@ -1,13 +1,13 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: eb02d6fffef842494456f7240ded120a5103dd96ce78c0c411f418a7c9098b78 -->
+<!-- translation-source: AGENTS.md; sha256: 1404af7c4a57b946f9d95989795562d444112994ab021058f52ecacdedc10620 -->
 
 **Author: 扯蛋虾米.** Unified attribution: [AUTHORS](AUTHORS.en.md).
 
 **AGENTS.md is the authoritative workspace rule entry.** Read `agent-config.json` when project paths matter; route domain reading through [wiki/index](wiki/index.en.md), opening [wiki/catalog](wiki/catalog.en.md) only if needed. [README](README.en.md) is the human overview; [wiki/reference/editor-guide.md](wiki/reference/editor-guide.md) contains Editor workflow notes (Chinese original).
 
-Split mixed requests using the [capability registry](integrations/CAPABILITIES.json). Distinguish game abilities from agent skills. Load workflows and topics on demand. Queries are read-only. For explicit edits, handle necessary in-scope changes, checks and fixes. Confirm before expanding to other gameplay, shared systems, major design changes or irreversible operations.
+Split mixed requests using the [capability registry](integrations/CAPABILITIES.json). Distinguish game abilities from agent skills. For mixed requests pass task IDs and risks to `sc2_graph_route` or the [CLI router](tools/SC2GRAPH.md) and use the returned workflows and checks. Load workflows and topics on demand. Queries are read-only. For explicit edits, handle necessary in-scope changes, checks and fixes. Confirm before expanding to other gameplay, shared systems, major design changes or irreversible operations.
 
 ## User language
 

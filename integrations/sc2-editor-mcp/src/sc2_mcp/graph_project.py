@@ -21,11 +21,18 @@ def core(runtime, root):
         primary = (manifest.get("selection") or {}).get("primary")
         if not primary or Path(primary).resolve() != root.resolve():
             return None
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        # SQLite must be able to replay a hot rollback journal after interruption.
+        # Never create a new file or remove a journal manually.
+        journal = path.with_name(path.name + "-journal")
+        mode = "ro"
+        if journal.is_file():
+            guard_absolute_path(journal)
+            mode = "rw"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=30)) as db:
             version = db.execute("SELECT value FROM metadata WHERE key='build_id'").fetchone()
         if not version or version[0] != manifest.get("build_id"):
             return None
-    except (ValueError, OSError, sqlite3.Error):
+    except (ValueError, OSError):
         return None
     return path
 
