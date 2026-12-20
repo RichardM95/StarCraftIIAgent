@@ -22,6 +22,23 @@ sys.path.insert(0, str(TOOLS))
 from sc2_catalog_inputs import manifest_path
 
 
+class BuildMarkerTests(unittest.TestCase):
+    def test_launcher_touch_preserves_index_but_same_size_build_change_does_not(self):
+        from sc2_catalog_inputs import changed_input, inventory, save_manifest
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp).resolve() / ".build.info"
+            index = marker.with_name("catalog.sqlite")
+            marker.write_bytes(b"build-one")
+            stamp = marker.stat().st_mtime_ns
+            save_manifest(index, inventory([marker]))
+            os.utime(marker, ns=(stamp, stamp + 2000000000))
+            self.assertIsNone(changed_input(index, [marker]))
+            self.assertIsNone(changed_input(index, [marker], verify_hashes=True))
+            marker.write_bytes(b"build-two")
+            os.utime(marker, ns=(stamp, stamp))
+            self.assertEqual(changed_input(index, [marker]), marker)
+
+
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, TOOLS / filename)
     module = importlib.util.module_from_spec(spec)

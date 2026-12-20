@@ -31,22 +31,28 @@ class NumericTests(unittest.TestCase):
 
     def test_owners(self):
         def edge(kind, name):
-            return {"from":dict(catalog=kind,object_id=name)}
-        for status in ("exclusive","shared","incomplete","cycle","warnings","slot"):
+            return {"from":dict(catalog=kind,object_id=name), "confidence":"typed_field"}
+        for status in ("exclusive","shared","incomplete","cycle","warnings","slot","proven","untyped","missing"):
             traces = {"V":dict(incoming=[edge("Validator","P")]),
                       "P":dict(incoming=[edge("Abil","A")])}
             if status == "shared":
                 traces["P"]["incoming"].append(edge("Abil","B"))
+            if status == "untyped":
+                traces["P"]["incoming"][0]["confidence"] = "exact_id_candidate"
+            if status == "proven":
+                traces["V"]["slot_evidence"] = dict(index="0",radius="10")
+            if status == "missing":
+                traces["P"]["missing"] = ["unresolved"]
             if status == "cycle":
                 traces["P"]["incoming"].append(edge("Validator","V"))
             if status == "warnings":
                 traces["P"]["warnings"] = ["missing"]
             row = dict(validator="V",current=["10"],consumers=[("CAbilEffectInstant","A")])
             plan = dict(operations=[],validator_review=[row])
-            branch = dict(validator="V",slot=None if status=="slot" else "0",radius="12")
+            branch = dict(validator="V",slot=None if status in ("slot","proven") else "0",radius="12")
             decide(dict(ability="A",change_plan=plan,derived=dict(branches=[branch])),
                    traces,status!="incomplete")
-            self.assertEqual(row["decision"],dict(exclusive="include",shared="confirm").get(status,"hold"))
+            self.assertEqual(row["decision"],dict(exclusive="include",shared="confirm",proven="normalize_first").get(status,"hold"))
             self.assertEqual(bool(plan["operations"]),status=="exclusive")
 
     def test_substrings(self):

@@ -164,14 +164,19 @@ def changed_input(
             return Path(key)
         try:
             stat = item.stat()
-            if stat.st_size != previous.get("size") or stat.st_mtime_ns != previous.get("mtime_ns"):
+            if stat.st_size != previous.get("size"):
+                return item
+            # The launcher touches this small installation marker even when
+            # the selected build is unchanged. Verify bytes on every lookup.
+            build_marker = item.name.casefold() == ".build.info"
+            if not build_marker and stat.st_mtime_ns != previous.get("mtime_ns"):
                 return item
             if archive_of(item):
                 current_archive = source_for(item).sha256
                 recorded_archive = (previous.get('source') or {}).get('archive_sha256') if Path(item) != archive_of(item) else previous.get('sha256')
                 if recorded_archive != current_archive:
                     return item
-            if verify_hashes and file_digest(item) != previous.get("sha256"):
+            if (verify_hashes or build_marker) and file_digest(item) != previous.get("sha256"):
                 return item
         except OSError:
             return item

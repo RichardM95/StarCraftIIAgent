@@ -394,14 +394,18 @@ def build(db, lib, ctx, old, timings, cancel=None):
     return len(changed)
 
 
-def indexed_trace(db, key, global_warnings, direct, fingerprints):
+def indexed_trace(db, key, global_warnings, direct, fingerprints, *, decoded=None):
     def bind_source(record):
         if "sha256" in record and "file" in record:
             record["sha256"] = fingerprints[record["file"]]
         return record
 
     def decode(blob):
-        return json.loads(zlib.decompress(blob), object_hook=bind_source)
+        if decoded is None:
+            return json.loads(zlib.decompress(blob), object_hook=bind_source)
+        if blob not in decoded:
+            decoded[blob] = json.loads(zlib.decompress(blob), object_hook=bind_source)
+        return decoded[blob]
 
     origin = encode(key)
     stored = db.execute("select data from owner where id=?", (origin,)).fetchone()
@@ -619,7 +623,7 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         "dependencies_complete": ctx["complete"],
     }
 
-def validator_usages(service, project_id, ctx, identifiers):
+def validator_usages(service, project_id, ctx, identifiers, *, implicit=(), graph_scan=False):
     """Resolve a group of direct references against one verified generation."""
     from .agent_bridge import runtime_location
     from .graph_project import core
@@ -642,9 +646,11 @@ def validator_usages(service, project_id, ctx, identifiers):
                         # Follow indirect owners in this same read snapshot, including
                         # validator parents defined outside the local ability tree.
                         pending = set(keys)
+                        # Shared ancestors occur as both target and source in this snapshot.
+                        decoded = {}
                         for key in keys:
                             try:
-                                trace = indexed_trace(db, key, warnings, True, ctx["fingerprints"])
+                                trace = indexed_trace(db, key, warnings, True, ctx["fingerprints"], decoded=decoded)
                                 results[key[1]] = trace
                                 for edge in trace["incoming"]:
                                     src = edge["from"]
@@ -654,6 +660,9 @@ def validator_usages(service, project_id, ctx, identifiers):
                                         keys.append(parent)
                             except SC2Error as exc:
                                 results[key[1]] = {"error":exc.code}
+                        from .validator_evidence import annotate, implicit_slots
+                        slots = implicit_slots(db, ctx, root, set(implicit))
+                        annotate(results, warnings, ctx, slots)
                         return results
         if not ctx["complete"]:
             return {name: {"error":"incomplete_dependencies"} for _,name in keys}
@@ -670,6 +679,13 @@ def validator_usages(service, project_id, ctx, identifiers):
                 results[key[1]] = _trace_rows(*key, lib.inspect(*key), *rows, direct=True)
             except SC2Error as exc:
                 results[key[1]] = {"error":exc.code}
+        from .validator_evidence import annotate, library_slots
+        slots = library_slots(lib, ctx, root, implicit)
+        annotate(results, lib.warnings, ctx, slots)
         return results
     finally:
-        assert_source_context_current(ctx)
+        if graph_scan:
+            from .graph_changes import verify
+            verify(ctx, service.state, project_id)
+        else:
+            assert_source_context_current(ctx)
