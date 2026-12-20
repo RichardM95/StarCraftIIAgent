@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import hashlib
 import json
 import re
@@ -39,7 +40,7 @@ def _map_files(paths, operation):
     return _path_batches(paths, operation)
 
 
-def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, manifests=None, inventory_only=False) -> list[Path]:
+def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, manifests=None, inventory_only=False, known=None) -> list[Path]:
     files: list[Path] = []
     manifests = {} if manifests is None else manifests
     registrations = {}
@@ -70,13 +71,17 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
                                        if data.get('engine') else False)
         files.extend(catalog_paths(mod, research=official_research, manifest_data=manifests.get(manifest),
                                    registration=registrations.get(manifest, False)))
-    present = _map_files(files, lambda path: path.is_file())
+    # Only same-request canonical files qualify. changed_input still performs
+    # an independent stat and detects a removal between discovery and use.
+    native = type(Path())
+    present = _map_files(files, lambda path: (known and type(path) is native
+                                             and path.as_posix() in known) or path.is_file())
     return list(dict.fromkeys(path for path, exists in zip(files, present) if exists))
 
 
 def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, known=None) -> list[Path]:
     data_by_manifest = {}
-    files = catalog_xml_inputs(root, mods, official_research=official_research, manifests=data_by_manifest, inventory_only=True)
+    files = catalog_xml_inputs(root, mods, official_research=official_research, manifests=data_by_manifest, inventory_only=True, known=known)
     manifests = set(data_by_manifest)
     config = root / "agent-config.json"
     if config.is_file():
@@ -116,8 +121,9 @@ def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_re
             # Only an exact canonical path, confirmed in this request, can
             # bypass duplicate resolution. All other names use safe_path.
             path = known.get(prefix + name) if direct and ":" not in name else None
-            if path is None:
-                path = safe_path(official.parent, name)
+            if path is not None:
+                return path
+            path = safe_path(official.parent, name)
             return path if path.is_file() else None
 
         files.extend(path for path in _path_batches(list(data["files"]), checked_file) if path is not None)
@@ -133,6 +139,8 @@ def manifest_path(index_path: Path) -> Path:
 def file_digest(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
+        if type(path) is type(Path()) and hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -167,10 +175,19 @@ def save_manifest(index_path: Path, files: dict[str, dict[str, int | str]], *,
     temporary.replace(path)
 
 
+# The serialized worker shares only the most recent parsed manifest. Re-read
+# bytes even on hits, including the post-validation generation check.
+manifest_context = ContextVar("sc2_manifest_context", default=None)
+
+
 def read_manifest(index_path: Path) -> dict:
     path = manifest_path(index_path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        context = manifest_context.get()
+        if context is not None and context.get("path") == path and context["raw"] == raw:
+            return context["manifest"]
+        data = json.loads(raw.decode("utf-8"))
         state = data.setdefault("dependencies", {"status": "complete", "problems": []})
         if (data.get("version") not in {1, 2, 3, 4, 5, 6, 7, MANIFEST_VERSION} or not isinstance(data.get("files"), dict)
                 or state.get("status") not in {"complete", "partial"}
@@ -178,6 +195,8 @@ def read_manifest(index_path: Path) -> dict:
                 or not all(isinstance(item, str) for item in state["problems"])
                 or bool(state["problems"]) != (state["status"] == "partial")):
             raise ValueError("Unsupported input/dependency manifest")
+        if context is not None:
+            context.update(path=path, raw=raw, manifest=data)
         return data
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise ValueError(f"Catalog manifest requires rebuild: {path} ({exc})") from exc
@@ -199,7 +218,7 @@ def changed_input(
         return path
 
     def inspect(item):
-        if known and not verify_hashes and type(item) is type(path):
+        if known and type(item) is type(path):
             key = item.as_posix()
             if key in known and item.name.casefold() != ".build.info":
                 previous = old[key]
@@ -209,6 +228,11 @@ def changed_input(
                             and not getattr(info, "st_file_attributes", 0) & filemode.FILE_ATTRIBUTE_REPARSE_POINT
                             and info.st_size == previous.get("size")
                             and info.st_mtime_ns == previous.get("mtime_ns")):
+                        if verify_hashes:
+                            # The parent and exact directory entry were confirmed
+                            # during this request. Still hash every regular file.
+                            changed = file_digest(item) != previous.get("sha256")
+                            return key, (item, changed, None if changed else archive_of(item))
                         return key, (item, False, None)
                 except OSError:
                     return key, (item, True, None)
@@ -340,6 +364,106 @@ def attach_official(db, workspace, *, snapshot=True):
     if snapshot and not db.in_transaction:
         db.execute("BEGIN")
 
+def preserve_edge_order(db, previous: Path) -> bool:
+    """Keep legacy evidence tie ordering only for an identical multiset of edges."""
+    if not previous.is_file():
+        return False
+    db.execute("ATTACH DATABASE ? AS prior", (previous.resolve().as_uri() + "?mode=ro",))
+    fields = "source,target,type,evidence,source_file,source_class"
+    if not db.execute("SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='edges'").fetchone():
+        return False
+    for schema in ("main", "prior"):
+        names = [row[1] for row in db.execute(f"PRAGMA {schema}.table_info(edges)")]
+        if names != ["id", *fields.split(",")]:
+            return False
+    # Compare every field, including duplicates, before retaining any row IDs.
+    # Each read is on the same transaction snapshot as the copy.
+    ordered = f"SELECT {fields} FROM {{}}.edges ORDER BY 1,2,3,4,5,6"
+    from itertools import zip_longest
+    if any(a != b for a, b in zip_longest(db.execute(ordered.format("main")),
+                                          db.execute(ordered.format("prior")))):
+        return False
+    db.execute("DELETE FROM main.edges")
+    db.execute("INSERT INTO main.edges SELECT * FROM prior.edges ORDER BY id")
+    return True
+
+
+# Project extensions are disposable, separately validated by their owners.
+# Copy data only, never execute SQL definitions supplied by a previous file.
+_PARTITIONS = {
+    "inventory": ("manifest", "assets", "gui", "names", "models", "links", "files"),
+    "symbols": ("symbols", "symbol_manifest"),
+    "documents": ("document", "document_summary", "meta"),
+    "references": ("owner", "link"),
+}
+_PARTITION_SCHEMA = {
+    "symbols": "(name text not null, role text not null, owner text, target text, file text not null,"
+               " line integer not null, col integer not null, caller text, dest text, dest_line integer,"
+               " dest_col integer, kind integer)",
+    "document": "(path text primary key,sha text,data blob)",
+    "document_summary": "(path text primary key,data blob)",
+    "meta": "(k text primary key,v text)",
+    "owner": "(id text primary key, ord integer,sig text,data blob,cycle integer)",
+    "link": "(dest text,src text,primary key(src,dest)) without rowid",
+}
+
+
+def carry_partitions(previous, staged, selection, files, dependencies):
+    """Transfer independently keyed partitions on complete, same-project rebuilds."""
+    import sqlite3
+    from contextlib import closing
+
+    if not previous.is_file() or previous.is_symlink() or not selection.get("primary"):
+        return []
+    try:
+        old = read_manifest(previous)
+    except ValueError:
+        return []
+    if (old.get("selection") != selection or dependencies.get("status") != "complete"
+            or old["dependencies"] != dependencies or not old.get("build_id")):
+        return []
+    same = old["files"].keys() == files.keys() and all(
+        v.get("sha256") and old["files"][k].get("sha256") == v["sha256"] for k, v in files.items())
+    retained, pending = [], []
+    with closing(sqlite3.connect(staged.as_uri() + "?mode=rw", uri=True)) as db, db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.execute("ATTACH DATABASE ? AS previous", (previous.resolve().as_uri() + "?mode=ro",))
+        db.execute("BEGIN")
+        tables = {r[0] for r in db.execute("SELECT name FROM previous.sqlite_master WHERE type='table'")}
+        if "metadata" not in tables or db.execute(
+                "SELECT value FROM previous.metadata WHERE key='build_id'").fetchone() != (old["build_id"],):
+            return []
+        outstanding = db.execute("SELECT value FROM previous.metadata WHERE key='pending_partitions'").fetchone()
+        prior_pending = json.loads(outstanding[0]) if outstanding else []
+        for group, names in _PARTITIONS.items():
+            if not tables.intersection(names):
+                if group in prior_pending:
+                    pending.append(group)
+                continue
+            if not tables.issuperset(names) or not same:
+                pending.append(group)
+                continue
+            for table in names:
+                schema = _PARTITION_SCHEMA.get(table)
+                if schema:
+                    db.execute(f"CREATE TABLE main.{table}{schema}")
+                    db.execute(f"INSERT INTO main.{table} SELECT * FROM previous.{table}")
+                else:
+                    db.execute(f"CREATE TABLE main.{table} AS SELECT * FROM previous.{table}")
+                indexes = db.execute("SELECT name FROM previous.sqlite_master "
+                                     "WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,))
+                for index, in indexes:
+                    cols = [r[2] for r in db.execute("SELECT * FROM pragma_index_info(?, 'previous')", (index,))]
+                    if not all(isinstance(c, str) and re.fullmatch(r"[A-Za-z_]\w*", c) for c in [index, *cols]):
+                        raise ValueError("Invalid partition index")
+                    db.execute(f"CREATE INDEX main.{index} ON {table}({','.join(cols)})")
+            retained.append(group)
+        if pending:
+            db.execute("INSERT OR REPLACE INTO metadata VALUES('pending_partitions', ?)", (json.dumps(pending),))
+    return retained
+
+
 def graph_health(path, workspace):
     """Report partition coverage without creating a database or refreshing sources."""
     from contextlib import closing
@@ -352,11 +476,13 @@ def graph_health(path, workspace):
             attach_official(db, workspace)
             tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
             build = db.execute("select value from metadata where key='build_id'").fetchone()
+            pending = db.execute("SELECT value FROM metadata WHERE key='pending_partitions'").fetchone()
             bound = db.execute("select count(*) from base_sources").fetchone()[0] if "base_sources" in tables else 0
             if not build or build[0] != manifest.get("build_id"):
                 return {"state":"generation_mismatch"}
             state = "stale" if changed_input(path, [Path(f) for f in manifest["files"]], expected_manifest=manifest) else manifest["dependencies"]["status"]
-            return {"state":state, "generation":build[0], "bound_official_files":bound,
+            return {"state":state, "generation":build[0], "bound_official_files":bound, "pending_partitions":[g for g in json.loads(pending[0])
+                        if not tables.issuperset(_PARTITIONS.get(g, ()))] if pending else [],
                     "partitions":sorted(tables & {"assets","gui","models","symbols","owner","edges","definitions"})}
     except (ValueError, sqlite3.Error, OSError) as exc:
         return {"state":"unavailable", "reason":str(exc)}

@@ -1,13 +1,13 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: 1404af7c4a57b946f9d95989795562d444112994ab021058f52ecacdedc10620 -->
+<!-- translation-source: AGENTS.md; sha256: c78aa8b0fbc0169615bab8234ebe15942dcaf2c54622b808d4751f21d5eb6930 -->
 
 **Author: 扯蛋虾米.** Unified attribution: [AUTHORS](AUTHORS.en.md).
 
 **AGENTS.md is the authoritative workspace rule entry.** Read `agent-config.json` when project paths matter; route domain reading through [wiki/index](wiki/index.en.md), opening [wiki/catalog](wiki/catalog.en.md) only if needed. [README](README.en.md) is the human overview; [wiki/reference/editor-guide.md](wiki/reference/editor-guide.md) contains Editor workflow notes (Chinese original).
 
-Split mixed requests using the [capability registry](integrations/CAPABILITIES.json). Distinguish game abilities from agent skills. For mixed requests pass task IDs and risks to `sc2_graph_route` or the [CLI router](tools/SC2GRAPH.md) and use the returned workflows and checks. Load workflows and topics on demand. Queries are read-only. For explicit edits, handle necessary in-scope changes, checks and fixes. Confirm before expanding to other gameplay, shared systems, major design changes or irreversible operations.
+Split mixed requests using the [capability registry](integrations/CAPABILITIES.json). Distinguish game abilities from agent skills. For mixed requests pass task IDs and risks to `sc2_graph_route` or the [CLI router](tools/SC2GRAPH.md) and follow the returned workflows. Use `start --route-only` for planning and `start --verify-plan` to run bound checks. Collect evidence for remaining required_checks. Load workflows and topics on demand. Queries are read-only. For explicit edits, handle necessary in-scope changes, checks and fixes. Confirm before expanding to other gameplay, shared systems, major design changes or irreversible operations.
 
 ## User language
 

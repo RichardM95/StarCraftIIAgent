@@ -1038,10 +1038,25 @@ def main() -> int:
             if not args.sqlite_only:
                 write_json(stage, nodes, edges, definitions, build_id=build_id)
             write_sqlite(stage, nodes, edges, build_id=build_id, shared=args.shared_base or not args.out)
+            if primary and (args.shared_base or not args.out):
+                from sc2_catalog_inputs import carry_partitions
+                previous = catalog_output_dir(ROOT, config, primary) / "catalog.sqlite"
+                carry_partitions(previous, stage / "catalog.sqlite", selection, input_inventory, DEPENDENCY_STATE)
             if not args.sqlite_only:
                 write_graphml(stage, nodes, edges)
                 write_summaries(stage, nodes, edges, definitions, args.max_object_pages)
             counts = len(nodes), len(edges)
+        if primary and (args.shared_base or not args.out):
+            from contextlib import closing
+            from sc2_catalog_inputs import preserve_edge_order
+            previous = catalog_output_dir(ROOT, config, primary) / "catalog.sqlite"
+            if previous.is_file() and not previous.is_symlink():
+                with closing(sqlite3.connect((stage / "catalog.sqlite").as_uri() + "?mode=rw",
+                                             uri=True)) as db, db:
+                    db.execute("PRAGMA trusted_schema=OFF")
+                    db.execute("PRAGMA temp_store=MEMORY")
+                    db.execute("BEGIN")
+                    preserve_edge_order(db, previous)
         final_inventory = inventory(index_inputs(ROOT, mods, official_research=OFFICIAL_RESEARCH or ALLOW_PARTIAL_OFFICIAL_CACHE))
         if final_inventory != input_inventory:
             changed = [key for key in sorted(set(final_inventory) | set(input_inventory))
