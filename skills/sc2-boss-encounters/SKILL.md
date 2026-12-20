@@ -1,6 +1,6 @@
 ---
 name: sc2-boss-encounters
-description: Design, analyze, build, or playtest StarCraft II Boss encounters. Use for combining attack mechanics, telegraphs, projectiles and ground impacts, dodge routes, interrupt cleanup, phase transitions, and Boss health bars.
+description: Design, analyze, build, or playtest StarCraft II Boss encounters. Use for combining attack mechanics, telegraphs, projectiles and ground impacts, dodge routes, interrupt cleanup, phase transitions, and Boss health bars. 用于 Boss 战设计、技能预警、转阶段机制、Boss 血条绑定与实机测试。
 ---
 
 # SC2 Boss Encounters
@@ -18,7 +18,7 @@ Use [GUI trigger context](../sc2-map-triggers/SKILL.md) for events, conditions, 
 - To invent a mechanic or combine parts of several attacks, use [Compose Boss attacks](references/attack-composition.md). Start with the player's decision and specify what the warning, delivery, damage and cancellation share.
 - To trace an existing attack or turn a design into GUI, Catalog and Actor objects, use [Boss attacks and telegraphs](references/attack-implementation.md).
 - For an encounter built from delayed ground strikes, a locked cone and a timed debuff, use the [frost encounter](references/frost-encounter.md).
-- To borrow one mechanic from a campaign, use the [case index by design part](references/attack-composition.md#find-a-campaign-mechanic). To diagnose something a player saw, start with the [symptom table](references/playtest-acceptance.md#diagnose-what-the-player-saw).
+- To borrow one mechanic from a campaign, use the [case index by design part](references/attack-composition.md#find-a-campaign-mechanic), or browse campaign case notes directly in [RWDR/SOTP case studies](references/rwdr-sotp-case-studies.md) and [Supreme case studies](references/supreme-case-studies.md). To diagnose something a player saw, start with the [symptom table](references/playtest-acceptance.md#diagnose-what-the-player-saw).
 
 ## Build the fight
 

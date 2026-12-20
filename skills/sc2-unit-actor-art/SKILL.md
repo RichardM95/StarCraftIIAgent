@@ -1,6 +1,6 @@
 ---
 name: sc2-unit-actor-art
-description: 选择或改造 SC2 战场单位的现有模型、贴图、配色、队伍色、比例、动画和附着特效，并检查不同形态的外观一致性。
+description: 选择或改造 SC2 战场单位的现有模型、贴图、配色、队伍色、比例、动画和附着特效，并检查不同形态的外观一致性。Select or adapt SC2 battlefield unit models, textures, team color, scale, animations, attachments, and multi-form visual consistency.
 ---
 
 # 单位外观与 Actor

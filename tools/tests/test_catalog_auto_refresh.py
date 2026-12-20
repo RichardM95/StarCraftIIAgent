@@ -102,6 +102,19 @@ class AutoRefreshTests(unittest.TestCase):
     def saved_index(self):
         return {p.name: p.read_bytes() for p in self.out.iterdir() if p.is_file()}
 
+    def test_component_reference_nested_catalog_refresh(self):
+        root = self.suite / 'DataEditorXML/SC2GameDataComponents/CM/Demo.SC2Mod/Base.SC2Data'
+        path = root / 'GameData/Commanders/Demo.xml'
+        path.parent.mkdir(parents=True)
+        (root / 'Other.xml').write_text('<NotACatalog/>')
+        path.write_text('<Catalog><CUnit id="Old" parent="Marine"/></Catalog>')
+        node = self.query()
+        self.assertEqual(set(node['source_classes']), {'local_mod', 'reference_export'})
+        self.assertIn(path.as_posix(), self.manifest()['files'])
+        path.write_text('<Catalog><CUnit id="Changed"/></Catalog>')
+        self.assertEqual(self.query()['source_classes'], ['local_mod'])
+        self.assertEqual(len(self.commands), 2)
+
     def test_first_query_builds_once_and_valid_index_never_builds(self):
         output, errors = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(errors):

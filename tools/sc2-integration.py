@@ -88,12 +88,12 @@ def expected_servers():
 def global_skill():
     return '''---
 name: sc2-agent-tools
-description: Discover StarCraftIIAgent for editable GUI trigger logic, terrain and scene edits, mixed map tasks, assets and transactional CLI/MCP tools.
+description: Discover StarCraftIIAgent for editable GUI trigger logic, terrain and scene edits, mixed map tasks, assets, SC2Graph queries, and offline CLI/MCP tools.
 ---
 
-Use the StarCraftIIAgent workspace explicitly selected for this task or the current StarCraftIIAgent checkout. Otherwise read `workspace` from `SC2_AGENT_INTEGRATION_CONFIG` or `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`. If neither setting exists, use the registered checkout at `{workspace}`. Check AGENTS.md and skills/sc2-project-entry/SKILL.md there. Report invalid explicit paths and preserve Hub project ownership.
-Follow that router for GUI triggers, terrain, mixed tasks and shared tools. Use the explicitly supplied map, never substitute the selected mod. GUI work starts with sc2_trigger_context. Inspect terrain capabilities and the actual map before edits. Hand off the same working copy with fresh context.
-The primary agent handles tasks by default. Delegate bounded sub-tasks only with explicit user permission to use subagents in the current task. Select the provider and model through the workspace model registry.
+Use the StarCraftIIAgent workspace explicitly selected for this task or the current StarCraftIIAgent checkout. Otherwise read `workspace` from `SC2_AGENT_INTEGRATION_CONFIG` or `%LOCALAPPDATA%/StarCraftIIAgent/integrations.json`. If neither setting exists, use the registered checkout at `{workspace}`. Check `AGENTS.md` and `skills/sc2-project-entry/SKILL.md` there. Report invalid explicit paths and preserve Hub project ownership.
+Follow that router for Data-first edits, GUI triggers, terrain, mixed tasks, `sc2-graph` discovery, offline-first validation (`sc2_validate_run_test` / `tools/sc2.py`), and shared CLI/MCP tools. Use the explicitly supplied map, never substitute the selected mod. GUI work starts with `sc2_trigger_context`; inspect terrain capabilities and the actual map before edits; hand off the same working copy with fresh context.
+The primary agent handles tasks by default. Delegate bounded sub-tasks only with explicit user permission to use subagents in the current task.
 '''.replace('{workspace}', WORKSPACE.as_posix())
 
 

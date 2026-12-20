@@ -22,6 +22,14 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
     for directory in (root / "DataEditorXML", root / "XMLFromDependenciesWeDontUse"):
         if directory.is_dir():
             files.extend(sorted(directory.glob("*.txt")))
+    # Component exports are reference evidence, never active dependencies.
+    exports = root / "DataEditorXML" / "SC2GameDataComponents"
+    if exports.is_dir():
+        files.extend(sorted(
+            path for path in exports.rglob("*")
+            if path.suffix.lower() == ".xml"
+            and "gamedata" in (part.lower() for part in path.relative_to(exports).parts[:-1])
+        ))
     for mod in mods:
         manifest = cache_manifest(mod)
         if manifest and manifest not in manifests:

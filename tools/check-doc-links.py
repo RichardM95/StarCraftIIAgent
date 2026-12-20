@@ -117,6 +117,31 @@ def local_target(destination: str) -> tuple[str, str] | None:
     return unquote(path), unquote(fragment)
 
 
+def check_wiki_catalog_coverage(root: Path, read) -> list[str]:
+    """Ensure every canonical wiki/*.md page is indexed in wiki/catalog.md."""
+    catalog = root / 'wiki' / 'catalog.md'
+    if not catalog.is_file():
+        return []
+    wiki_dir = catalog.parent
+    _, lines, _ = read(catalog)
+    listed: set[Path] = set()
+    for _, line in lines:
+        for destination in link_destinations(line):
+            target = local_target(destination)
+            if target is None or not target[0]:
+                continue
+            listed.add((wiki_dir / target[0]).resolve())
+
+    failures: list[str] = []
+    for page in sorted(wiki_dir.rglob('*.md')):
+        rel = page.relative_to(wiki_dir).as_posix()
+        if rel in {'catalog.md', 'catalog.en.md', 'index.md', 'index.en.md'} or rel.endswith('.en.md'):
+            continue
+        if page.resolve() not in listed:
+            failures.append(f'wiki/catalog.md: missing catalog entry {rel}')
+    return failures
+
+
 def check(root: Path) -> list[str]:
     failures, cache = [], {}
 
@@ -146,6 +171,7 @@ def check(root: Path) -> list[str]:
             for match in TOOL_REF_RE.finditer(line):
                 if not (root / match[0]).is_file():
                     failures.append(f'{source.relative_to(root)}:{number}: missing tool {match[0]}')
+    failures.extend(check_wiki_catalog_coverage(root, read))
     return failures
 
 

@@ -1,6 +1,6 @@
 ---
 name: sc2-galaxy-scripting
-description: StarCraft II Galaxy scripting rules and gotchas for the selected project. Use when writing, editing, or debugging .galaxy files, trigger custom scripts, bank logic, or UI/dialog code. Covers syntax constraints, source-of-truth, modular script boundaries, and deployment.
+description: StarCraft II Galaxy scripting rules and gotchas for the selected project. Use when writing, editing, or debugging .galaxy files, trigger custom scripts, bank logic, or UI/dialog code. Covers syntax constraints, source-of-truth, modular script boundaries, and deployment. 用于手写 Galaxy 脚本、自定义脚本排错、隔离测试图脚本与语法兼容性规则。
 ---
 
 # SC2 Galaxy Scripting

@@ -1,6 +1,6 @@
 ---
 name: sc2-unit-portrait
-description: 选择或改造 SC2 单位肖像的现有模型与静态回退图，检查身份、取景、灯光及 PortraitModel/PortraitActor 接线。
+description: 选择或改造 SC2 单位肖像的现有模型与静态回退图，检查身份、取景、灯光及 PortraitModel/PortraitActor 接线。Select or adapt SC2 unit portrait models, static fallback textures, framing, lighting, and PortraitModel/PortraitActor wiring.
 ---
 
 # 单位肖像

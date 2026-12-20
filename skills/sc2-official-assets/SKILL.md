@@ -1,6 +1,6 @@
 ---
 name: sc2-official-assets
-description: Find official SC2 skins, models, Actors, icons, sounds and campaign/co-op assets, then audit their actual dependency and resource chains through the shared local/MCP implementation.
+description: Find official SC2 skins, models, Actors, icons, sounds and campaign/co-op assets, then audit their actual dependency and resource chains through the shared local/MCP implementation. 用于查询暴雪官方皮肤、模型、图标、音效与 CASC 资源链及只读提取。
 ---
 
 # Official SC2 assets

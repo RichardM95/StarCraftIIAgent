@@ -1,37 +1,45 @@
 # Wiki page inventory
 
 [中文](catalog.md)
-<!-- translation-source: wiki/catalog.md; sha256: e94869b872d2152ed84963701c879368d80dac5fae0a89f8436efa698a6766fb -->
+<!-- translation-source: wiki/catalog.md; sha256: 99a04bb3a8b99b485088725ca18b054faf317d695639ebfe1d12c89fb5628ea9 -->
 
 Usage pages have separate Chinese/English versions. Deep API, raw data and third-party material keep their original language; the agent explains them in the chosen language.
 
-- [design/README.md (Chinese original)](design/README.md) — Chinese original
+- [design/README.md (English original)](design/README.md) — English technical original
+- [guides/README.md (Chinese original)](guides/README.md) — Chinese original
+- [guides/agent-language.md](guides/agent-language.en.md) — English usage page
+- [guides/development-conversations.md](guides/development-conversations.en.md) — English usage page
 - [guides/editor-handoff.md](guides/editor-handoff.en.md) — English usage page
 - [guides/multi-pc-setup.md](guides/multi-pc-setup.en.md) — English usage page
+- [guides/offline-testing.md](guides/offline-testing.en.md) — English usage page
 - [guides/project-initialization.md](guides/project-initialization.en.md) — English usage page
-- [guides/development-conversations.md](guides/development-conversations.en.md) — English usage page
+- [guides/sc2-terrain-editing.md](guides/sc2-terrain-editing.en.md) — English usage page
+- [guides/sc2graph.md (Chinese original)](guides/sc2graph.md) — Chinese original
+- [guides/shared-tools.md](guides/shared-tools.en.md) — English usage page
+- [guides/simulated-bank-playtests.md (Chinese original)](guides/simulated-bank-playtests.md) — Chinese original
 - [guides/skill-conversations.md](guides/skill-conversations.en.md) — English usage page
 - [guides/terrain-conversations.md](guides/terrain-conversations.en.md) — English usage page
-- [guides/README.md (English original)](guides/README.md) — English technical original
-- [guides/simulated-bank-playtests.md (Chinese original)](guides/simulated-bank-playtests.md) — Chinese original
+- [guides/trigger-author.md (Chinese original)](guides/trigger-author.md) — Chinese original
+- [guides/trigger-pipeline.md (Chinese original)](guides/trigger-pipeline.md) — Chinese original
+- [guides/unit-migration.md](guides/unit-migration.en.md) — English usage page
 - [implementation/agent-context-efficiency.md (English original)](implementation/agent-context-efficiency.md) — English technical original
 - [implementation/bank-system.md (Chinese original)](implementation/bank-system.md) — Chinese original
 - [implementation/bug-reports/latest.md (Chinese original)](implementation/bug-reports/latest.md) — Chinese original
-- [implementation/current-work.md (Chinese original)](implementation/current-work.md) — Chinese original
+- [implementation/current-work.md (English original)](implementation/current-work.md) — English technical original
 - [implementation/galaxy-gotchas.md (English original)](implementation/galaxy-gotchas.md) — English technical original
-- [implementation/localization.md (English original)](implementation/localization.md) — English technical original
-- [implementation/per-map-setup.md (Chinese original)](implementation/per-map-setup.md) — Chinese original
-- [implementation/status.md (Chinese original)](implementation/status.md) — Chinese original
+- [implementation/localization.md (Chinese original)](implementation/localization.md) — Chinese original
+- [implementation/per-map-setup.md (English original)](implementation/per-map-setup.md) — English technical original
+- [implementation/runtime-diagnostics.md](implementation/runtime-diagnostics.en.md) — English usage page
+- [implementation/status.md (English original)](implementation/status.md) — English technical original
 - [implementation/testing-feedback-workflow.md](implementation/testing-feedback-workflow.en.md) — English usage page
 - [implementation/transmission-action.md (English original)](implementation/transmission-action.md) — English technical original
+- [implementation/xml-patterns.md (English original)](implementation/xml-patterns.md) — English technical original
 - [implementation/xml-patterns/catalog-rules.md (English original)](implementation/xml-patterns/catalog-rules.md) — English technical original
 - [implementation/xml-patterns/core.md (English original)](implementation/xml-patterns/core.md) — English technical original
 - [implementation/xml-patterns/editor-roundtrip-and-actors.md (English original)](implementation/xml-patterns/editor-roundtrip-and-actors.md) — English technical original
 - [implementation/xml-patterns/production.md (English original)](implementation/xml-patterns/production.md) — English technical original
-- [implementation/xml-patterns.md (English original)](implementation/xml-patterns.md) — English technical original
 - [log.md (Chinese original)](log.md) — Chinese original
 - [reference/actors.md (English original)](reference/actors.md) — English technical original
-- [reference/official-casc-cache.md](reference/official-casc-cache.en.md) — English usage page
 - [reference/attack-waves.md (English original)](reference/attack-waves.md) — English technical original
 - [reference/button-images.md (English original)](reference/button-images.md) — English technical original
 - [reference/data-editor-xml.md (English original)](reference/data-editor-xml.md) — English technical original
@@ -40,6 +48,13 @@ Usage pages have separate Chinese/English versions. Deep API, raw data and third
 - [reference/external-sc2-resources.md (English original)](reference/external-sc2-resources.md) — English technical original
 - [reference/galaxy-bank.md (Chinese original)](reference/galaxy-bank.md) — Chinese original
 - [reference/galaxy-language.md (English original)](reference/galaxy-language.md) — English technical original
+- [reference/official-casc-cache.md](reference/official-casc-cache.en.md) — English usage page
+- [reference/trigger-agent-dialogue-examples.md](reference/trigger-agent-dialogue-examples.en.md) — English usage page
+- [reference/trigger-dialogue-examples.md](reference/trigger-dialogue-examples.en.md) — English usage page
+- [reference/trigger-knowledge.md](reference/trigger-knowledge.en.md) — English usage page
+- [reference/trigger-query-performance.md (Chinese original)](reference/trigger-query-performance.md) — Chinese original
+- [reference/trigger-templates/README.md (Chinese original)](reference/trigger-templates/README.md) — Chinese original
+- [reference/trigger-templates/acceptance.md (Chinese original)](reference/trigger-templates/acceptance.md) — Chinese original
 - [reference/triggers-cheatsheet.md (English original)](reference/triggers-cheatsheet.md) — English technical original
 - [reference/triggers-native/a.md (English original)](reference/triggers-native/a.md) — English technical original
 - [reference/triggers-native/b.md (English original)](reference/triggers-native/b.md) — English technical original
@@ -70,7 +85,3 @@ Usage pages have separate Chinese/English versions. Deep API, raw data and third
 - [reference/unit-extraction-from-inactive-xml.md (English original)](reference/unit-extraction-from-inactive-xml.md) — English technical original
 - [reference/zerg-structures.md (English original)](reference/zerg-structures.md) — English technical original
 - [reference/zerg-units.md (English original)](reference/zerg-units.md) — English technical original
-
-- [Language selection](guides/agent-language.en.md) — English usage page
-- [Trigger user conversations](reference/trigger-agent-dialogue-examples.en.md) — English usage page
-- [Trigger dialogue mechanisms](reference/trigger-dialogue-examples.en.md) — English usage page

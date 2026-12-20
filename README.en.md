@@ -103,17 +103,16 @@ The agent reads [AGENTS.md](AGENTS.en.md), current configuration and [wiki/index
 
 | Task | Root skill |
 |---|---|
-| Project identity and routing | `sc2-project-entry` |
-| Catalog XML / Actors | `sc2-catalog-xml` / `sc2-actor-system` |
-| GUI triggers / Attack waves | `sc2-map-triggers` / `sc2-attack-wave-scaling` |
-| Hand-written Galaxy / Banks | `sc2-galaxy-scripting` / `sc2-bank-system` |
-| Developer strings and anchors | `sc2-localization` |
-| Validation/deployment / Editor handoff | `sc2-tools-validation` / `sc2-editor-handoff` |
-| Terrain / Unit migration / Official assets | `sc2-terrain-editing` / `sc2-unit-migration` / `sc2-official-assets` |
-| CLI/MCP | `sc2-shared-tools` |
-| Icon creation and small-size review | [sc2-icon-art](skills/sc2-icon-art/SKILL.md) |
-| Roguelike mechanics and restoration audits | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) |
-| Bilingual talent Excel export | [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
+| Project identity and unified routing | [sc2-project-entry](skills/sc2-project-entry/SKILL.md) |
+| Asset index, references, and call chains | [sc2-graph](skills/sc2-graph/SKILL.md) |
+| Catalog XML / Actors | [sc2-catalog-xml](skills/sc2-catalog-xml/SKILL.md) · [sc2-actor-system](skills/sc2-actor-system/SKILL.md) |
+| GUI triggers / Attack waves / Boss fights | [sc2-map-triggers](skills/sc2-map-triggers/SKILL.md) · [sc2-attack-wave-scaling](skills/sc2-attack-wave-scaling/SKILL.md) · [sc2-boss-encounters](skills/sc2-boss-encounters/SKILL.md) |
+| Hand-written Galaxy / Banks | [sc2-galaxy-scripting](skills/sc2-galaxy-scripting/SKILL.md) · [sc2-bank-system](skills/sc2-bank-system/SKILL.md) |
+| Developer strings / Naming and tooltips | [sc2-localization](skills/sc2-localization/SKILL.md) · [sc2-data-naming-and-text](skills/sc2-data-naming-and-text/SKILL.md) |
+| Art entry and M3 modeling | [sc2-art](skills/sc2-art/SKILL.md) ([sc2-icon-art](skills/sc2-icon-art/SKILL.md) · [sc2-unit-portrait](skills/sc2-unit-portrait/SKILL.md) · [sc2-unit-actor-art](skills/sc2-unit-actor-art/SKILL.md)) · [sc2-m3-modeling](skills/sc2-m3-modeling/SKILL.md) |
+| Terrain / Unit migration / Official assets | [sc2-terrain-editing](skills/sc2-terrain-editing/SKILL.md) · [sc2-unit-migration](skills/sc2-unit-migration/SKILL.md) · [sc2-official-assets](skills/sc2-official-assets/SKILL.md) |
+| Validation / Editor handoff / CLI & MCP | [sc2-tools-validation](skills/sc2-tools-validation/SKILL.md) · [sc2-editor-handoff](skills/sc2-editor-handoff/SKILL.md) · [sc2-shared-tools](skills/sc2-shared-tools/SKILL.md) |
+| Roguelike mechanics and talent export | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) · [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
 
 ### File structure and project records
 
@@ -204,4 +203,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: 4f571af54e1d7e57af0d5980e1402eaadaf6f1b2914acad93c677c781d7ce6b9 -->
+<!-- translation-source: README.md; sha256: 91caafe9f813046dc861b143f946b828c6e1d80ce087170ba50b6c7908a02998 -->

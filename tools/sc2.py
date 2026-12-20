@@ -32,7 +32,7 @@ RULES = {
     "trigger.coverage": ("Components", "error", "coverage --target {target} --check-static", "Verify GUI generation and static compilation"),
     "docs.links": ("docs", "error", "links {target}", "Repair broken local links and anchors"),
     "docs.pairs": ("docs", "error", "translations {target}", "Synchronize translated pages and UI messages"),
-    "skills.metadata": ("skills", "error", "skill-check", "Check skill names and descriptions"),
+    "skills.metadata": ("skills", "error", "skill-check", "Check skill frontmatter, routing reachability, and size"),
     "component.static": ("Components", "error", "validate --mod-dir {target}", "Run XML and Galaxy checks"),
     "cards.effective": ("Unit", "error", "cards --mode effective --mod-dir {target} --unit {id}", "Check inherited command cards"),
     "trigger.ids": ("Triggers", "error", "trigger-ids {target} --check", "Inspect collisions before exporting a candidate"),
@@ -47,6 +47,7 @@ RULES = {
     "catalog.reference": ("Unit", "review", "unit-closure --target {target} --unit {id}", "Resolve missing typed links"),
     "scripts.callbacks": ("Galaxy", "partial", None, "Verify callback signatures with sc2-editor-mcp/script.py in project context"),
     "text.anchors": ("locale", "error", "strings --mod-dir {target}", "Repair missing localized keys"),
+    "terrain.capabilities": ("map", "review", "terrain capabilities", "Check supported terrain drawing operations"),
     "runtime.acceptance": ("map", "manual", None, "Record actual gameplay evidence"),
 }
 
@@ -143,6 +144,10 @@ def suggested_checks(query):
         (("改名", "重命名", "rename"), "catalog.rename", "sc2-catalog-xml"),
         (("语义对比", "semantic diff"), "catalog.semantic", "sc2-tools-validation"),
         (("依赖", "继承", "dependency"), "catalog.override", "sc2-catalog-xml"),
+        (("地形", "terrain", "pathing", "寻路"), "terrain.capabilities", "sc2-terrain-editing"),
+        (("攻击波", "attack wave", "wave"), "wave.scaling", "sc2-attack-wave-scaling"),
+        (("技能", "skill", "frontmatter"), "skills.metadata", "sc2-tools-validation"),
+        (("文档", "链接", "doc link", "translation"), "docs.links", "sc2-tools-validation"),
     )
     return [dict(rule=rule, command="python tools/sc2.py " + (RULES[rule][2] or "rename-id --help"),
                  skill=skill) for keys, rule, skill in topics if any(key in text for key in keys)]

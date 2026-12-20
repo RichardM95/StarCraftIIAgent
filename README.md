@@ -103,17 +103,16 @@
 
 | 任务 | 根技能 |
 |---|---|
-| 项目身份与路由 | `sc2-project-entry` |
-| Catalog XML／Actor | `sc2-catalog-xml`／`sc2-actor-system` |
-| GUI 触发器／攻击波 | `sc2-map-triggers`／`sc2-attack-wave-scaling` |
-| 手写 Galaxy／Bank | `sc2-galaxy-scripting`／`sc2-bank-system` |
-| 开发文字与锚点 | `sc2-localization` |
-| 校验部署／编辑器交接 | `sc2-tools-validation`／`sc2-editor-handoff` |
-| 地形／单位迁移／官方素材 | `sc2-terrain-editing`／`sc2-unit-migration`／`sc2-official-assets` |
-| CLI/MCP | `sc2-shared-tools` |
-| 图标制作与小图审查 | [sc2-icon-art](skills/sc2-icon-art/SKILL.md) |
-| 肉鸽机制与恢复审计 | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) |
-| 双语天赋 Excel 导出 | [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
+| 项目身份与统一路由 | [sc2-project-entry](skills/sc2-project-entry/SKILL.md) |
+| 素材索引、引用与调用链 | [sc2-graph](skills/sc2-graph/SKILL.md) |
+| Catalog XML／Actor 表现 | [sc2-catalog-xml](skills/sc2-catalog-xml/SKILL.md) · [sc2-actor-system](skills/sc2-actor-system/SKILL.md) |
+| GUI 触发器／攻击波／Boss 战 | [sc2-map-triggers](skills/sc2-map-triggers/SKILL.md) · [sc2-attack-wave-scaling](skills/sc2-attack-wave-scaling/SKILL.md) · [sc2-boss-encounters](skills/sc2-boss-encounters/SKILL.md) |
+| 手写 Galaxy／Bank 存档 | [sc2-galaxy-scripting](skills/sc2-galaxy-scripting/SKILL.md) · [sc2-bank-system](skills/sc2-bank-system/SKILL.md) |
+| 开发文字与锚点／命名与说明 | [sc2-localization](skills/sc2-localization/SKILL.md) · [sc2-data-naming-and-text](skills/sc2-data-naming-and-text/SKILL.md) |
+| 美术入口与 M3 模型 | [sc2-art](skills/sc2-art/SKILL.md)（[sc2-icon-art](skills/sc2-icon-art/SKILL.md) · [sc2-unit-portrait](skills/sc2-unit-portrait/SKILL.md) · [sc2-unit-actor-art](skills/sc2-unit-actor-art/SKILL.md)）· [sc2-m3-modeling](skills/sc2-m3-modeling/SKILL.md) |
+| 地形／单位迁移／官方素材 | [sc2-terrain-editing](skills/sc2-terrain-editing/SKILL.md) · [sc2-unit-migration](skills/sc2-unit-migration/SKILL.md) · [sc2-official-assets](skills/sc2-official-assets/SKILL.md) |
+| 校验部署／编辑器交接／CLI 与 MCP | [sc2-tools-validation](skills/sc2-tools-validation/SKILL.md) · [sc2-editor-handoff](skills/sc2-editor-handoff/SKILL.md) · [sc2-shared-tools](skills/sc2-shared-tools/SKILL.md) |
+| 肉鸽机制与双语天赋导出 | [sc2-roguelike-mechanics](skills/sc2-roguelike-mechanics/SKILL.md) · [sc2-roguelike-talent-export](skills/sc2-roguelike-talent-export/SKILL.md) |
 
 ### 文件结构与项目资料
 

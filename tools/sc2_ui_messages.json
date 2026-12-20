@@ -458,5 +458,9 @@
   "WSL distribution": "WSL 发行版",
   "Arguments passed to upstream": "传递给上游命令的参数",
   "This command does not accept additional arguments.": "此命令不接受额外参数。",
-  "Provide one experiment directory (optional for sc2-optimize).": "请提供一个实验目录（sc2-optimize 可省略）。"
+  "Provide one experiment directory (optional for sc2-optimize).": "请提供一个实验目录（sc2-optimize 可省略）。",
+  "Skip skill routing reachability check": "跳过技能路由可达性检查",
+  "Warn when a SKILL.md exceeds this UTF-8 byte size (0 disables)": "当 SKILL.md 超过该 UTF-8 字节数时输出告警（0 表示禁用）",
+  "Fail when a SKILL.md exceeds this UTF-8 byte size (0 disables)": "当 SKILL.md 超过该 UTF-8 字节数时判定失败（0 表示禁用）",
+  "Skill size warnings ({p0}):": "技能体积告警（{p0}）："
 }

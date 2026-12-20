@@ -1,6 +1,6 @@
 ---
 name: sc2-terrain-editing
-description: Create and adapt StarCraft II Components maps with sc2-terrain tools, including terrain, objects, pathing and scene composition. Use for drawing, expansion or visual refinement; check scoped write, Editor and runtime evidence for each operation.
+description: Create and adapt StarCraft II Components maps with sc2-terrain tools, including terrain, objects, pathing and scene composition. Use for drawing, expansion or visual refinement; check scoped write, Editor and runtime evidence for each operation. 用于地形绘制、扩图、物件摆放、区域调整、寻路与场景布置。
 ---
 
 # SC2 Terrain Editing

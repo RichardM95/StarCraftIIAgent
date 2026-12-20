@@ -1,6 +1,6 @@
 ---
 name: sc2-localization
-description: Use when adding or changing StarCraft II catalog names, descriptions, or tooltips, editing localization files, or fixing a player UI, Data Editor, or Trigger Editor string. Covers GameStrings.txt, ObjectStrings.txt, TriggerStrings.txt, and string anchor audits.
+description: Use when adding or changing StarCraft II catalog names, descriptions, or tooltips, editing localization files, or fixing a player UI, Data Editor, or Trigger Editor string. Covers GameStrings.txt, ObjectStrings.txt, TriggerStrings.txt, and string anchor audits. 用于本地化文本键、GameStrings/ObjectStrings/TriggerStrings 锚点维护与热键修复。
 ---
 
 # SC2 Localization & String Anchors

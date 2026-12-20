@@ -51,6 +51,10 @@ class Reports(unittest.TestCase):
                                                 command="python tools/sc2.py sc2graph trace --help")])
         self.assertEqual(sc2.suggested_checks("GUI")[0]["rule"], "trigger.coverage")
         self.assertEqual(sc2.suggested_checks("command card")[0]["rule"], "cards.effective")
+        self.assertEqual(sc2.suggested_checks("地形寻路")[0]["skill"], "sc2-terrain-editing")
+        self.assertEqual(sc2.suggested_checks("攻击波")[0]["rule"], "wave.scaling")
+        self.assertEqual(sc2.suggested_checks("skill frontmatter")[0]["rule"], "skills.metadata")
+        self.assertEqual(sc2.suggested_checks("文档链接")[0]["rule"], "docs.links")
 
     def test_graph_commands_stay_distinct(self):
         with patch.object(sc2.subprocess, "call", return_value=7) as call:

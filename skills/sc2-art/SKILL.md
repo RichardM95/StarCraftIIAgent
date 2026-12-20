@@ -1,6 +1,6 @@
 ---
 name: sc2-art
-description: SC2 美术任务入口，按图标、肖像、单位外观和 M3 模型制作分流，涵盖参考选材、模型改造、拼装和视觉回查。
+description: SC2 美术任务入口，按图标、肖像、单位外观和 M3 模型制作分流，涵盖参考选材、模型改造、拼装和视觉回查。SC2 art router for icons, portraits, unit visuals, and M3 modeling.
 ---
 
 # SC2 美术
@@ -18,4 +18,4 @@ description: SC2 美术任务入口，按图标、肖像、单位外观和 M3 �
 
 [四组 SCORE 接线案例](references/score-actor-cases.json)记录本地声明与来源哈希。缺少显式 Model、依赖中的 PortraitActor 或父级字段时，先解析活动依赖和有效值。声明检查、静态图片观察、编辑器预览和打包运行分别保存证据。
 
-[五类外观回查与四组预览交接](references/score-review.md)列出证据范围和待补项。
+[五类外观回查与四组预览交接](references/score-review.md)列出证据范围和待补项；编辑器中各预览窗口与模型观察记录见 [编辑器预览观察](references/editor-preview-observations.md)。

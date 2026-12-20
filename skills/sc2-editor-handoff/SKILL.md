@@ -1,6 +1,6 @@
 ---
 name: sc2-editor-handoff
-description: StarCraft II native Editor handoff. Use when the user requests opening the Editor, when a native Components save is required, or when acceptance depends on an operation observed in the Editor.
+description: StarCraft II native Editor handoff. Use when the user requests opening the Editor, when a native Components save is required, or when acceptance depends on an operation observed in the Editor. 用于打开星际 2 原生编辑器、保存 Components 与执行编辑器验收交接。
 ---
 
 # SC2 Editor Handoff

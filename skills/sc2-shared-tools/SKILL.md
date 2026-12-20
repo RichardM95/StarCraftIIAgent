@@ -1,6 +1,6 @@
 ---
 name: sc2-shared-tools
-description: Choose local SC2 tools or the shared CLI and MCP for assets, maps and editor diagnostics.
+description: Choose local SC2 tools or the shared CLI and MCP for assets, maps and editor diagnostics. 用于选择本地工具或共享 CLI/MCP 进行资源查询、地图分析与编辑器诊断。
 ---
 
 # Shared SC2 tools

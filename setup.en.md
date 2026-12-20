@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: f9c3f6b105a26cbe71add80a66d7d778733358e12e3fcf50f1af35d9a83f5f77 -->
+<!-- translation-source: setup.md; sha256: bb0cc0dae8e684e46c65dd5aaa8108a8ade557c2f37b0d75fe744930f50e4dcf -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
