@@ -90,6 +90,18 @@ class CatalogWildcardTests(unittest.TestCase):
                 self.assertEqual(s.find_candidates('%ar%', 'Effect'), ['mar'])
                 self.assertEqual(s.find_candidates('%', 'absent'), [])
 
+    def test_short_filtered_and_grouped_stats(self):
+        s = self.store
+        for kind, source in (("object", None), (None, "local"), ("object", "local")):
+            expected = QUERY["CatalogStore"].find_filtered(s, "%ne", None, kind, source)
+            self.assertEqual(s.find_filtered("%ne", None, kind, source), expected)
+        s.conn.close()
+        s.conn = sqlite3.connect(s.path)
+        s.conn.row_factory = sqlite3.Row
+        s.conn.execute("CREATE TABLE edges(id TEXT)")
+        s.conn.execute("UPDATE nodes SET source_classes=? WHERE id=?", (json.dumps(["base", "local"]), "a"))
+        self.assertEqual(list(s.stats()[-1].items()), [("base", 2), ("local", 2), ("local_mod", 1)])
+
     def test_query_summary_scope(self):
         from types import SimpleNamespace
         from sc2_official import graph_summaries

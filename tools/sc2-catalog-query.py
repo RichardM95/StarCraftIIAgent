@@ -420,9 +420,12 @@ class SqliteCatalogStore(CatalogStore):
             )
         )
         sources = Counter()
-        for row in self.conn.execute("SELECT source_classes FROM nodes"):
+        # Preserve first-seen order on tied counts while parsing each source
+        # combination just once, rather than decoding JSON for every node.
+        for row in self.conn.execute("SELECT source_classes, count(*) AS amount FROM nodes "
+                                     "GROUP BY source_classes ORDER BY min(rowid)"):
             for source in json.loads(row["source_classes"] or "[]"):
-                sources[source] += 1
+                sources[source] += row["amount"]
         return nodes, edges, kinds, families, sources
 
     def get_node(self, node_id: str) -> dict | None:
@@ -458,8 +461,10 @@ class SqliteCatalogStore(CatalogStore):
         from sc2_catalog_inputs import candidate_grams
         grams = candidate_grams(query) if self.has_grams else None
         columns = "n.id, n.label"
-        if kind or source_class:
-            columns += ", n.kind, n.source_classes"
+        if kind:
+            columns += ", n.kind"
+        if source_class:
+            columns += ", n.source_classes"
         params = {"pattern": f"%{query}%", "family": family.lower() if family else None,
                   "grams": grams}
         like = "(n.id LIKE :pattern OR n.label LIKE :pattern)"
@@ -481,6 +486,11 @@ class SqliteCatalogStore(CatalogStore):
                 grams = None
         elif family:
             scan += " AND lower(n.catalog_family) = :family"
+        elif (kind or source_class) and len(query.replace("%", "").replace("_", "")) >= 2:
+            # For short patterns without FTS hits, scan the narrow covering
+            # index first. Keep filters after exact-match disambiguation.
+            scan = (f"SELECT {columns} FROM nodes n WHERE n.rowid IN "
+                    f"(SELECT n.rowid FROM nodes n WHERE {like})")
         cursor = self.conn.cursor()
         cursor.row_factory = None
         if grams:
@@ -514,7 +524,7 @@ class SqliteCatalogStore(CatalogStore):
                 return [nid]
             keep = not kind or row[2] == kind
             if keep and source_class:
-                raw = row[3]
+                raw = row[-1]
                 if raw not in sources:
                     sources[raw] = source_class in json.loads(raw)
                 keep = sources[raw]
@@ -1238,6 +1248,7 @@ def command_production_chain(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = UIArgumentParser(description=__doc__)
+    parser.add_argument("--no-service", action="store_true", help="Run this query without the shared process")
     parser.add_argument("--graph", default=None, help="Graph path; default: selected project catalog, or sibling of explicit --db")
     parser.add_argument("--official-cache", type=Path, help="Cache identity must match the indexed selection; otherwise rebuild")
     parser.add_argument("--campaigns-dir", type=Path, help="Must match indexed Campaigns root; defaults to the recorded selection")
@@ -1253,6 +1264,8 @@ def build_parser() -> argparse.ArgumentParser:
     service = sub.add_parser("serve", help="Read-only JSON Lines session over stdin/stdout")
     service.add_argument("--verify-input-hashes", action="store_true", default=argparse.SUPPRESS,
                          help="Require input hashes for every request")
+    control = sub.add_parser("service", help="Inspect or stop the shared query process")
+    control.add_argument("action", choices=("status", "stop"))
     sub.add_parser("stats")
 
     find = sub.add_parser("find", help="Find graph nodes by substring")
@@ -1320,6 +1333,17 @@ def main() -> int:
                 or args.allow_stale or args.allow_incomplete_dependencies or args.allow_partial_official_cache):
             parser.error("serve requires the current default project and complete dependencies")
         return serve(parser, load_store, dispatch, force_strict=args.verify_input_hashes)
+    if args.command == "service":
+        from sc2_graph_auto import request
+        reply = request(dict(op=args.action))
+        print(json.dumps(reply or dict(ok=False, running=False)))
+        return 0
+    # Old standalone distributions and explicit scopes retain direct execution.
+    if not args.no_service and Path(__file__).with_name("sc2_graph_auto.py").is_file():
+        from sc2_graph_auto import query
+        from sc2_i18n import current_language
+        if query(args, sys.argv[1:], current_language()):
+            return 0
     return dispatch(args)
 
 

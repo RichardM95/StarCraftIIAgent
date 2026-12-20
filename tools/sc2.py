@@ -228,8 +228,15 @@ def inspect(args):
 
 
 def main(argv):
-    if argv[:2] == ["graph", "serve"]:
-        return subprocess.call([sys.executable, str(TOOLS / "sc2-catalog-query.py"), "serve", *argv[2:]])
+    if (argv[:2] == ["graph", "query"] and __name__ == "__main__"
+            and not any(arg.split("=", 1)[0] == "--project-id" for arg in argv[2:])):
+        # Reuse this CLI interpreter. The query entry point owns parsing and exit.
+        import runpy
+        sys.argv[1:] = argv[2:]
+        runpy.run_path(str(TOOLS / "sc2-catalog-query.py"), run_name="__main__")
+        return 0
+    if argv[:2] in (["graph", "serve"], ["graph", "service"]):
+        return subprocess.call([sys.executable, str(TOOLS / "sc2-catalog-query.py"), *argv[1:]])
     if argv and argv[0] == "graph":
         if len(argv) > 1 and argv[1] in ("index", "query", "solve", "mechanism", "prepare") and not any(
                 arg.split("=", 1)[0] == "--project-id" for arg in argv[2:]):
