@@ -298,3 +298,26 @@ def index_aliases(db):
         (logical_asset(label), ident) for ident, label in
         db.execute("SELECT id,label FROM nodes WHERE kind='asset' ORDER BY rowid")))
     db.execute("CREATE INDEX asset_name ON asset_aliases(logical)")
+
+
+def index_substrings(db):
+    """Store row IDs and unique trigrams only. LIKE remains authoritative."""
+    import sqlite3
+    try:
+        db.execute("""CREATE VIRTUAL TABLE node_grams USING fts5(
+            id, label, content='', tokenize='trigram', detail=none)""")
+    except sqlite3.OperationalError as exc:
+        if "no such module" in str(exc) or "no such tokenizer" in str(exc):
+            return False
+        raise
+    db.execute("INSERT INTO node_grams(rowid,id,label) SELECT rowid,id,label FROM nodes")
+    return True
+
+
+def candidate_grams(text):
+    # Use non-overlapping triples to bound posting list intersections.
+    # Avoid assumptions about Unicode case folding and SQL wildcards.
+    if not text.isascii() or len(text) < 3 or any(x in text for x in ("%","_",chr(0))):
+        return None
+    triples = dict.fromkeys(text[i:i+3] for i in range(0,min(72,len(text)-2),3))
+    return " AND ".join('"' + tri.replace('"', '""') + '"' for tri in triples)

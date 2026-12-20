@@ -221,6 +221,16 @@ def create_operations(service):
 
 
     @register(True)
+    def sc2_graph_solve(project_id: str, spec: dict) -> dict:
+        """条件数值求解 / Evaluate bounded numeric scenarios and constraints."""
+        from sc2_numeric import solve
+        service.record(project_id)
+        try:
+            return solve(spec)
+        except ValueError as exc:
+            raise SC2Error("invalid_numeric_spec", str(exc)) from exc
+
+    @register(True)
     def sc2_graph_mechanism(project_id: str, ability: str, proposed: str|None=None, probe_globals: dict|None=None) -> dict:
         """Inspect local ability ranges and predict isolated upgrade multipliers."""
         from sc2_mechanism import inspect_range
@@ -232,21 +242,10 @@ def create_operations(service):
             plan = result["change_plan"]
             plan["source_context_id"] = context["source_context_id"]
             plan["dependencies_complete"] = context["complete"]
-            usages = validator_usages(service, project_id, context,
-                                      [row["validator"] for row in plan["validator_review"]])
-            for row in plan["validator_review"]:
-                trace = usages[row["validator"]]
-                if "error" in trace:
-                    row["status"] = "unknown"
-                    row["error"] = trace["error"]
-                    continue
-                row["incoming"] = trace["incoming"]
-                if len({(edge["from"]["catalog"], edge["from"]["object_id"])
-                        for edge in trace["incoming"]}) > 1:
-                    row["status"] = "shared"
-                elif row["status"] != "shared":
-                    uncertain = not context["complete"] or trace["warnings"] or not trace["incoming"]
-                    row["status"] = "unknown" if uncertain else "review_branch"
+            from sc2_decision import decide
+            names = {key for row in plan["validator_review"] for key in row["upstream"]}
+            usages = validator_usages(service, project_id, context, sorted(names))
+            decide(result, usages, context["complete"])
         if probe_globals is not None:
             if not result["probe_plan"] or len(set(probe_globals.values())) != 2:
                 raise SC2Error("invalid_gameplay_probe", "Require a range case and two distinct GUI observations")

@@ -639,9 +639,19 @@ def validator_usages(service, project_id, ctx, identifiers):
                     meta = dict(db.execute("select k,v from meta where k in ('generation','version','warnings')"))
                     if meta.get("generation") == ctx["source_context_id"] and meta.get("version") == INDEX_VERSION:
                         warnings = json.loads(meta["warnings"])
+                        # Follow indirect owners in this same read snapshot, including
+                        # validator parents defined outside the local ability tree.
+                        pending = set(keys)
                         for key in keys:
                             try:
-                                results[key[1]] = indexed_trace(db, key, warnings, True, ctx["fingerprints"])
+                                trace = indexed_trace(db, key, warnings, True, ctx["fingerprints"])
+                                results[key[1]] = trace
+                                for edge in trace["incoming"]:
+                                    src = edge["from"]
+                                    parent = (src["catalog"], src["object_id"])
+                                    if parent[0] == "Validator" and parent not in pending and len(pending) < 4096:
+                                        pending.add(parent)
+                                        keys.append(parent)
                             except SC2Error as exc:
                                 results[key[1]] = {"error":exc.code}
                         return results

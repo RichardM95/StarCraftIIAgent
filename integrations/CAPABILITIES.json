@@ -563,6 +563,11 @@
       "default_local_tool": null
     },
     {
+      "operation": "sc2_graph_solve",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
       "operation": "sc2_graph_mechanism",
       "ownership": "shared",
       "default_local_tool": null

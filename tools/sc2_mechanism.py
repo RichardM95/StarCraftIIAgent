@@ -1,5 +1,6 @@
 """Read-only range analysis for SC2 ability, search, upgrade and validator declarations."""
 import argparse
+from sc2_numeric import modify
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -43,7 +44,9 @@ def condition_graph(objects, obj, next_effect):
                 pending.append((target_kind, target))
         for child in item:
             value = child.get("value")
-            if child.tag in ("Negate", "Type", "Find", "Compare", "Filters", "SearchFilters", "Behavior"):
+            if child.tag == "Value" and item.tag == "CValidatorUnitType":
+                node["Value"] = value
+            elif child.tag in ("Negate", "Type", "Find", "Compare", "Filters", "SearchFilters", "Behavior"):
                 node[child.tag] = value
             elif child.tag in ("CombineArray","ValidatorArray"):
                 link(child.tag, "Validator", value)
@@ -101,7 +104,7 @@ def range_changes(fields, base, desired, scenarios, validators, objects, seen):
                 else:
                     uses.add((tag,ident))
         review.append(dict(validator=vid, current=radii, possible=sorted(map(str,matches)),
-                           consumers=sorted(uses), status="shared" if len(uses)>1 else "requires_effective_references"))
+                           upstream=sorted(visited), consumers=sorted(uses), status="shared" if len(uses)>1 else "requires_effective_references"))
     return {"operations":operations, "validator_review":review, "apply":False,
             "requires":["active_dependencies","effective_references","explicit_array_slots","source_context"]}
 
@@ -163,8 +166,8 @@ def inspect_range(target, ability, proposed=None):
             factors = {m.get("Reference"): _number(m.get("Value")) for m in modifiers}
             multipliers = [factors.get(f, Decimal(1)) for f in fields]
             scenarios.append(dict(upgrade=ident, multipliers=list(map(str, multipliers)),
-                                  current=[str(v*m) for v, m in zip(base, multipliers)],
-                                  predicted=[str(v*m) for v, m in zip(desired, multipliers)]))
+                                  current=[str(modify(v,"Multiply",m)) for v, m in zip(base, multipliers)],
+                                  predicted=[str(modify(v,"Multiply",m)) for v, m in zip(desired, multipliers)]))
 
     seen = set()
     validators = {}
@@ -205,7 +208,11 @@ def inspect_range(target, ability, proposed=None):
         batches.append(dict(kind="coverage_mask", expected={"matched_mask": (1 << len(group))-1},
                             cases=[dict(item, bit=1 << i) for i,item in enumerate(group)]))
     follow = areas[0].get("Effect")
-    return dict(condition_graph=condition_graph(objects, obj, follow),
+    from sc2_scenarios import derive
+    graph = condition_graph(objects, obj, follow)
+    derived = ({"blocked":"unresolved_modifiers"} if unknown else
+               derive(root, objects, obj, graph, scenarios, validators, base, desired, sources))
+    return dict(condition_graph=graph, derived=derived,
                 change_plan=range_changes(fields, base, desired, scenarios, validators, objects, seen),
                 ability=ability, probe_plan=batches, probe_state="requires_isolated_map",
                 review_scope="validator candidates by matching local radius only",

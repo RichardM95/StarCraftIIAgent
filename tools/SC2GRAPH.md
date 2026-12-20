@@ -52,3 +52,28 @@
 | package | 启动器 ZIP 与工具源码发布用途不同。未验证外部启动器契约，未接入此命令 |
 
 原 PR 的 WoL 经验用于审核依赖冲突、ID 边界和本地化遮蔽。改名前先按家族定位冲突并检查引用，保留同名前缀及不同类型对象。不要用依赖重排代替隔离对象。比较本地化时检查键、语言和实际内容，同名键可能是有意覆盖。
+
+## 条件数值与范围验收
+
+用 `python tools/sc2.py graph solve --spec example.json --ui-language zh-CN` 求解下列示例，或把同一对象作为 `sc2_graph_solve` 的 `spec`。结果只有 level=2 满足目标。十进制输入建议使用字符串。
+
+```json
+{
+  "domains": {"level": [0, 1, 2, 3]},
+  "fields": {"range": "10"},
+  "updates": [
+    {"field": "range", "op": "Add", "value": 1, "levels": "$level"},
+    {"field": "range", "op": "Multiply", "value": "0.91", "when": ["Gt", "$level", 0]}
+  ],
+  "where": ["Eq", "$range", "10.92"],
+  "outputs": {"radius": "$range"}
+}
+```
+
+按顺序定义字段和执行更新，`$名称` 引用当前值。二元运算支持 Add、Subtract、Multiply、Divide、Set、Min、Max，比较支持 Eq、Ne、Lt、Le、Gt、Ge。逻辑运算支持 And、Or、Not，三元表达式支持 If 和 Clamp。最多 4096 个输入组合、每次 1024 级、表达式深度 32、总预算 250000。无解只表示所列域内无解。缺值、超限或除零会报错。计算使用 34 位十进制精度，游戏定点误差需通过运行核对。
+
+`graph mechanism --target PATH --ability ID --range 12` 的 `derived` 可产出 `range_boundary` 模板和 `spec`，供隔离测试图的 `sc2_probe_prepare` 使用。仅解析显式的单范围倍率、玩家一二值升级、完整互斥的 Or/And 分支和可识别的升级设置函数。生成脚本只读，交叉核对 Triggers 中的 ID。选择首个本地候选目标，保留推导前提。缺失证据时检查 `blocked`。准备探针前需确保测试图已装载对应候选数据，按运行 ID 回读断言。
+
+通过项目接口传入 `proposed` 时，沿有效引用向上追踪验证器。仅当条件、槽位和独占引用均明确才将联动项加入候选。共享时列出隔离和整体修改的影响，缺证、循环、警告或依赖不全时保留复核。计划始终不直接写入。
+
+重建项目索引时，支持 SQLite FTS5 trigram 的环境会建立无正文的子串索引。ASCII 查询先筛选再用 LIKE 复核。旧库、短词、非 ASCII 或带通配符的查询仍可用原路径。

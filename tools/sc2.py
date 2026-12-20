@@ -229,10 +229,10 @@ def inspect(args):
 
 def main(argv):
     if argv and argv[0] == "graph":
-        if len(argv) > 1 and argv[1] in ("index", "query", "mechanism", "prepare") and not any(
+        if len(argv) > 1 and argv[1] in ("index", "query", "solve", "mechanism", "prepare") and not any(
                 arg.split("=", 1)[0] == "--project-id" for arg in argv[2:]):
             script = {"index": "build-sc2-catalog-graph.py", "query": "sc2-catalog-query.py",
-                      "mechanism": "sc2_mechanism.py", "prepare": "sc2_prepare.py"}[argv[1]]
+                      "solve": "sc2_numeric.py", "mechanism": "sc2_mechanism.py", "prepare": "sc2_prepare.py"}[argv[1]]
             return subprocess.call([sys.executable, str(TOOLS / script), *argv[2:]])
         return subprocess.call([sys.executable, str(TOOLS / "sc2-local.py"), "graph", *argv[1:]])
     if argv and argv[0] in COMMANDS:

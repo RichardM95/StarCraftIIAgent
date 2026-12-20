@@ -671,8 +671,9 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
             """,
             [(e.source, e.target, e.type, e.evidence, e.source_file, e.source_class) for e in edges],
         )
-        from sc2_catalog_inputs import index_aliases
+        from sc2_catalog_inputs import index_aliases, index_substrings
         index_aliases(conn)
+        index_substrings(conn)
         conn.executescript(
             """
             CREATE INDEX idx_nodes_kind ON nodes(kind);

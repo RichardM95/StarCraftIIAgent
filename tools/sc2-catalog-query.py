@@ -365,6 +365,8 @@ class SqliteCatalogStore(CatalogStore):
         from sc2_catalog_inputs import attach_official
         try:
             attach_official(self.conn, ROOT)
+            self.has_grams = bool(self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_grams'").fetchone())
         except Exception:
             self.conn.close()
             raise
@@ -435,7 +437,19 @@ class SqliteCatalogStore(CatalogStore):
         params.extend([f"%{query}%", f"%{query}%"])
         if where:
             sql += " WHERE " + " AND ".join(where)
-        rows = self.conn.execute(sql, params).fetchall()
+        from sc2_catalog_inputs import candidate_grams
+        grams = candidate_grams(query) if self.has_grams else None
+        if grams:
+            try:
+                rows = self.conn.execute(sql + " AND rowid IN (SELECT rowid FROM node_grams "
+                                         "WHERE node_grams MATCH ?)", [*params, grams]).fetchall()
+            except sqlite3.OperationalError as exc:
+                if not any(x in str(exc) for x in ("no such module", "no such tokenizer")):
+                    raise
+                self.has_grams = False
+                rows = self.conn.execute(sql, params).fetchall()
+        else:
+            rows = self.conn.execute(sql, params).fetchall()
         exact = [row["id"] for row in rows if row["id"].lower() == query or row["label"].lower() == query]
         if exact:
             return exact[:1]
