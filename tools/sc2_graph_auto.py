@@ -8,8 +8,6 @@ from multiprocessing.connection import Client, Listener
 import os
 from pathlib import Path
 import queue
-import runpy
-import secrets
 import subprocess
 import sys
 import threading
@@ -36,10 +34,16 @@ def settings(local=False):
     key = [str(ROOT), sys.executable, sys.version, idle, os.environ.get("SC2_MODS_PATH"),
            ctypes.windll.shell32.IsUserAnAdmin(), os.environ.get("USERPROFILE"), local]
     digest = hashlib.sha256(json.dumps(key).encode())
-    for path in [config, *sorted(TOOLS.glob("sc2*.py")), TOOLS / "sc2_ui_messages.json",
+    # Keep the same case-insensitive Windows selection and hash every byte.
+    # scandir propagates enumeration errors instead of silently omitting tools.
+    with os.scandir(TOOLS) as entries:
+        scripts = sorted(Path(e.path) for e in entries
+                         if e.name.lower().startswith("sc2") and e.name.lower().endswith(".py"))
+    for path in [config, *scripts, TOOLS / "sc2_ui_messages.json",
                  ROOT / "integrations/sc2-editor-mcp/src/sc2_mcp/graph_reuse.py"]:
         digest.update(path.name.encode())
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        with open(path, "rb", buffering=0) as source:
+            digest.update(hashlib.sha256(source.read()).digest())
     state = (ROOT / ".runtime/queries" if local else
              Path(os.environ["LOCALAPPDATA"]) / "StarCraftIIAgent" / "queries")
     return state / digest.hexdigest()[:32], idle
@@ -150,9 +154,30 @@ def query(args, argv, language):
     if (args.no_service or args.db or args.graph or args.allow_stale or args.official_cache
             or args.campaigns_dir or args.allow_partial_official_cache or args.allow_incomplete_dependencies):
         return False
-    response = request(dict(op="query", argv=argv[argv.index(args.command):], language=language,
-                            strict=args.verify_input_hashes, locale=args.locale,
-                            auto=not args.no_auto_rebuild))
+    return _send_query(argv[argv.index(args.command):], language, args.verify_input_hashes,
+                       args.locale, not args.no_auto_rebuild)
+
+
+def fast_query(argv):
+    """Recognize only the unambiguous default scope. Worker still parses the command."""
+    if len(argv) < 3 or argv[0] != "--ui-language" or argv[1] not in ("zh-CN", "en"):
+        return None
+    options = set()
+    pos = 2
+    while pos < len(argv) and argv[pos] in ("--no-auto-rebuild", "--verify-input-hashes"):
+        options.add(argv[pos])
+        pos += 1
+    if (pos == len(argv) or argv[pos] not in {"find", "show", "providers", "stats", "path",
+            "unit-chain", "actor-chain", "production-chain", "ability-chain", "unresolved"}
+            or any(arg.split("=", 1)[0] in {"--help", "-h", "--project-id", "--ui-language",
+                                            "--no-service"} for arg in argv[pos:])):
+        return None
+    return _send_query(argv[pos:], argv[1], "--verify-input-hashes" in options, None,
+                       "--no-auto-rebuild" not in options)
+
+
+def _send_query(argv, language, strict, locale, auto):
+    response = request(dict(op="query", argv=argv, language=language, strict=strict, locale=locale, auto=auto))
     if not isinstance(response, dict) or not response.get("ok"):
         return False
     row = response["results"][0]
@@ -163,14 +188,17 @@ def query(args, argv, language):
 
 class Handler:
     def __init__(self):
+        import runpy
         from sc2_graph_session import Inputs
         self.module = runpy.run_path(str(TOOLS / "sc2-catalog-query.py"))
         self.parser = self.module["build_parser"]()
         self.session = Inputs()
         self.catalog = Inputs()
         self.calls = 0
+        self.context = {}
 
     def close(self):
+        self.context.clear()
         self.session.reset()
         self.catalog.reset()
 
@@ -198,12 +226,20 @@ class Handler:
         return dict(ok=True, validation=self.catalog.metrics)
 
     def handle(self, message):
+        from sc2_catalog_inputs import manifest_context
+        token = manifest_context.set(self.context)
+        try:
+            return self._handle(message)
+        finally:
+            manifest_context.reset(token)
+
+    def _handle(self, message):
         from sc2_graph_session import execute
         from sc2_components import component_session
         op = message["op"]
         if op == "catalog":
             return component_session(self.check_catalog)(message)
-        if op != "query" or message["language"] not in ("en", "zh-CN"):
+        if op not in ("query", "batch") or message["language"] not in ("en", "zh-CN"):
             return None
 
         @component_session
@@ -214,11 +250,14 @@ class Handler:
             # leave any rebuild and publication to the original CLI.
             return self.module["read_store"](args, self.module["auto_context"](args))
 
-        return execute(dict(argv=message["argv"], strict=message["strict"]), self.parser,
+        payload = (message["payload"] if op == "batch"
+                   else dict(argv=message["argv"], strict=message["strict"]))
+        return execute(payload, self.parser,
                        load, self.module["dispatch"], self.session, message["language"])
 
 
 def _run(folder, idle, local):
+    import secrets
     endpoint = folder / "endpoint.json"
     name, key = secrets.token_hex(20), secrets.token_bytes(32)
     incoming = queue.Queue(32)

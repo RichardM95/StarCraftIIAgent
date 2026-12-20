@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Iterable
 
 from sc2_dependencies import build_dependency_graph, resolve_dependency_root, dependency_state, IncompleteDependenciesError, RECURSION_DISABLED, official_research_allowed
-from sc2_catalog_inputs import changed_input, index_inputs, manifest_path, read_manifest, MANIFEST_VERSION
+from sc2_catalog_inputs import preserve_edge_order, changed_input, index_inputs, manifest_path, read_manifest, MANIFEST_VERSION
 from sc2_paths import catalog_output_dir, find_project_mods, load_project_config, resolve_configured_path, ensure_project_data
 from sc2_components import component_exists, component_session
 
@@ -829,9 +829,51 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
     return store
 
 
+def _stats_revision(path):
+    """Fingerprint a rollback-mode Windows database without keeping it open."""
+    # Closing a second descriptor can release SQLite's POSIX process locks.
+    if os.name != "nt":
+        return None
+    try:
+        for suffix in ("-wal", "-journal"):
+            try:
+                os.stat(str(path) + suffix)
+            except FileNotFoundError:
+                continue
+            return None
+        with path.open("rb", buffering=0) as db:
+            info = os.fstat(db.fileno())
+            header = db.read(100)
+        # Include SQLite's file change counter even for same-size, same-time writes.
+        if (not info.st_ino or len(header) != 100 or header[:16] != b"SQLite format 3\x00"
+                or header[18:20] != b"\x01\x01"):
+            return None
+        return (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, header)
+    except OSError:
+        return None
+
+
+def _session_stats(store, args):
+    session = getattr(args, "_session", None)
+    if (session is None or not session.identity or not isinstance(store, SqliteCatalogStore)
+            or getattr(args, "verify_input_hashes", False)):
+        return store.stats()
+    before = _stats_revision(store.path)
+    if before is None:
+        session.stats_cache = None
+        return store.stats()
+    key = (session.identity[1]["build_id"], before)
+    cached = session.stats_cache
+    if cached and cached[0] == key:
+        return cached[1]
+    result = store.stats()
+    session.stats_cache = (key, result) if before == _stats_revision(store.path) else None
+    return result
+
+
 def command_stats(args: argparse.Namespace) -> None:
     store = load_store(args)
-    nodes, edges, kinds, families, sources = store.stats()
+    nodes, edges, kinds, families, sources = _session_stats(store, args)
     print(tr('Nodes: {p0}', p0=nodes))
     print(tr('Edges: {p0}', p0=edges))
     print(tr('Node kinds: {p0}', p0=", ".join(f"{k}={v}" for k, v in kinds.most_common(8))))
@@ -1265,7 +1307,7 @@ def build_parser() -> argparse.ArgumentParser:
     service.add_argument("--verify-input-hashes", action="store_true", default=argparse.SUPPRESS,
                          help="Require input hashes for every request")
     control = sub.add_parser("service", help="Inspect or stop the shared query process")
-    control.add_argument("action", choices=("status", "stop"))
+    control.add_argument("action", choices=("status", "stop", "batch"))
     sub.add_parser("stats")
 
     find = sub.add_parser("find", help="Find graph nodes by substring")
@@ -1335,6 +1377,32 @@ def main() -> int:
         return serve(parser, load_store, dispatch, force_strict=args.verify_input_hashes)
     if args.command == "service":
         from sc2_graph_auto import request
+        if args.action == "batch":
+            from sc2_i18n import current_language
+            from sc2_graph_session import Inputs, execute
+            if (args.db or args.graph or args.allow_stale or args.official_cache or args.campaigns_dir
+                    or args.locale or args.allow_incomplete_dependencies or args.allow_partial_official_cache):
+                parser.error("Batch requires the current complete default project")
+            try:
+                payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+                if not isinstance(payload, dict) or "batch" not in payload:
+                    raise ValueError("Expected a JSON object with batch")
+                if args.verify_input_hashes:
+                    payload["strict"] = True
+                language = current_language()
+                reply = None if args.no_service else request(
+                    dict(op="batch", language=language, auto=False, locale=None, payload=payload))
+                if reply is None:
+                    session = Inputs()
+                    try:
+                        reply = execute(payload, parser, load_store, dispatch, session, language)
+                    finally:
+                        session.reset()
+            except (ValueError, OSError, sqlite3.Error, SystemExit) as exc:
+                print(json.dumps(dict(ok=False, error=str(exc))))
+                return 1
+            print(json.dumps(reply))
+            return 0
         reply = request(dict(op=args.action))
         print(json.dumps(reply or dict(ok=False, running=False)))
         return 0

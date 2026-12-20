@@ -6,6 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import stat
 from pathlib import Path
 import sys
 import time
@@ -83,12 +84,15 @@ class Inputs:
         self.components = {}
         self.dirty = set()
         self.metrics = {}
+        self.stats_cache = None
 
     def poll(self):
         dirty = self.watch.poll()
         if dirty is None:
             self.reset()
             return False
+        if dirty:
+            self.stats_cache = None
         self.dirty.update(dirty)
         return not dirty
 
@@ -128,13 +132,15 @@ class Inputs:
             mode = "strict"
         self.metrics = dict(mode=mode, watched=len(self.watch.handles),
                             invalidated=len(self.dirty), affected_components=len(affected), reusable_paths=0)
-        if mode != "incremental":
+        # A fresh session can also prove canonical names in bulk. It must
+        # establish its watches first and must not trust any prior listing.
+        if not self.watch.handles:
             self.dirty.clear()
             return {}
 
         def confirm(group):
             directory, items = group
-            if directory in self.dirty or self.owners.get(directory) in affected:
+            if directory in self.dirty or (mode == "incremental" and self.owners.get(directory) in affected):
                 return {}
             try:
                 # Check current spelling and reject junctions/links even if a
@@ -143,7 +149,8 @@ class Inputs:
                     return {}
                 with os.scandir(directory) as entries:
                     names = {e.name for e in entries
-                             if e.is_file(follow_symlinks=False) and not e.is_junction()}
+                             if e.is_file(follow_symlinks=False) and not (getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)
+                                      & stat.FILE_ATTRIBUTE_REPARSE_POINT)}
                 return {p.as_posix(): p for p in items if p.name in names}
             except (OSError, RuntimeError):
                 return {}
@@ -152,7 +159,12 @@ class Inputs:
         for confirmed in _path_batches(list(self.groups.items()), confirm):
             known.update(confirmed)
         self.dirty.clear()
-        self.metrics["reusable_paths"] = len(known)
+        # Strict mode uses only this invocation's directory evidence for
+        # inventory discovery. No previous file digest or stat is reusable.
+        if strict:
+            self.metrics["confirmed_paths"] = len(known)
+        else:
+            self.metrics["reusable_paths"] = len(known)
         return known
 
 
@@ -190,6 +202,7 @@ def execute(request, parser, load, dispatch, session, language, force_strict=Fal
                     raise ValueError("The session requires a bound SQLite project index")
                 for args in parsed:
                     args._snapshot = store
+                    args._session = session
                     output, diagnostics = io.StringIO(), io.StringIO()
                     with redirect_stdout(output), redirect_stderr(diagnostics):
                         dispatch(args)
@@ -198,7 +211,8 @@ def execute(request, parser, load, dispatch, session, language, force_strict=Fal
                 if hasattr(store, "close"):
                     store.close()
         if session.poll():
-            return dict(ok=True, results=results, validation=dict(session.metrics, retries=attempt))
+            return dict(ok=True, results=results, validation=dict(session.metrics, retries=attempt,
+                        build_id=session.identity[1].get("build_id") if session.identity else None))
         session.reset()
     raise ValueError("Inputs changed during both attempts. Retry with stable inputs.")
 

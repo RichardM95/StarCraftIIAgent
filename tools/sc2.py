@@ -1,15 +1,28 @@
 """SC2 command router. Existing commands retain their own argument parsers."""
+import sys
+
+# Avoid loading the full router and Catalog stack twice on ordinary CLI reads.
+if __name__ == "__main__" and sys.argv[1:3] == ["graph", "query"] and sys.platform == "win32":
+    from pathlib import Path
+    if Path(__file__).with_name("sc2_graph_auto.py").is_file():
+        from sc2_graph_auto import fast_query
+        sys.stdout.reconfigure(encoding="utf-8")
+        result = fast_query(sys.argv[3:])
+        if result:
+            sys.exit(0)
+        if result is False:
+            sys.argv.insert(3, "--no-service")
+
 import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 
 import sc2_diagnostics as diag
 from sc2_catalog_inputs import base_path, graph_health
 from sc2_ledger import records
-from sc2_route import route as route_task
+from sc2_route import RULES, RISKS, route as route_task
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -27,30 +40,6 @@ COMMANDS = {
     "strings": "audit-gamestrings-anchors.py", "cards": "audit-actor-and-card-integrity.py",
     "tests": "test-suite.py", "init": "init-project.py", "deploy": "deploy-mod.py",
     "integration": "sc2-integration.py",
-}
-# Entries without a checker are deliberately unavailable to automated checks.
-# The same argument templates drive both discovery and execution.
-RULES = {
-    "trigger.coverage": ("Components", "error", "coverage --target {target} --check-static", "Verify GUI generation and static compilation"),
-    "docs.links": ("docs", "error", "links {target}", "Repair broken local links and anchors"),
-    "docs.pairs": ("docs", "error", "translations {target}", "Synchronize translated pages and UI messages"),
-    "skills.metadata": ("skills", "error", "skill-check", "Check skill frontmatter, routing reachability, and size"),
-    "component.static": ("Components", "error", "validate --mod-dir {target}", "Run XML and Galaxy checks"),
-    "cards.effective": ("Unit", "error", "cards --mode effective --mod-dir {target} --unit {id}", "Check inherited command cards"),
-    "trigger.ids": ("Triggers", "error", "trigger-ids {target} --check", "Inspect collisions before exporting a candidate"),
-    "wave.scaling": ("Triggers", "error", "wave-verify {baseline} {target}", "Compare 75% ceiling and difficulty bindings"),
-    "issue.evidence": ("ledger", "error", "issues --ledger {target}", "Check status, route and evidence"),
-    "catalog.id": ("Catalog", "review", "find-id {id} --target {target}", "Review local and inherited declarations"),
-    "source.mode": ("project", "error", "where", "Resolve configured source before editing"),
-    "source.generated": ("Galaxy", "manual", None, "Edit Triggers or handwritten includes"),
-    "catalog.semantic": ("Components", "review", "diff-dep --semantic --baseline {baseline} --current {target}", "Inspect changed objects and ordered fields"),
-    "catalog.rename": ("Catalog", "review", None, "Preview rename-id, review callers, verify ref-check"),
-    "catalog.override": ("Catalog", "review", "dep-conflicts --target {target}", "Review declaration layers and verify effective fields"),
-    "catalog.reference": ("Unit", "review", "unit-closure --target {target} --unit {id}", "Resolve missing typed links"),
-    "scripts.callbacks": ("Galaxy", "partial", None, "Verify callback signatures with sc2-editor-mcp/script.py in project context"),
-    "text.anchors": ("locale", "error", "strings --mod-dir {target}", "Repair missing localized keys"),
-    "terrain.capabilities": ("map", "review", "terrain capabilities", "Check supported terrain drawing operations"),
-    "runtime.acceptance": ("map", "manual", None, "Record actual gameplay evidence"),
 }
 
 
@@ -92,9 +81,21 @@ def parser():
             p.add_argument("--query", help="Search issue headings and body / 搜索账本标题和正文")
             p.add_argument("--status", help="Exact lifecycle status / 精确验收状态")
         if name == "start":
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--verify-plan", action="store_true", help="Run bound CLI checks and report pending evidence")
+            p.add_argument("--target", type=Path)
+            p.add_argument("--baseline", type=Path)
+            p.add_argument("--ledger", type=Path)
+            p.add_argument("--id")
+            mode.add_argument("--route-only", action="store_true", help="Plan without opening a project or starting workers")
             p.add_argument("--task", action="append", help="Registered task ID, repeat for multiple intents")
             p.add_argument("--intent", choices=("read","change"), default="read")
-            p.add_argument("--risk", action="append")
+            p.add_argument(
+                "--risk",
+                action="append",
+                choices=RISKS,
+                help="Risk flag (repeatable): shared, conflict, incomplete, cross_gameplay, irreversible",
+            )
         if name == "record":
             p.add_argument("--ledger", type=Path)
         if name == "find-id":
@@ -130,19 +131,39 @@ def parser():
 
 
 def suggested_checks(query, tasks=None):
-    text = query.casefold()
-    registry = json.loads((ROOT / "integrations/CAPABILITIES.json").read_text("utf-8"))
-    checks = []
-    for route in registry["routes"]:
-        if route['id'] not in (tasks or ()) and not any(term in text for term in route["match"]):
+    return route_task(query, tasks)["suggestions"]
+
+
+def verify_plan(args, plan):
+    """Execute only built-in checkers, never registry text or unbound templates."""
+    pending = []
+    for item in plan["required_checks"]:
+        rule = item["rule"]
+        template = RULES.get(rule, (None, None, None))[2]
+        if not template:
+            pending.append(rule)
             continue
-        skill = route["skill"]
-        rule = route["rule"]
-        if skill not in registry["workflows"]:
-            raise ValueError(f"Unknown workflow: {skill}")
-        command = route.get("command") or RULES[rule][2] or "rename-id --help"
-        checks.append(dict(rule=rule, skill=skill, command="python tools/sc2.py " + command))
-    return checks
+        fields = {"target": args.ledger if rule == "issue.evidence" else args.target,
+                  "baseline": args.baseline, "id": args.id}
+        command = [sys.executable, str(TOOLS / "sc2.py"), "check", "--rule", rule,
+                   "--ui-language", args.ui_language]
+        for name, value in fields.items():
+            if "{" + name + "}" in template:
+                if not value:
+                    break
+                command.extend(["--" + name, str(value)])
+        else:
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+                                    encoding="utf8", errors="replace")
+            item["status"] = "passed" if result.returncode == 0 else "failed"
+            plan["evidence"].append(dict(rule=rule, exit_code=result.returncode, argv=command[2:],
+                                         output=(result.stdout + result.stderr)[-1500:]))
+            if not result.returncode:
+                continue
+        pending.append(rule)
+    plan["blocking_reasons"].extend(pending)
+    plan["verified"] = not plan["blocking_reasons"] and not plan["approval_required"]
+    return [] if plan["verified"] else ["Outstanding checks or review required"]
 
 
 def inspect(args):
@@ -167,12 +188,20 @@ def inspect(args):
             path = data / "docs/issues.md"
         return records(path, args.query, args.status), []
     if command in ("where", "start"):
+        plan = None
+        if command == "start" and (args.route_only or args.verify_plan or args.query or args.task or args.risk or args.intent == "change"):
+            plan = route_task(args.query or "", args.task, intent=args.intent, risks=args.risk)
+            if args.verify_plan:
+                problems = verify_plan(args, plan)
+                return [dict(route=plan, checks=plan["suggestions"])], problems
+            if args.route_only:
+                return [dict(route=plan, checks=plan["suggestions"])], []
         info = diag.location(ROOT)
         problems = [] if info["ready"] else ["source unavailable"]
-        if command == "start" and (args.query or args.task or args.risk or args.intent == "change"):
-            info["route"] = route_task(args.query or "", args.task, intent=args.intent, risks=args.risk)
-            info["checks"] = suggested_checks(args.query or "", info["route"]["tasks"])
-        if command == "start" and info.get("source") and info["ready"]:
+        if plan:
+            info.update(route=plan, checks=plan["suggestions"])
+        if (command == "start" and info.get("source") and info["ready"]
+                and (not plan or plan["prepare_graph"])):
             from sc2_prepare import prepare
             try:
                 info["graph"] = prepare(info["source"])

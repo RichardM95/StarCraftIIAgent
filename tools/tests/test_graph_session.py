@@ -68,6 +68,36 @@ class SessionTests(unittest.TestCase):
         return execute(request or {"argv": self.argv}, self.parser, query.load_store,
                        query.dispatch, self.session, "en")
 
+    def test_stats_order_refresh_and_strict(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript("""
+                ALTER TABLE nodes ADD COLUMN kind TEXT;
+                ALTER TABLE nodes ADD COLUMN source_classes TEXT;
+                UPDATE nodes SET kind='catalog_object', source_classes='["Z"]';
+                INSERT INTO nodes VALUES('b','B','Abil','{}','catalog_object','["A"]');
+                INSERT INTO nodes VALUES('c','C',NULL,'{}','misc','["Z","A"]');
+                CREATE TABLE edges(id INTEGER);
+            """)
+        db.close()
+        result = self.ask(argv=["stats"])["results"]
+        self.assertIn("Z=2, A=2", result[0]["stdout"])
+        self.assertIn("Abil=1, Unit=1", result[0]["stdout"])
+        if os.name == "nt" and self.session.stats_cache:
+            with patch.object(query.SqliteCatalogStore, "stats", side_effect=AssertionError):
+                self.assertEqual(self.ask(argv=["stats"])["results"], result)
+        before = self.db.stat()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE nodes SET source_classes='[\"Y\"]' WHERE id='b'")
+        db.close()
+        os.utime(self.db, ns=(before.st_atime_ns, before.st_mtime_ns))
+        fresh = self.ask(argv=["stats"])["results"]
+        self.assertIn("Y=1", fresh[0]["stdout"])
+        self.assertNotEqual(fresh, result)
+        with patch.object(query, "_stats_revision", side_effect=AssertionError):
+            self.assertEqual(self.ask(argv=["stats"], strict=True)["results"], fresh)
+        self.session.reset()
+        self.assertIsNone(self.session.stats_cache)
+
     def test_automatic_worker_revalidates_and_honors_strict(self):
         from sc2_graph_auto import Handler
         worker = Handler()
@@ -76,6 +106,9 @@ class SessionTests(unittest.TestCase):
         with patch.dict(worker.module["read_store"].__globals__,
                         ROOT=self.root, catalog_output_dir=lambda _: self.root):
             first = worker.handle(message)
+            batch = worker.handle(dict(message, op="batch", payload=dict(batch=[self.argv, self.argv])))
+            self.assertEqual(batch["results"], first["results"] * 2)
+            self.assertTrue(batch["validation"]["build_id"])
             self.assertEqual(first["results"], self.ask()["results"])
             self.assertEqual(worker.handle(dict(message, strict=True))["validation"]["mode"], "strict")
             old = self.unit.stat()

@@ -896,7 +896,10 @@
       "rule": "trigger.coverage",
       "skill": "sc2-map-triggers",
       "id": "trigger.coverage",
-      "depth": "local"
+      "depth": "local",
+      "topics": [
+        "galaxy-triggers-and-functions"
+      ]
     },
     {
       "match": [
@@ -905,7 +908,9 @@
         "locale",
         "技能说明",
         "提示文本",
-        "tooltip"
+        "tooltip",
+        "按钮说明",
+        "说明文字"
       ],
       "rule": "text.anchors",
       "skill": "sc2-localization",
@@ -1027,6 +1032,307 @@
       "command": "graph symbols --help",
       "id": "scripts.callbacks",
       "depth": "local"
+    },
+    {
+      "match": [
+        "actor",
+        "表现事件",
+        "特效接线",
+        "贴图切换",
+        "不可见单位",
+        "vfx"
+      ],
+      "rule": "component.static",
+      "skill": "sc2-actor-system",
+      "command": "graph objects --help",
+      "id": "actor",
+      "depth": "local",
+      "topics": [
+        "sc2data-actors-visuals"
+      ]
+    },
+    {
+      "match": [
+        "bank",
+        "存档",
+        "跨关恢复",
+        "旧档兼容",
+        "campaign save"
+      ],
+      "rule": "trigger.coverage",
+      "skill": "sc2-bank-system",
+      "command": "triggers --help",
+      "id": "bank",
+      "depth": "mechanism"
+    },
+    {
+      "match": [
+        "boss",
+        "首领战",
+        "boss血条",
+        "转阶段",
+        "预警弹幕"
+      ],
+      "rule": "trigger.coverage",
+      "skill": "sc2-boss-encounters",
+      "command": "triggers --help",
+      "id": "boss",
+      "depth": "mechanism"
+    },
+    {
+      "match": [
+        "肉鸽",
+        "roguelike",
+        "诅咒",
+        "冻结商品",
+        "商店刷新",
+        "天赋池"
+      ],
+      "rule": "catalog.override",
+      "skill": "sc2-roguelike-mechanics",
+      "command": "graph query --help",
+      "id": "roguelike",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "导出天赋",
+        "天赋清单",
+        "天赋excel",
+        "talent export"
+      ],
+      "rule": "catalog.id",
+      "skill": "sc2-roguelike-talent-export",
+      "command": "graph query --help",
+      "id": "talent.export",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "单位迁移",
+        "层合并",
+        "unit migration",
+        "mod layer merge"
+      ],
+      "rule": "catalog.reference",
+      "skill": "sc2-unit-migration",
+      "command": "migrate --help",
+      "id": "unit.migration",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "m3模型",
+        "blender导出",
+        "炮台挂载",
+        "炮口错位",
+        "m3 model"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-m3-modeling",
+      "command": "graph preview --help",
+      "id": "m3.model",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "肖像",
+        "portraitmodel",
+        "portraitactor",
+        "unit portrait"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-unit-portrait",
+      "command": "graph search --help",
+      "id": "portrait",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "单位外观",
+        "队伍色",
+        "战场外观",
+        "unit appearance"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-unit-actor-art",
+      "command": "graph search --help",
+      "id": "unit.art",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "美术规范",
+        "美术回查",
+        "视觉风格",
+        "art direction"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-art",
+      "command": "graph search --help",
+      "id": "art.review",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "命名规范",
+        "编辑器名称",
+        "玩家说明",
+        "data naming"
+      ],
+      "rule": "text.anchors",
+      "skill": "sc2-data-naming-and-text",
+      "command": "strings --help",
+      "id": "naming.text",
+      "depth": "quick"
+    },
+    {
+      "match": [
+        "官方素材",
+        "官方皮肤",
+        "casc提取",
+        "official asset"
+      ],
+      "rule": "sc2_graph_resolve",
+      "skill": "sc2-official-assets",
+      "command": "graph resolve --help",
+      "id": "official.assets",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "打开编辑器",
+        "原生保存",
+        "编辑器验收",
+        "editor handoff"
+      ],
+      "rule": "runtime.acceptance",
+      "skill": "sc2-editor-handoff",
+      "command": "doctor --scope project",
+      "id": "editor.handoff",
+      "depth": "local"
+    },
+    {
+      "id": "catalog.field",
+      "match": [
+        "生命值",
+        "护甲",
+        "移动速度",
+        "lifemax"
+      ],
+      "skill": "sc2-catalog-xml",
+      "rule": "catalog.id",
+      "depth": "local",
+      "command": "graph query --help",
+      "topics": [
+        "sc2data-units-abilities"
+      ]
+    },
+    {
+      "id": "catalog.create",
+      "match": [
+        "新建单位",
+        "新增单位",
+        "创建物编",
+        "新增技能"
+      ],
+      "skill": "sc2-catalog-xml",
+      "rule": "component.static",
+      "depth": "mechanism",
+      "command": "graph query --help",
+      "topics": [
+        "sc2data-units-abilities"
+      ],
+      "requires": [
+        "catalog.id"
+      ]
+    },
+    {
+      "id": "catalog.inheritance",
+      "match": [
+        "父对象",
+        "继承链",
+        "继承值"
+      ],
+      "skill": "sc2-catalog-xml",
+      "rule": "catalog.override",
+      "depth": "mechanism",
+      "command": "graph query --help",
+      "topics": [
+        "sc2data-units-reference"
+      ]
+    },
+    {
+      "id": "mechanism.solve",
+      "match": [
+        "数值推演",
+        "伤害计算",
+        "数值求解"
+      ],
+      "skill": "sc2-graph",
+      "rule": "sc2_graph_solve",
+      "depth": "mechanism",
+      "command": "graph solve --help",
+      "topics": [
+        "sc2data-effects-weapons"
+      ]
+    },
+    {
+      "id": "mechanism.validate",
+      "match": [
+        "机制验证",
+        "测试场景"
+      ],
+      "skill": "sc2-graph",
+      "rule": "sc2_graph_mechanism",
+      "depth": "mechanism",
+      "command": "graph mechanism --help",
+      "topics": [
+        "sc2data-behaviors-validators"
+      ],
+      "requires": [
+        "mechanism.solve"
+      ]
+    },
+    {
+      "id": "agent.audit",
+      "match": [
+        "智能体审查",
+        "规则技能",
+        "审查智能体"
+      ],
+      "skill": "sc2-tools-validation",
+      "rule": "skills.metadata",
+      "depth": "quick",
+      "command": "skill-check",
+      "topics": []
+    },
+    {
+      "id": "agent.maintain",
+      "match": [
+        "智能体维护",
+        "更新智能体",
+        "优化智能体"
+      ],
+      "skill": "sc2-tools-validation",
+      "rule": "docs.links",
+      "depth": "quick",
+      "command": "links --help",
+      "topics": []
+    },
+    {
+      "id": "graph.performance",
+      "match": [
+        "图谱性能",
+        "查询性能",
+        "常驻查询",
+        "sc2graph性能"
+      ],
+      "skill": "sc2-graph",
+      "rule": "sc2_graph_status",
+      "depth": "audit",
+      "command": "graph service status",
+      "topics": []
     }
   ]
 }

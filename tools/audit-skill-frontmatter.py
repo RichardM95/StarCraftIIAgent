@@ -13,6 +13,7 @@ Exit code 0 when all skills pass, 1 otherwise.
 from __future__ import annotations
 
 from collections import deque
+import json
 import re
 import sys
 from pathlib import Path
@@ -138,6 +139,167 @@ def check_routing(skills_root: Path, skill_files: list[Path]) -> list[str]:
     return failures
 
 
+def check_registry_consistency(
+    skills_root: Path, skill_files: list[Path]
+) -> list[str]:
+    """Validate integrations/CAPABILITIES.json and integrations/SKILL-MERGE.json against skills/."""
+    repo_root = skills_root.parent
+    cap_path = repo_root / "integrations" / "CAPABILITIES.json"
+    if not cap_path.is_file():
+        return []
+
+    failures: list[str] = []
+    try:
+        cap = json.loads(cap_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return [f"integrations/CAPABILITIES.json: cannot parse JSON ({exc})"]
+
+    if not isinstance(cap, dict):
+        return ["integrations/CAPABILITIES.json: expected an object"]
+    actual_workflows = {
+        sf.parent.name: sf.relative_to(repo_root).as_posix() for sf in skill_files
+    }
+    workflows = cap.get("workflows", {})
+    if not isinstance(workflows, dict):
+        failures.append("integrations/CAPABILITIES.json: 'workflows' must be an object")
+        workflows = {}
+    else:
+        for name, rel_path in sorted(workflows.items()):
+            if not isinstance(rel_path, str) or not (repo_root / rel_path).is_file():
+                failures.append(
+                    f"integrations/CAPABILITIES.json: workflow '{name}' points to missing path '{rel_path}'"
+                )
+            elif name in actual_workflows and rel_path != actual_workflows[name]:
+                failures.append(f"workflow {name}: expected {actual_workflows[name]}")
+        for missing in sorted(set(actual_workflows) - set(workflows)):
+            failures.append(
+                f"integrations/CAPABILITIES.json: SKILL.md '{actual_workflows[missing]}' missing from workflows"
+            )
+        for extra in sorted(set(workflows) - set(actual_workflows)):
+            failures.append(
+                f"integrations/CAPABILITIES.json: workflow '{extra}' has no matching SKILL.md"
+            )
+
+    actual_topics: dict[str, str] = {}
+    for subdir in ("galaxy", "sc2data"):
+        sub_root = skills_root / subdir
+        if sub_root.is_dir():
+            for idx in sorted(sub_root.glob("*/index.md")):
+                actual_topics[idx.parent.name] = idx.relative_to(repo_root).as_posix()
+
+    topics = cap.get("topics", {})
+    if not isinstance(topics, dict):
+        failures.append("integrations/CAPABILITIES.json: 'topics' must be an object")
+    else:
+        for name, entry in sorted(topics.items()):
+            if not isinstance(entry, dict):
+                failures.append(f"integrations/CAPABILITIES.json: topic '{name}' must be an object")
+                continue
+            parent_skill = entry.get("skill")
+            if parent_skill not in workflows:
+                failures.append(
+                    f"integrations/CAPABILITIES.json: topic '{name}' references unknown parent skill '{parent_skill}'"
+                )
+            idx_path = entry.get("index")
+            if not isinstance(idx_path, str) or not (repo_root / idx_path).is_file():
+                failures.append(
+                    f"integrations/CAPABILITIES.json: topic '{name}' missing index '{idx_path}'"
+                )
+            elif name in actual_topics and idx_path != actual_topics[name]:
+                failures.append(f"topic {name}: expected {actual_topics[name]}")
+            elif parent_skill in actual_workflows:
+                parent_text = (repo_root / actual_workflows[parent_skill]).read_text(encoding="utf-8-sig")
+                if name not in parent_text:
+                    failures.append(
+                        f"integrations/CAPABILITIES.json: topic '{name}' is not linked in parent skill '{parent_skill}'"
+                    )
+            for ref in entry.get("references", []):
+                if not isinstance(ref, str) or not (repo_root / ref).is_file():
+                    failures.append(
+                        f"integrations/CAPABILITIES.json: topic '{name}' missing reference '{ref}'"
+                    )
+        for missing in sorted(set(actual_topics) - set(topics)):
+            failures.append(
+                f"integrations/CAPABILITIES.json: topic index '{actual_topics[missing]}' missing from topics"
+            )
+        for extra in sorted(set(topics) - set(actual_topics)):
+            failures.append(
+                f"integrations/CAPABILITIES.json: topic '{extra}' has no matching index.md"
+            )
+
+    from sc2_route import RULES, LEVELS, expand_tasks
+    routes = cap.get("routes", [])
+    if not isinstance(routes, list):
+        return failures + ["routes must be an array"]
+    operations = {op["operation"] for op in cap.get("operations", []) if isinstance(op, dict)
+                  and isinstance(op.get("operation"), str)}
+    seen, reached = set(), set()
+    for route in routes:
+        if not isinstance(route, dict):
+            failures.append("invalid route object")
+            continue
+        task = route.get("id")
+        if not isinstance(task, str) or not task or task in seen:
+            failures.append(f"invalid or duplicate task ID {task}")
+            continue
+        seen.add(task)
+        if route.get("depth", "quick" if not cap.get("format") else None) not in LEVELS:
+            failures.append(f"{task}: invalid depth")
+        terms = route.get("match")
+        if not isinstance(terms, list) or not terms or not all(isinstance(w, str) and w.strip() for w in terms):
+            failures.append(f"{task}: invalid match")
+        rule = route.get("rule")
+        if not isinstance(rule, str) or rule not in RULES and rule not in operations:
+            failures.append(f"{task}: unknown rule {rule}")
+        related = route.get("topics", [])
+        if not isinstance(related, list) or not all(isinstance(t, str) for t in related):
+            failures.append(f"{task}: invalid topics")
+            related = []
+        for topic in related:
+            if topic not in topics:
+                failures.append(f"{task}: unknown topic {topic}")
+        command = route.get("command")
+        if command is not None:
+            from sc2 import COMMANDS
+            if isinstance(command, str) and command.startswith("graph "):
+                parts = command.split()
+                if len(parts) < 2 or (parts[1] not in {"query", "service"} and
+                                     "sc2_graph_" + parts[1] not in operations):
+                    failures.append(f"{task}: unknown graph command {command}")
+            if not isinstance(command, str) or not command.split() or command.split()[0] not in (
+                    set(COMMANDS) | {"graph", "doctor", "rules", "start"}):
+                failures.append(f"{task}: unknown command {command}")
+        if isinstance(route.get("skill"), str):
+            reached.add(route["skill"])
+        skill = route.get("skill")
+        if not isinstance(skill, str) or skill not in workflows:
+            failures.append(
+                f"integrations/CAPABILITIES.json: route '{route.get('id')}' references unregistered workflow '{skill}'"
+            )
+
+    try:
+        expand_tasks({r["id"]: r for r in routes if isinstance(r, dict) and isinstance(r.get("id"), str)}, seen)
+    except ValueError as exc:
+        failures.append(str(exc))
+    if cap.get("format"):
+        for name in sorted(set(workflows) - reached - {"sc2-project-entry", "sc2-shared-tools"}):
+            failures.append(f"workflow {name} has no task route")
+    merge_path = repo_root / "integrations" / "SKILL-MERGE.json"
+    if merge_path.is_file():
+        try:
+            merge = json.loads(merge_path.read_text(encoding="utf-8-sig"))
+            for item in merge.get("merged", []):
+                canonical = item.get("canonical_skill")
+                if not isinstance(canonical, str) or not (repo_root / canonical).is_file():
+                    failures.append(
+                        f"integrations/SKILL-MERGE.json: missing canonical_skill '{canonical}'"
+                    )
+        except (OSError, ValueError) as exc:
+            failures.append(f"integrations/SKILL-MERGE.json: cannot parse JSON ({exc})")
+
+    return failures
+
+
 def check_sizes(
     skill_files: list[Path],
     skills_root: Path,
@@ -203,6 +365,7 @@ def main() -> int:
 
     if not args.skip_routing:
         all_failures.extend(check_routing(skills_root, skill_files))
+        all_failures.extend(check_registry_consistency(skills_root, skill_files))
 
     size_failures, size_warnings = check_sizes(
         skill_files, skills_root, args.warn_bytes, args.max_bytes
