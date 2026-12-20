@@ -8,6 +8,8 @@
 
 先按[能力注册表](integrations/CAPABILITIES.json)拆分任务，区分游戏技能与智能体技能。复合任务把识别出的任务 ID 和风险传给 `sc2_graph_route` 或 [CLI 路由](tools/SC2GRAPH.md#路由与校验)，纯规划用 `start --route-only`，按 required_checks 逐项取证，可用 `start --verify-plan` 执行已绑定的检查。按需直达工作流和专题，合并重复检查。查询只读。明确的修改任务自动完成范围内必要的联动修改、验证和修复。涉及其他玩法、公共系统、重大设计变化或不可逆操作时，说明影响和选项，确认后再扩大范围。
 
+首次启动、克隆或迁移后，用 `python tools/sc2.py env --json --ui-language zh-CN` 只读自检。明确要求恢复时加 `--repair`。常规 `start` 与 `graph prepare` 会按需恢复工作区依赖，纯路由与查询不安装。离线缓存、项目与注册边界见 [环境恢复](setup.md#环境恢复)。
+
 ## 使用语言
 
 按[语言选择规则](wiki/guides/agent-language.md)输出：用户明确语言指令 → 固定个人偏好 → 当前用户自然语言 → 系统语言。首次需要偏好时运行 `python tools/agent-language.py --json` 只读查询；不因路径、代码或引用中的英文切换语言。工具调用显式传 `--ui-language zh-CN` 或 `--ui-language en`。优先阅读所选语言的使用指南；技能与技术资料保持单一规范源码，按所选语言解释。界面语言不改变 SC2 `--locale`、项目配置、对象 ID 或精确验收状态；普通查询不保存偏好。

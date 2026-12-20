@@ -1,7 +1,7 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: c78aa8b0fbc0169615bab8234ebe15942dcaf2c54622b808d4751f21d5eb6930 -->
+<!-- translation-source: AGENTS.md; sha256: 1fc0ff3c2db892f62d8e462afe63dfb4f798444cfd79a6473b28e138ee010b51 -->
 
 **Author: 扯蛋虾米.** Unified attribution: [AUTHORS](AUTHORS.en.md).
 
@@ -12,6 +12,8 @@ Split mixed requests using the [capability registry](integrations/CAPABILITIES.j
 ## User language
 
 Follow [language selection](wiki/guides/agent-language.en.md): explicit user instruction → fixed personal preference → current user's natural language → system default. Inspect preferences read-only with `python tools/agent-language.py --json` when needed; code, paths, and quotes do not switch language. Pass `--ui-language en` or `--ui-language zh-CN` to tools. Read usage guides in the selected language; skills and technical references retain a single canonical source and are explained in the selected language. UI language never changes SC2 `--locale`, project config, object IDs, or exact acceptance labels; ordinary queries do not save preferences.
+
+After cloning or moving, inspect with `python tools/sc2.py env --json --ui-language en`. Add `--repair` for requested recovery. Normal `start` and `graph prepare` recover local dependencies as needed. Queries and route-only calls do not install packages. See [environment recovery](setup.en.md#environment-recovery).
 
 ## Project and editing rules
 

@@ -24,6 +24,8 @@ def check_files(files, entry, source_map=None, declarations=(), *, symbols=False
     config=workspace/'.runtime/galaxy-frontend.json'
     local=json.loads(config.read_text('utf-8')) if config.is_file() else {}
     node=os.environ.get('SC2_GALAXY_NODE') or local.get('node') or shutil.which('node')
+    if node and not os.environ.get('SC2_GALAXY_NODE') and not Path(node).is_absolute():
+        node = shutil.which('node') if node == 'node' else str(workspace / node)
     if not node or not bridge.is_file():
         raise SC2Error('galaxy_frontend_unavailable','Build integrations/galaxy-frontend and configure SC2_GALAXY_NODE')
     try:
