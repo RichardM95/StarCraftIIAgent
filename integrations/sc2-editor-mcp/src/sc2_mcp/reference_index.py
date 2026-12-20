@@ -29,6 +29,9 @@ from .storage import guard_absolute_path
 # can retire those stale owner rows and links.
 INDEX_VERSION = "7"
 BUDGET = 256 * 1024 * 1024
+# A full active dependency chain includes official campaigns. Reserve the
+# same rollback fraction as standalone indexes, with a 511 MiB payload cap.
+PROJECT_BUDGET = 1024 * 1024 * 1024
 
 
 def encode(key):
@@ -103,14 +106,27 @@ def direct_scan(lib, key, target, complete):
     return _trace_rows(*key, target, *rows, direct=True), len(owners)
 
 
-def configure(db):
+def configure(db, unified=False):
     # DELETE journal can hold one preimage per database page plus headers.
     # Reserve more than half the total budget for rollback and bookkeeping.
     size = db.execute("pragma page_size").fetchone()[0]
-    limit = (BUDGET // 2 - 1024 * 1024) // size
-    if limit < 8 or db.execute("pragma page_count").fetchone()[0] > limit:
+    budget = PROJECT_BUDGET if unified else BUDGET
+    limit = (budget // 2 - 1024 * 1024) // size
+    if unified:
+        # Keep readers on the previous generation while the background writer
+        # computes edges. A spill would take the exclusive lock mid-build.
+        db.execute("pragma cache_spill=off")
+        # Quota applies to this partition, not unrelated catalog pages.
+        used = db.execute("pragma page_count").fetchone()[0]
+        free = db.execute("pragma freelist_count").fetchone()[0]
+        prior = 0
+        if db.execute("select 1 from sqlite_master where name='meta'").fetchone():
+            prior = int(dict(db.execute("select k,v from meta")).get("page_cost", "0"))
+        limit += used - free - prior
+    if limit < 8 or budget < 1024*1024 or (not unified and db.execute("pragma page_count").fetchone()[0] > limit):
         raise sqlite3.OperationalError("reference index exceeds disk budget")
-    db.execute(f"pragma max_page_count={limit}")
+    db.execute(f"pragma max_page_count={max(limit, used) if unified else limit}")
+    baseline = used - free - prior if unified else None
     db.execute("pragma temp_store=MEMORY")
     db.execute(
         "create table if not exists document(path text primary key,sha text,data blob)"
@@ -126,6 +142,7 @@ def configure(db):
         "create table if not exists link (dest text,src text,primary key(src,dest)) without rowid"
     )
     db.execute("create index if not exists incoming on link(dest,src)")
+    return baseline
 
 
 def flatten_xml(node):
@@ -247,7 +264,12 @@ def signature(parts):
     return hashlib.sha256(encode(parts).encode()).hexdigest()
 
 
-def build(db, lib, ctx, old, timings):
+def check_cancel(cancel):
+    if cancel is not None and cancel.is_set():
+        raise SC2Error("cancelled", "Reference generation cancelled before publication")
+
+
+def build(db, lib, ctx, old, timings, cancel=None):
     started = perf_counter()
     scope = signature(
         [
@@ -308,10 +330,12 @@ def build(db, lib, ctx, old, timings):
     compared = perf_counter()
     compare_restore = getattr(lib, "restore_ms", 0.0)
     timings["compare"] = (compared - started) * 1000 - compare_restore
-    for key in removed | changed:
+    for key in removed | (changed & old_keys):
         db.execute("delete from link where src=?", (encode(key),))
         db.execute("delete from owner where id=?", (encode(key),))
     for ordinal, key in enumerate(lib.objects):
+        if ordinal % 128 == 0:
+            check_cancel(cancel)
         if key not in changed:
             if previous[key][1] != ordinal:
                 db.execute("update owner set ord=? where id=?", (ordinal, encode(key)))
@@ -432,9 +456,21 @@ def indexed_trace(db, key, global_warnings, direct, fingerprints):
     return _trace_rows(*key, target, *rows, direct=direct)
 
 
+def compact_closure(db, key):
+    """Bound reachability before decompressing any owner payloads."""
+    count, size = db.execute("""
+        WITH RECURSIVE reached(id) AS (
+            SELECT ? UNION SELECT dest FROM link JOIN reached ON link.src=reached.id LIMIT 257
+        )
+        SELECT count(*), coalesce(sum(length(data)),0)
+        FROM reached CROSS JOIN owner ON owner.id=reached.id
+    """, (encode(key),)).fetchone()
+    return count <= 256 and size <= 512 * 1024
+
+
 def query(service, project_id, catalog, identifier, context_id, mode):
-    if mode not in {"direct", "full"}:
-        raise SC2Error("invalid_reference_mode", "mode 必须为 direct 或 full")
+    if mode not in {"auto", "direct", "full"}:
+        raise SC2Error("invalid_reference_mode", "mode 必须为 auto、direct 或 full")
     key = (_catalog_name(catalog), identifier)
     for attempt in range(2):
         try:
@@ -450,7 +486,15 @@ def query(service, project_id, catalog, identifier, context_id, mode):
                 ) from exc
 
 
-def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=None):
+def warm_references(service, project_id, ctx, cancel=None):
+    check_cancel(cancel)
+    if not ctx["complete"]:
+        return "incomplete"
+    return _query_current(service, project_id, None, ctx["source_context_id"],
+                          "warm", ctx=ctx, cancel=cancel)["index_status"]
+
+
+def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=None, cancel=None):
     started = perf_counter()
     pending_context = ctx is None and not context_id
     if pending_context:
@@ -473,7 +517,11 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         timings["source_recheck"] = (perf_counter() - checking) * 1000
         timings["source"] += timings["source_recheck"]
     directory = service.state / "reference-index" / project_id
-    path = guard_absolute_path(directory / "graph.sqlite")
+    from .agent_bridge import runtime_location
+    from .graph_project import core
+    _, root = service.record(project_id)
+    unified = core(runtime_location(root), root)
+    path = guard_absolute_path(unified or directory / "graph.sqlite")
     for suffix in ("-journal", "-wal", "-shm"):
         guard_absolute_path(path.with_name(path.name + suffix))
 
@@ -483,12 +531,12 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
             lib = service._query_library(ctx, False)
         return lib
 
-    direct = mode == "direct"
+    direct = mode in ("direct", "auto")
     count = 0
     try:
         directory.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
-            configure(db)
+            baseline = configure(db, bool(unified))
             db.execute("begin")
             old = dict(db.execute("select k,v from meta"))
             if (
@@ -496,7 +544,9 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
                 and old.get("version") == INDEX_VERSION
             ):
                 state = "hit"
-            elif direct and not old.get("generation"):
+                if mode == "auto":
+                    direct = not ctx["complete"] or not compact_closure(db, key)
+            elif mode == "auto" or (direct and not old.get("generation")):
                 loading = perf_counter()
                 lib = library()
                 calculating = perf_counter()
@@ -512,14 +562,22 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
                     lib = read_documents(db, ctx)
                 lib = library()
                 timings["xml"] = (perf_counter() - loading) * 1000
-                count = build(db, lib, ctx, old, timings)
+                count = build(db, lib, ctx, old, timings, cancel)
                 state = "refreshed"
-            if state != "direct_scan":
+            if mode == "warm":
+                result = {}
+            elif state != "direct_scan":
                 warnings = (
                     json.loads(old["warnings"]) if state == "hit" else lib.warnings
                 )
                 result = indexed_trace(db, key, warnings, direct, ctx["fingerprints"])
+            if unified and state == "refreshed":
+                pages = db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]
+                if (pages - baseline) * db.execute("pragma page_size").fetchone()[0] > PROJECT_BUDGET // 2 - 1024*1024:
+                    raise sqlite3.OperationalError("reference index exceeds disk budget")
+                db.execute("insert or replace into meta values('page_cost',?)", (str(max(0, pages-baseline)),))
             verify_current()
+            check_cancel(cancel)
             committing = perf_counter()
         timings["publish"] += (perf_counter() - committing) * 1000
     except SC2Error as exc:
@@ -529,7 +587,11 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
             assert_source_context_current(ctx)
         raise
     except (sqlite3.DatabaseError, OSError, zlib.error, json.JSONDecodeError) as exc:
+        if mode == "warm":
+            raise SC2Error("reference_refresh_failed", str(exc)) from exc
         state = "uncached: " + str(exc)
+        if mode == "auto":
+            direct = True
         if isinstance(lib, _IndexedLibrary):
             lib = None  # Its lazy document reader belonged to the closed transaction.
         try:
@@ -546,7 +608,9 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         service.save_source_context(project_id, ctx)
     return {
         **result,
-        "mode": mode,
+        "mode": "direct" if direct else mode if mode == "warm" else "full",
+        "requested_mode": mode,
+        "closure_included": not direct and mode != "warm",
         "index_status": state,
         "timings_ms": {key: round(value, 2) for key, value in timings.items()},
         "recomputed_objects": count,
@@ -554,3 +618,58 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         "source_context_id": ctx["source_context_id"],
         "dependencies_complete": ctx["complete"],
     }
+
+def validator_usages(service, project_id, ctx, identifiers):
+    """Resolve a group of direct references against one verified generation."""
+    from .agent_bridge import runtime_location
+    from .graph_project import core
+    if not identifiers:
+        assert_source_context_current(ctx)
+        return {}
+    _, root = service.record(project_id)
+    path = core(runtime_location(root), root) or service.state / "reference-index" / project_id / "graph.sqlite"
+    keys = [("Validator", name) for name in dict.fromkeys(identifiers)]
+    results = {}
+    try:
+        if path.is_file():
+            guard_absolute_path(path)
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("begin")
+                if db.execute("select 1 from sqlite_master where name='meta'").fetchone():
+                    meta = dict(db.execute("select k,v from meta where k in ('generation','version','warnings')"))
+                    if meta.get("generation") == ctx["source_context_id"] and meta.get("version") == INDEX_VERSION:
+                        warnings = json.loads(meta["warnings"])
+                        # Follow indirect owners in this same read snapshot, including
+                        # validator parents defined outside the local ability tree.
+                        pending = set(keys)
+                        for key in keys:
+                            try:
+                                trace = indexed_trace(db, key, warnings, True, ctx["fingerprints"])
+                                results[key[1]] = trace
+                                for edge in trace["incoming"]:
+                                    src = edge["from"]
+                                    parent = (src["catalog"], src["object_id"])
+                                    if parent[0] == "Validator" and parent not in pending and len(pending) < 4096:
+                                        pending.add(parent)
+                                        keys.append(parent)
+                            except SC2Error as exc:
+                                results[key[1]] = {"error":exc.code}
+                        return results
+        if not ctx["complete"]:
+            return {name: {"error":"incomplete_dependencies"} for _,name in keys}
+        lib = service._query_library(ctx, False)
+        owners = possible_owners(lib, set(identifiers)) | set(keys)
+        ids = _id_index(lib)
+        rows = ([], [], [])
+        for owner in lib.objects:
+            if owner in owners:
+                for group, additions in zip(rows, _owner_edges(lib, owner, ids, True)):
+                    group.extend(additions)
+        for key in keys:
+            try:
+                results[key[1]] = _trace_rows(*key, lib.inspect(*key), *rows, direct=True)
+            except SC2Error as exc:
+                results[key[1]] = {"error":exc.code}
+        return results
+    finally:
+        assert_source_context_current(ctx)

@@ -75,3 +75,14 @@ class DocLinkTests(unittest.TestCase):
     def test_horizontal_rule_does_not_duplicate_atx_heading(self):
         self.write('README.md', '# Real\n---\n[bad](#real-1)')
         self.assertIn('missing anchor', DOCS.check(self.root)[0])
+
+    def test_wiki_catalog_coverage_reports_unlisted_pages(self):
+        self.write('wiki/index.md', '# Index\n')
+        self.write('wiki/guides/listed.md', '# Listed\n')
+        self.write('wiki/guides/listed.en.md', '# Listed EN\n')
+        self.write('wiki/catalog.md', '# Catalog\n- [listed](guides/listed.md)\n')
+        self.assertEqual(DOCS.check(self.root), [])
+        self.write('wiki/guides/unlisted.md', '# Unlisted\n')
+        errors = DOCS.check(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('missing catalog entry guides/unlisted.md', errors[0])

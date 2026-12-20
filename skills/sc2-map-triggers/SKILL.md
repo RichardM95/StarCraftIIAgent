@@ -1,6 +1,6 @@
 ---
 name: sc2-map-triggers
-description: Read, create and modify editable SC2 GUI events, conditions, actions, variables and mission objectives, including existing regions and map-to-mod calls. Use for mission behavior and GUI organization.
+description: Read, create and modify editable SC2 GUI events, conditions, actions, variables and mission objectives, including existing regions and map-to-mod calls. Use for mission behavior and GUI organization. 用于可编辑 GUI 触发器、事件条件动作、变量、任务目标与地图调用模组动作。
 ---
 
 # SC2 GUI triggers

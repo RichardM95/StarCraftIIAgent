@@ -1,6 +1,6 @@
 ---
 name: sc2-data-naming-and-text
-description: 用于编写、改写或审核 SC2 天赋、技能、升级、按钮、单位及状态的玩家名称与说明，以及拟定或核对内部 ID 和编辑器名称。
+description: 用于编写、改写或审核 SC2 天赋、技能、升级、按钮、单位及状态的玩家名称与说明，以及拟定或核对内部 ID 和编辑器名称。Author or review SC2 Catalog IDs, editor names, player names, and tooltips for talents, abilities, upgrades, buttons, units, and buffs.
 ---
 
 # 数据命名与说明文本

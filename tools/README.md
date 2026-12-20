@@ -158,7 +158,11 @@ Catalog 构建遇到 XML 解析失败会中止发布并保留旧索引；`--allo
 
 `find-id Zergling Roach --family Unit --json` 在同一次依赖扫描中查询多个区分大小写的 ID。默认使用配置的可编辑源，也可用 `--target PATH --mods-dir PATH` 指定独立 Components。层号和条目序号从零开始，声明包含移除标记。最终生效值需另查。`unmatched` 仅指所选类型与扫描范围内未命中。证据不全时返回 `partial` 和退出码 1，不能据此判定 ID 可用。
 
-`python tools/sc2.py sc2graph trace --help` 通过共享 CLI 查询 Galaxy 调用链。`python tools/sc2.py graph --help` 保留原有的 Catalog 图构建入口。`start --query "Galaxy 调用链"` 在没有问题账本时也会给出工具建议，并报告缺失的证据。另可直接调用 `validate`、`links`、`map-deps` 和 `bugreport`。
+`python tools/sc2.py graph trace --help` 通过共享 CLI 查询 Galaxy 调用链。`python tools/sc2.py graph index --help` 构建对象声明索引。`start --query "Galaxy 调用链"` 在没有问题账本时也会给出工具建议，并报告缺失的证据。另可直接调用 `validate`、`links`、`map-deps` 和 `bugreport`。
+
+使用 `python tools/sc2.py graph prepare --target PATH` 准备只读项目并返回后台作业 ID。用 `sc2_job_status` 核对完成状态，`complete` 单独表示依赖证据是否齐全。任务结束不会补全缺失的官方来源。用 `python tools/sc2.py graph query stats` 查看声明索引。指定 `--out` 时默认生成独立库，`--shared-base` 使用共享官方声明。分层库须配套保存，缺失时重新构建。
+
+`python tools/sc2.py graph mechanism --target PATH --ability ID --range 12` 只读推算单项升级和验证条件。输出中的分支用例仍需在隔离测试地图上绑定观测。用 `python tools/release.py --apply --verify` 导出并验证当前提交。详见[迁移说明](SC2GRAPH.md)。
 
 
 `where` / `start` 定位源码与项目资料。`doctor --scope workspace|project|deliverable` 检查本地证据。`rules` 列出规则与检查覆盖。`check --change tools|docs|mod --target PATH` 转交已有验证器。

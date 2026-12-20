@@ -1,6 +1,6 @@
 ---
 name: sc2-m3-modeling
-description: 制作、改造和验收 SC2 的 M3 模型。用于生成新模型、Blender 导出、材质与队伍色匹配、调整炮台挂载、整舰拼装、炮弹没有对准炮口、动画或光束错位、制作动态肖像、排查模型导致闪退。
+description: 制作、改造和验收 SC2 的 M3 模型。用于生成新模型、Blender 导出、材质与队伍色匹配、调整炮台挂载、整舰拼装、炮弹没有对准炮口、动画或光束错位、制作动态肖像、排查模型导致闪退。Create, adapt, export, and troubleshoot SC2 M3 models (Blender, materials, team color, turret mounts, muzzle alignment, animations, portrait rigs, crashes).
 ---
 
 # SC2 模型制作与验收

@@ -12,7 +12,7 @@ Exit code 0 when all skills pass, 1 otherwise.
 """
 from __future__ import annotations
 
-import argparse
+from collections import deque
 import re
 import sys
 from pathlib import Path
@@ -21,6 +21,8 @@ from sc2_i18n import UIArgumentParser, tr, run_cli
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_ROOT = REPO_ROOT / "skills"
+ENTRY_SKILL_NAME = "sc2-project-entry"
+DEFAULT_WARN_BYTES = 12288
 
 NAME_RE = re.compile(r"^name:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
 DESCRIPTION_RE = re.compile(r"^description:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
@@ -96,12 +98,95 @@ def validate_skill(skill_file: Path, root: Path) -> list[str]:
     return failures
 
 
+def check_routing(skills_root: Path, skill_files: list[Path]) -> list[str]:
+    """Verify every skill under skills_root is reachable from sc2-project-entry."""
+    name_to_file = {sf.parent.name: sf for sf in skill_files}
+    if ENTRY_SKILL_NAME not in name_to_file:
+        return []
+
+    patterns = {
+        name: re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])")
+        for name in name_to_file
+    }
+    visited = {ENTRY_SKILL_NAME}
+    queue: deque[str] = deque([ENTRY_SKILL_NAME])
+
+    while queue:
+        current = queue.popleft()
+        skill_file = name_to_file[current]
+        docs_to_scan = [skill_file]
+        refs_dir = skill_file.parent / "references"
+        if refs_dir.is_dir():
+            docs_to_scan.extend(sorted(refs_dir.glob("*.md")))
+
+        combined = "\n".join(
+            doc.read_text(encoding="utf-8-sig")
+            for doc in docs_to_scan
+            if doc.is_file()
+        )
+        for candidate, pattern in patterns.items():
+            if candidate not in visited and pattern.search(combined):
+                visited.add(candidate)
+                queue.append(candidate)
+
+    failures: list[str] = []
+    for unrouted in sorted(set(name_to_file) - visited):
+        rel = name_to_file[unrouted].relative_to(skills_root)
+        failures.append(
+            f"{rel}: unrouted skill — not reachable from {ENTRY_SKILL_NAME} or any router skill"
+        )
+    return failures
+
+
+def check_sizes(
+    skill_files: list[Path],
+    skills_root: Path,
+    warn_bytes: int,
+    max_bytes: int,
+) -> tuple[list[str], list[str]]:
+    """Check SKILL.md byte sizes against soft warning and hard max thresholds."""
+    failures: list[str] = []
+    warnings: list[str] = []
+    for skill_file in skill_files:
+        rel = skill_file.relative_to(skills_root)
+        try:
+            size = len(skill_file.read_bytes())
+        except OSError:
+            continue
+        if max_bytes > 0 and size > max_bytes:
+            failures.append(
+                f"{rel}: size {size} bytes exceeds --max-bytes {max_bytes}; split detail into references/"
+            )
+        elif warn_bytes > 0 and size > warn_bytes:
+            warnings.append(
+                f"{rel}: size {size} bytes exceeds {warn_bytes} bytes; consider splitting detail into references/"
+            )
+    return failures, warnings
+
+
 def main() -> int:
     parser = UIArgumentParser(description=__doc__)
     parser.add_argument(
         "--skills-root",
         default=str(SKILLS_ROOT),
         help="skills/ directory to scan (default: <repo>/skills)",
+    )
+    parser.add_argument(
+        "--skip-routing",
+        action="store_true",
+        help="Skip skill routing reachability check",
+    )
+    parser.add_argument(
+        "--warn-bytes",
+        type=int,
+        default=DEFAULT_WARN_BYTES,
+        help="Warn when a SKILL.md exceeds this UTF-8 byte size (0 disables)",
+    )
+    parser.add_argument(
+        "--max-bytes",
+        type=int,
+        default=0,
+        help="Fail when a SKILL.md exceeds this UTF-8 byte size (0 disables)",
     )
     args = parser.parse_args()
 
@@ -115,6 +200,19 @@ def main() -> int:
     all_failures: list[str] = []
     for skill_file in skill_files:
         all_failures.extend(validate_skill(skill_file, skills_root))
+
+    if not args.skip_routing:
+        all_failures.extend(check_routing(skills_root, skill_files))
+
+    size_failures, size_warnings = check_sizes(
+        skill_files, skills_root, args.warn_bytes, args.max_bytes
+    )
+    all_failures.extend(size_failures)
+
+    if size_warnings:
+        print(tr('Skill size warnings ({p0}):', p0=len(size_warnings)))
+        for warning in size_warnings:
+            print(f"  - {warning}")
 
     if all_failures:
         print(tr('Skill frontmatter issues ({p0}):', p0=len(all_failures)))

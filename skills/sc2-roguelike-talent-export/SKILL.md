@@ -1,6 +1,6 @@
 ---
 name: sc2-roguelike-talent-export
-description: 分析并导出当前或指定 SC2 肉鸽模组的天赋列表为双语 Excel，适配 UserData 表、GUI 常量数组和逐条注册，根据选择界面显示品质，并计算说明中的基础数值。
+description: 分析并导出当前或指定 SC2 肉鸽模组的天赋列表为双语 Excel，适配 UserData 表、GUI 常量数组和逐条注册，根据选择界面显示品质，并计算说明中的基础数值。Inspect SC2 roguelike talent UserData/GUI registrations and export bilingual Excel sheets with resolved base values and rarity.
 ---
 
 # 肉鸽天赋清单导出

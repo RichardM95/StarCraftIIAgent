@@ -1,6 +1,6 @@
 ---
 name: sc2-bank-system
-description: StarCraft II campaign Bank persistence, progress migration and save/transition diagnosis. Use when editing mission saves, unlocks, player choices or Bank loading, saving and schema compatibility.
+description: StarCraft II campaign Bank persistence, progress migration and save/transition diagnosis. Use when editing mission saves, unlocks, player choices or Bank loading, saving and schema compatibility. 用于战役 Bank 存档读写、跨关进度恢复、旧档兼容与解锁状态排查。
 ---
 
 # SC2 Bank System

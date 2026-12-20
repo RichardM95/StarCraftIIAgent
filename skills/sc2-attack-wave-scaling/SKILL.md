@@ -1,6 +1,6 @@
 ---
 name: sc2-attack-wave-scaling
-description: Modify StarCraft II component-map attack waves in editable Triggers XML, including wrapping unit counts with a GUI difficulty modifier and migrating Custom AI personality waves into ordinary GUI triggers. Use for SC2Map attack-wave scaling or AI-module wave conversion; do not edit generated MapScript.galaxy.
+description: Modify StarCraft II component-map attack waves in editable Triggers XML, including wrapping unit counts with a GUI difficulty modifier and migrating Custom AI personality waves into ordinary GUI triggers. Use for SC2Map attack-wave scaling or AI-module wave conversion; do not edit generated MapScript.galaxy. 用于地图攻击波兵力缩放、难度倍率包装与 AI 人格波次转纯 GUI 触发器。
 ---
 
 # SC2 Attack Wave Scaling
@@ -26,7 +26,7 @@ Run all examples from the StarCraftIIAgent workspace root. Quoted paths show whe
    python skills/sc2-attack-wave-scaling/scripts/wrap_attack_wave_counts.py "X:\path\Map.SC2Map\Triggers"
    ```
 
-4. Review whether the detected profile matches the active dependency. The defaults represent the AeonOfIhanrii library profile documented below. For another project, trace the action and quantity parameter definitions through the target map’s active dependency libraries. Use the matching library, function and parameter IDs with the script options shown by `--help`. If the profile differs, report the observed IDs and preview the corrected profile before applying.
+4. Review whether the detected profile matches the active dependency. The bundled script defaults are documented in [references/example-library-profile.md](references/example-library-profile.md). For another project, trace the action and quantity parameter definitions through the target map's active dependency libraries and pass matching library, function, and parameter IDs via `--help` options. If the profile differs, report the observed IDs and preview the corrected profile before applying.
 5. If the target is outside the writable workspace, request authorization immediately before mutation. Apply atomically:
 
    ```powershell
@@ -36,18 +36,13 @@ Run all examples from the StarCraftIIAgent workspace root. Quoted paths show whe
 6. Run with `--check`; it fails if any supported quantity remains unwrapped. Also parse the XML, check duplicate element IDs, and run the available SC2 static validator against the actual map directory.
 7. Follow the workspace offline-first route. Check generated calls and two difficulty settings when runtime acceptance is needed.
 
-## Default AeonOfIhanrii Profile
+## Library Profile Configuration
 
-- `AIAttackWaveAddUnits4`: native GUI function `Ntve:253D7FAD`.
-- Its four quantity parameter definitions in the Editor's semantic difficulty order are easy `24D9A2D7`, normal `B52CD455`, hard `AD14DE85`, and expert/brutal `A166DBF3`. The serialized parameter-reference order can differ; bind by `ParameterDef`, never by position. The unit gamelink parameter is deliberately excluded.
-- Flexible wave action: `67AA1763:6EB258E9`; its unit-count parameter is `E7457FB6`.
-- Integer modifier: `67AA1763:4F54E5A0`; its input parameter is `4D4D221F`.
-
-The transformation wraps both literal values and existing expressions such as a difficulty-value function. It is idempotent: an existing call to the configured modifier is retained and never nested again.
+Always bind wave quantity slots by `ParameterDef`, never by serialized parameter position. The bundled default library IDs (including `Ntve:253D7FAD` difficulty slots and modifier IDs) are kept as a reference example in [references/example-library-profile.md](references/example-library-profile.md). The wrap transformation is idempotent and handles both literals and nested expressions.
 
 ## Existing Modifier Input Scaling
 
-After scaling, run `python tools/sc2.py wave-verify BEFORE AFTER --details` on the original wrapped Triggers backup and scaled candidate. The bundled AeonOfIhanrii profile checks native slots by ParameterDef, flexible counts, Lotv difficulty inputs and supported script literals. A different library profile requires separate verification. Use `check --rule wave.scaling --baseline BEFORE --target AFTER` for the same static gate.
+After scaling, run `python tools/sc2.py wave-verify BEFORE AFTER --details` on the original wrapped Triggers backup and scaled candidate. The bundled verifier profile checks native slots by `ParameterDef`, flexible counts, LotV difficulty inputs, and supported script literals; a different library profile requires separate verification. Use `check --rule wave.scaling --baseline BEFORE --target AFTER` for the same static gate.
 
 Scale only integer leaves inside an existing `AttackWaveModifier` input tree, including nested difficulty-value expressions and migrated trigger-script calls. Preview first, then apply with a distinct backup:
 

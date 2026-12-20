@@ -173,19 +173,19 @@
       "default_local_tool": null
     },
     {
-      "operation": "sc2_catalog_search",
-      "ownership": "existing_default",
-      "default_local_tool": "sc2-catalog-query.py"
+      "operation": "sc2_graph_objects",
+      "ownership": "shared",
+      "default_local_tool": null
     },
     {
-      "operation": "sc2_catalog_inspect",
-      "ownership": "existing_default",
-      "default_local_tool": "sc2-catalog-query.py"
+      "operation": "sc2_graph_inspect",
+      "ownership": "shared",
+      "default_local_tool": null
     },
     {
-      "operation": "sc2_catalog_references",
-      "ownership": "existing_default",
-      "default_local_tool": "sc2-catalog-query.py"
+      "operation": "sc2_graph_effective_references",
+      "ownership": "shared",
+      "default_local_tool": null
     },
     {
       "operation": "sc2_catalog_set",
@@ -443,12 +443,12 @@
       "default_local_tool": null
     },
     {
-      "operation": "sc2_catalog_explain",
+      "operation": "sc2_graph_explain",
       "ownership": "shared",
       "default_local_tool": null
     },
     {
-      "operation": "sc2_catalog_schema",
+      "operation": "sc2_graph_schema",
       "ownership": "shared",
       "default_local_tool": null
     },
@@ -561,6 +561,472 @@
       "operation": "sc2_bank_preload_rename",
       "ownership": "shared",
       "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_solve",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_mechanism",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_prepare",
+      "ownership": "shared",
+      "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_route",
+      "ownership": "shared",
+      "default_local_tool": null
+    }
+  ],
+  "topics": {
+    "galaxy-actor-and-visuals": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-actor-and-visuals/index.md",
+      "references": [
+        "skills/galaxy/galaxy-actor-and-visuals/references/doodads.md",
+        "skills/galaxy/galaxy-actor-and-visuals/references/key-references.md",
+        "skills/galaxy/galaxy-actor-and-visuals/references/sending-actor-messages.md"
+      ]
+    },
+    "galaxy-ai-and-techtree": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-ai-and-techtree/index.md",
+      "references": [
+        "skills/galaxy/galaxy-ai-and-techtree/references/ai-attack-wave-scripted.md",
+        "skills/galaxy/galaxy-ai-and-techtree/references/ai-towns-advanced.md",
+        "skills/galaxy/galaxy-ai-and-techtree/references/key-references.md",
+        "skills/galaxy/galaxy-ai-and-techtree/references/task-routing-refinement.md",
+        "skills/galaxy/galaxy-ai-and-techtree/references/tech-tree-unit-counts.md"
+      ]
+    },
+    "galaxy-code-organization": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-code-organization/index.md",
+      "references": [
+        "skills/galaxy/galaxy-code-organization/references/file-roles-naming-conventions.md",
+        "skills/galaxy/galaxy-code-organization/references/key-references.md",
+        "skills/galaxy/galaxy-code-organization/references/real-world-include-orders.md",
+        "skills/galaxy/galaxy-code-organization/references/recommended-file-include-order-in-main-galaxy.md",
+        "skills/galaxy/galaxy-code-organization/references/ui-subdirectory-pattern.md"
+      ]
+    },
+    "galaxy-debug-data-catalog": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-debug-data-catalog/index.md",
+      "references": [
+        "skills/galaxy/galaxy-debug-data-catalog/references/catalog-runtime-data-field-access.md",
+        "skills/galaxy/galaxy-debug-data-catalog/references/key-references.md",
+        "skills/galaxy/galaxy-debug-data-catalog/references/trigger-debugger.md"
+      ]
+    },
+    "galaxy-game-systems": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-game-systems/index.md",
+      "references": [
+        "skills/galaxy/galaxy-game-systems/references/death-revive-system.md",
+        "skills/galaxy/galaxy-game-systems/references/jungle-camp-respawn-system.md",
+        "skills/galaxy/galaxy-game-systems/references/key-references.md"
+      ]
+    },
+    "galaxy-language-fundamentals": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-language-fundamentals/index.md",
+      "references": [
+        "skills/galaxy/galaxy-language-fundamentals/references/control-flow.md",
+        "skills/galaxy/galaxy-language-fundamentals/references/key-references.md",
+        "skills/galaxy/galaxy-language-fundamentals/references/naming-conventions.md",
+        "skills/galaxy/galaxy-language-fundamentals/references/primitive-types.md",
+        "skills/galaxy/galaxy-language-fundamentals/references/task-routing-refinement.md"
+      ]
+    },
+    "galaxy-math-strings-conversion": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-math-strings-conversion/index.md",
+      "references": [
+        "skills/galaxy/galaxy-math-strings-conversion/references/key-references.md",
+        "skills/galaxy/galaxy-math-strings-conversion/references/random-numbers.md",
+        "skills/galaxy/galaxy-math-strings-conversion/references/text-localized-rich.md"
+      ]
+    },
+    "galaxy-players-and-alliances": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-players-and-alliances/index.md",
+      "references": [
+        "skills/galaxy/galaxy-players-and-alliances/references/camera-control.md",
+        "skills/galaxy/galaxy-players-and-alliances/references/game-over.md",
+        "skills/galaxy/galaxy-players-and-alliances/references/key-references.md",
+        "skills/galaxy/galaxy-players-and-alliances/references/race-helpers.md"
+      ]
+    },
+    "galaxy-points-regions-geometry": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-points-regions-geometry/index.md",
+      "references": [
+        "skills/galaxy/galaxy-points-regions-geometry/references/key-references.md",
+        "skills/galaxy/galaxy-points-regions-geometry/references/task-routing-refinement.md",
+        "skills/galaxy/galaxy-points-regions-geometry/references/visibility.md"
+      ]
+    },
+    "galaxy-sound-camera-environment": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-sound-camera-environment/index.md",
+      "references": [
+        "skills/galaxy/galaxy-sound-camera-environment/references/campaign-transmission-pattern-libcamp-liblbty.md",
+        "skills/galaxy/galaxy-sound-camera-environment/references/environment-terrain-water.md",
+        "skills/galaxy/galaxy-sound-camera-environment/references/key-references.md",
+        "skills/galaxy/galaxy-sound-camera-environment/references/mission-trigger-queue.md",
+        "skills/galaxy/galaxy-sound-camera-environment/references/task-routing-refinement.md"
+      ]
+    },
+    "galaxy-triggers-and-functions": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-triggers-and-functions/index.md",
+      "references": [
+        "skills/galaxy/galaxy-triggers-and-functions/references/action-queue-cinematic-sequencer.md",
+        "skills/galaxy/galaxy-triggers-and-functions/references/common-events.md",
+        "skills/galaxy/galaxy-triggers-and-functions/references/key-references.md",
+        "skills/galaxy/galaxy-triggers-and-functions/references/triggers.md"
+      ]
+    },
+    "galaxy-ui-and-dialogs": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-ui-and-dialogs/index.md",
+      "references": [
+        "skills/galaxy/galaxy-ui-and-dialogs/references/dialog-controls.md",
+        "skills/galaxy/galaxy-ui-and-dialogs/references/hero-selection-dialog-pattern-ssf.md",
+        "skills/galaxy/galaxy-ui-and-dialogs/references/key-references.md",
+        "skills/galaxy/galaxy-ui-and-dialogs/references/scoreboard-stats-panel-ssf-pattern.md",
+        "skills/galaxy/galaxy-ui-and-dialogs/references/task-routing-refinement.md"
+      ]
+    },
+    "galaxy-units-and-groups": {
+      "skill": "sc2-galaxy-scripting",
+      "index": "skills/galaxy/galaxy-units-and-groups/index.md",
+      "references": [
+        "skills/galaxy/galaxy-units-and-groups/references/abilities.md",
+        "skills/galaxy/galaxy-units-and-groups/references/key-references.md",
+        "skills/galaxy/galaxy-units-and-groups/references/unit-position-facing.md",
+        "skills/galaxy/galaxy-units-and-groups/references/unit-utility-functions.md"
+      ]
+    },
+    "sc2data-actors-visuals": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-actors-visuals/index.md",
+      "references": [
+        "skills/sc2data/sc2data-actors-visuals/references/aliases.md",
+        "skills/sc2data/sc2data-actors-visuals/references/cactorbeam-laser-beam.md",
+        "skills/sc2data/sc2data-actors-visuals/references/common-actor-messages-send.md",
+        "skills/sc2data/sc2data-actors-visuals/references/key-references.md",
+        "skills/sc2data/sc2data-actors-visuals/references/task-routing-refinement.md"
+      ]
+    },
+    "sc2data-behaviors-validators": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-behaviors-validators/index.md",
+      "references": [
+        "skills/sc2data/sc2data-behaviors-validators/references/key-references.md",
+        "skills/sc2data/sc2data-behaviors-validators/references/validators-validatordata-xml.md"
+      ]
+    },
+    "sc2data-effects-weapons": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-effects-weapons/index.md",
+      "references": [
+        "skills/sc2data/sc2data-effects-weapons/references/best-practices.md",
+        "skills/sc2data/sc2data-effects-weapons/references/effect-subtype-reference.md",
+        "skills/sc2data/sc2data-effects-weapons/references/key-references.md",
+        "skills/sc2data/sc2data-effects-weapons/references/validators-in-effects.md"
+      ]
+    },
+    "sc2data-units-abilities": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-units-abilities/index.md",
+      "references": [
+        "skills/sc2data/sc2data-units-abilities/references/abilities-abildata-xml.md",
+        "skills/sc2data/sc2data-units-abilities/references/ability-subtypes-reference.md",
+        "skills/sc2data/sc2data-units-abilities/references/best-practices.md",
+        "skills/sc2data/sc2data-units-abilities/references/buttons-buttondata-xml.md",
+        "skills/sc2data/sc2data-units-abilities/references/key-references.md",
+        "skills/sc2data/sc2data-units-abilities/references/units-unitdata-xml.md"
+      ]
+    },
+    "sc2data-units-reference": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-units-reference/index.md",
+      "references": [
+        "skills/sc2data/sc2data-units-reference/references/campaign-co-op-units.md",
+        "skills/sc2data/sc2data-units-reference/references/co-op-commanders.md",
+        "skills/sc2data/sc2data-units-reference/references/protoss.md",
+        "skills/sc2data/sc2data-units-reference/references/terran.md",
+        "skills/sc2data/sc2data-units-reference/references/unit-attributes-quick-reference.md",
+        "skills/sc2data/sc2data-units-reference/references/zerg.md"
+      ]
+    },
+    "sc2data-wizards": {
+      "skill": "sc2-catalog-xml",
+      "index": "skills/sc2data/sc2data-wizards/index.md",
+      "references": [
+        "skills/sc2data/sc2data-wizards/references/common-patterns.md",
+        "skills/sc2data/sc2data-wizards/references/key-references.md"
+      ]
+    }
+  },
+  "workflows": {
+    "sc2-actor-system": "skills/sc2-actor-system/SKILL.md",
+    "sc2-art": "skills/sc2-art/SKILL.md",
+    "sc2-attack-wave-scaling": "skills/sc2-attack-wave-scaling/SKILL.md",
+    "sc2-bank-system": "skills/sc2-bank-system/SKILL.md",
+    "sc2-boss-encounters": "skills/sc2-boss-encounters/SKILL.md",
+    "sc2-catalog-xml": "skills/sc2-catalog-xml/SKILL.md",
+    "sc2-data-naming-and-text": "skills/sc2-data-naming-and-text/SKILL.md",
+    "sc2-editor-handoff": "skills/sc2-editor-handoff/SKILL.md",
+    "sc2-galaxy-scripting": "skills/sc2-galaxy-scripting/SKILL.md",
+    "sc2-graph": "skills/sc2-graph/SKILL.md",
+    "sc2-icon-art": "skills/sc2-icon-art/SKILL.md",
+    "sc2-localization": "skills/sc2-localization/SKILL.md",
+    "sc2-m3-modeling": "skills/sc2-m3-modeling/SKILL.md",
+    "sc2-map-triggers": "skills/sc2-map-triggers/SKILL.md",
+    "sc2-official-assets": "skills/sc2-official-assets/SKILL.md",
+    "sc2-project-entry": "skills/sc2-project-entry/SKILL.md",
+    "sc2-roguelike-mechanics": "skills/sc2-roguelike-mechanics/SKILL.md",
+    "sc2-roguelike-talent-export": "skills/sc2-roguelike-talent-export/SKILL.md",
+    "sc2-shared-tools": "skills/sc2-shared-tools/SKILL.md",
+    "sc2-terrain-editing": "skills/sc2-terrain-editing/SKILL.md",
+    "sc2-tools-validation": "skills/sc2-tools-validation/SKILL.md",
+    "sc2-unit-actor-art": "skills/sc2-unit-actor-art/SKILL.md",
+    "sc2-unit-migration": "skills/sc2-unit-migration/SKILL.md",
+    "sc2-unit-portrait": "skills/sc2-unit-portrait/SKILL.md"
+  },
+  "routes": [
+    {
+      "match": [
+        "调用链",
+        "调用者",
+        "谁调用",
+        "call chain",
+        "callers"
+      ],
+      "rule": "sc2_graph_trace",
+      "skill": "sc2-graph",
+      "command": "graph trace --help",
+      "id": "trace",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "符号",
+        "symbol"
+      ],
+      "rule": "sc2_graph_symbols",
+      "skill": "sc2-graph",
+      "command": "graph symbols --help",
+      "id": "symbols",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "影响范围",
+        "改动影响",
+        "impact"
+      ],
+      "rule": "sc2_graph_impact",
+      "skill": "sc2-graph",
+      "command": "graph impact --help",
+      "id": "impact",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "跨文件引用",
+        "谁引用",
+        "谁用了",
+        "cross-file references"
+      ],
+      "rule": "sc2_graph_references",
+      "skill": "sc2-graph",
+      "command": "graph references --help",
+      "id": "references",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "素材来源",
+        "资源来源",
+        "asset provider"
+      ],
+      "rule": "sc2_graph_resolve",
+      "skill": "sc2-graph",
+      "command": "graph resolve --help",
+      "id": "resolve",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "查素材",
+        "找模型",
+        "asset search"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-graph",
+      "command": "graph search --help",
+      "id": "search",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "命令卡",
+        "快捷键",
+        "command card"
+      ],
+      "rule": "cards.effective",
+      "skill": "sc2-catalog-xml",
+      "id": "cards.effective",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "触发",
+        "gui"
+      ],
+      "rule": "trigger.coverage",
+      "skill": "sc2-map-triggers",
+      "id": "trigger.coverage",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "本地化",
+        "文本",
+        "locale",
+        "技能说明",
+        "提示文本",
+        "tooltip"
+      ],
+      "rule": "text.anchors",
+      "skill": "sc2-localization",
+      "id": "text.anchors",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "改名",
+        "重命名",
+        "rename"
+      ],
+      "rule": "catalog.rename",
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.rename",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "语义对比",
+        "semantic diff"
+      ],
+      "rule": "catalog.semantic",
+      "skill": "sc2-tools-validation",
+      "id": "catalog.semantic",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "依赖",
+        "继承",
+        "dependency"
+      ],
+      "rule": "catalog.override",
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.override",
+      "depth": "system"
+    },
+    {
+      "match": [
+        "地形",
+        "terrain",
+        "pathing",
+        "寻路"
+      ],
+      "rule": "terrain.capabilities",
+      "skill": "sc2-terrain-editing",
+      "id": "terrain.capabilities",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "攻击波",
+        "attack wave",
+        "wave"
+      ],
+      "rule": "wave.scaling",
+      "skill": "sc2-attack-wave-scaling",
+      "id": "wave.scaling",
+      "depth": "mechanism"
+    },
+    {
+      "match": [
+        "skill.md",
+        "智能体技能",
+        "技能元数据",
+        "skill frontmatter",
+        "frontmatter",
+        "skill metadata"
+      ],
+      "rule": "skills.metadata",
+      "skill": "sc2-tools-validation",
+      "id": "skills.metadata",
+      "depth": "quick"
+    },
+    {
+      "match": [
+        "文档",
+        "链接",
+        "doc link",
+        "translation"
+      ],
+      "rule": "docs.links",
+      "skill": "sc2-tools-validation",
+      "id": "docs.links",
+      "depth": "quick"
+    },
+    {
+      "match": [
+        "技能冷却",
+        "冷却时间",
+        "技能范围",
+        "cooldown",
+        "自动施放"
+      ],
+      "rule": "catalog.id",
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.id",
+      "depth": "mechanism"
+    },
+    {
+      "match": [
+        "图标",
+        "icon"
+      ],
+      "rule": "sc2_graph_search",
+      "skill": "sc2-icon-art",
+      "command": "graph search --help",
+      "id": "icon",
+      "depth": "local"
+    },
+    {
+      "match": [
+        "galaxy script",
+        "galaxy脚本"
+      ],
+      "rule": "scripts.callbacks",
+      "skill": "sc2-galaxy-scripting",
+      "command": "graph symbols --help",
+      "id": "scripts.callbacks",
+      "depth": "local"
     }
   ]
 }

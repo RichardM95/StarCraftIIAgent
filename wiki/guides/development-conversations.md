@@ -27,7 +27,7 @@
 
 核验依据：对两个 Behavior ID 分别用 `direct`，调查连锁影响才用 `full`。
 
-`sc2_catalog_references(project_id,catalog_type,object_id,mode)` <!-- example: saved-map-1 -->
+`sc2_graph_effective_references(project_id,catalog_type,object_id,mode)` <!-- example: saved-map-1 -->
 
 ### 预览一次性撤离目标
 

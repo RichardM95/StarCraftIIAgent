@@ -58,7 +58,8 @@ def _symbol_record(row, info):
 
 
 def _write_symbols(db, result, info, sources, build_id):
-    db.execute('BEGIN')
+    if not db.in_transaction:
+        db.execute('BEGIN')
     if 'symbolRowsV1' in result and not build_id:
         info['symbol_sources'] = sources
         db.execute('''create table symbols(name text not null, role text not null, owner text, target text,
@@ -86,9 +87,12 @@ def _write_symbols(db, result, info, sources, build_id):
 def query_symbols(service, project_id, root, ctx, query, trace, limit, offset, depth, build_id, role):
     if not 1<=depth<=10:
         raise SC2Error('invalid_graph','Depth must be 1–10')
-    path = runtime_location(root)/'sc2graph'/'symbols.sqlite'
+    from .graph_project import core, symbol_writer
+    runtime = runtime_location(root)
+    unified = core(runtime, root)
+    path = unified or runtime/'sc2graph'/'symbols.sqlite'
     try:
-        info = meta(path)
+        info = meta(path, 'symbol_manifest') if unified else meta(path)
         if not isinstance(info, dict) or not isinstance(info.get('key'), str):
             info = {}
     except (sqlite3.DatabaseError, ValueError, TypeError):
@@ -130,9 +134,14 @@ def query_symbols(service, project_id, root, ctx, query, trace, limit, offset, d
             raise SC2Error('graph_frontend_old','Rebuild Galaxy frontend')
         info = dict(key=key,binding=binding,diagnostics=result['diagnostics'][:10],status=result['status'],
                     files=result['files'],frontend=result['frontend'])
-        with publish(path,info,None) as db:
+        with (symbol_writer(path, info) if unified else publish(path,info,None)) as db:
             _write_symbols(db, result, info, sources, build_id)
     with closing(connect(path)) as db:
+        db.execute("BEGIN")
+        if unified:
+            selected = db.execute("SELECT value FROM symbol_manifest").fetchone()
+            if not selected or json.loads(selected[0]).get("key") != key:
+                raise SC2Error("graph_changed", "Symbol generation changed while opening query")
         if trace:
             # Keep the small frontier outermost. Unary + excludes the broad
             # role index from SQLite's choices so both edge indexes can be used.

@@ -129,7 +129,11 @@ Extract playtest logs only when authorized, using project reports or explicit --
 
 `find-id Zergling Roach --family Unit --json` looks up several case-sensitive IDs in a single dependency scan. Default target is the configured editing source. Use `--target PATH --mods-dir PATH` to inspect a separate Components tree. Layer and ordinal are zero-based. Results are declarations, including removal markers. Check effective fields separately. A partial result (exit 1) cannot establish absence. `unmatched` is relative to the selected family and scanned sources.
 
-Use `python tools/sc2.py sc2graph trace --help` for Galaxy call chains through the shared CLI. The existing `python tools/sc2.py graph --help` command builds the Catalog graph. Even without an issue ledger, `start --query "Galaxy call chain"` suggests a tool and reports missing evidence. Other direct routes include `validate`, `links`, `map-deps` and `bugreport`.
+Use `python tools/sc2.py graph trace --help` for Galaxy call chains through the shared CLI. The `python tools/sc2.py graph index --help` command builds the Catalog graph. Even without an issue ledger, `start --query "Galaxy call chain"` suggests a tool and reports missing evidence. Other direct routes include `validate`, `links`, `map-deps` and `bugreport`.
+
+Use `python tools/sc2.py graph prepare --target PATH` to register a read-only target and queue a background job. Check `sc2_job_status` separately from dependency completeness. Use `python tools/sc2.py graph query stats` to inspect declarations. An explicit `--out` produces a standalone snapshot unless `--shared-base` is used. Keep the matching base or rebuild.
+
+`python tools/sc2.py graph mechanism --target PATH --ability ID --range 12` predicts independent upgrades. Bind observations to the generated cases on an isolated map before claiming runtime evidence. Use `python tools/release.py --apply --verify` to export the current commit. See [migration notes](SC2GRAPH.md).
 
 
 `where` / `start` show source and project records. `doctor --scope workspace|project|deliverable` checks local evidence. `rules` lists checker coverage. `check --change tools|docs|mod --target PATH` dispatches validation.
@@ -178,4 +182,4 @@ The rule registry supplies both the listing and the argument templates for `chec
 
 `wave-verify` checks the AeonOfIhanrii 75% ceiling transform on two Triggers files. The baseline is already wrapped and unscaled. The candidate must contain one scaling marker. The checker compares integer leaves, parameter bindings and unrelated content. Unsupported expressions and empty coverage fail. Use the wrapping script’s `--check` separately for newly wrapped quantities. Static results do not establish runtime behavior.
 
-<!-- translation-source: tools/README.md; sha256: fb67746e00543f44e5bd28832803e5d5772bc40b8b397fd018ea064d6f0fa6a8 -->
+<!-- translation-source: tools/README.md; sha256: 420acaf3123bbc9921ec3f173bcd678f1a6238af08d83b53e4fcfff257770019 -->

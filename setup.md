@@ -61,7 +61,7 @@ python tools/check-source-download.py --ui-language zh-CN --release
 E:\Program Files (x86)\StarCraft II\Mods\MyCampaign.SC2Mod
 
 请完成项目初始化：运行 tools/init-project.py，递归检查本地组件依赖，
-更新 agent-config.json；完成后核对 AGENTS.md 中的模组身份，并运行配置验证。
+更新 agent-config.json；完成后从配置和 Triggers 核对模组身份（不写入 AGENTS.md），并运行配置验证。
 不要让我手工编辑 JSON，也不要根据 Mods 目录内容猜测依赖。
 ```
 
@@ -82,8 +82,8 @@ E:\Program Files (x86)\StarCraft II\Mods\MyCampaign.SC2Mod
 D:\StarCraft II\Mods\AnotherCampaign.SC2Mod
 
 运行项目初始化工具更新默认项目，验证递归依赖，
-并检查 AGENTS.md 中的 Campaign、Library ID、Compiled Galaxy、Script Block、
-Bank 名称和代码前缀是否仍与新项目一致。发现不一致时先报告证据，不要沿用旧项目身份。
+并从实际配置和 Triggers 核对 Campaign、Library ID、Compiled Galaxy、Script Block、
+Bank 名称和代码前缀（不要沿用旧项目身份，也不要写入 AGENTS.md）。发现不一致时先报告证据。
 ```
 
 ### 临时检查另一个 Mod，但不切换默认项目
@@ -408,7 +408,7 @@ python tools/init-project.py "<主模组.SC2Mod 文件夹路径>"
      enUS.SC2Data/LocalizedData/*.txt
    ```
    独立脚本入口以实际 Triggers 为准。`Lib*.galaxy` 是编辑器生成文件，不要手工修改。
-6. 如果这是新项目或改用了其他文件夹名，重新运行 `tools/init-project.py`，并同步更新 `AGENTS.md` 中经证据确认的模组身份。
+6. 如果这是新项目或改用了其他文件夹名，重新运行 `tools/init-project.py`，并在当前项目资料目录中同步记录经证据确认的模组身份（不写入 `AGENTS.md`）。
 7. **实现与验证：** 新触发器保持 GUI 可编辑。明确要求独立 Galaxy 或维护现有脚本时，只修改已确认的手写入口。若使用 `workspace_copy`，先通过部署预览核对方向，再按授权部署；`in_place` 直接编辑实际开发源。最后在 SC2 编辑器中打开并保存组件，重新生成编译库。
 
 ---

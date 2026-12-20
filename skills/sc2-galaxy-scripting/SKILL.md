@@ -1,6 +1,6 @@
 ---
 name: sc2-galaxy-scripting
-description: StarCraft II Galaxy scripting rules and gotchas for the selected project. Use when writing, editing, or debugging .galaxy files, trigger custom scripts, bank logic, or UI/dialog code. Covers syntax constraints, source-of-truth, modular script boundaries, and deployment.
+description: StarCraft II Galaxy scripting rules and gotchas for the selected project. Use when writing, editing, or debugging .galaxy files, trigger custom scripts, bank logic, or UI/dialog code. Covers syntax constraints, source-of-truth, modular script boundaries, and deployment. 用于手写 Galaxy 脚本、自定义脚本排错、隔离测试图脚本与语法兼容性规则。
 ---
 
 # SC2 Galaxy Scripting
@@ -22,19 +22,19 @@ For deep Galaxy script API work, load the matching `galaxy-*` sub-skill under `s
 
 | Task | Sub-skill | Path |
 |---|---|---|
-| Core syntax, types, structs, arrays, control flow | `galaxy-language-fundamentals` | `skills/galaxy/galaxy-language-fundamentals/SKILL.md` |
-| File structure, include order, modular layout | `galaxy-code-organization` | `skills/galaxy/galaxy-code-organization/SKILL.md` |
-| Math, strings, type conversion, colors, bit ops | `galaxy-math-strings-conversion` | `skills/galaxy/galaxy-math-strings-conversion/SKILL.md` |
-| Units: creation, properties, XP/upgrade, groups, orders | `galaxy-units-and-groups` | `skills/galaxy/galaxy-units-and-groups/SKILL.md` |
-| Points, regions, geometry, pathing | `galaxy-points-regions-geometry` | `skills/galaxy/galaxy-points-regions-geometry/SKILL.md` |
-| Players, alliances, race, resources, camera, difficulty | `galaxy-players-and-alliances` | `skills/galaxy/galaxy-players-and-alliances/SKILL.md` |
-| Actor visuals: ActorSend, AttachModelToUnit, PlayAnimation | `galaxy-actor-and-visuals` | `skills/galaxy/galaxy-actor-and-visuals/SKILL.md` |
-| Sound, music, camera, cinematic, weather, lighting | `galaxy-sound-camera-environment` | `skills/galaxy/galaxy-sound-camera-environment/SKILL.md` |
-| UI dialogs, XML frames, hero/upgrade panels, HUD, SSF | `galaxy-ui-and-dialogs` | `skills/galaxy/galaxy-ui-and-dialogs/SKILL.md` |
-| Triggers: TriggerExecute, event registration, async | `galaxy-triggers-and-functions` | `skills/galaxy/galaxy-triggers-and-functions/SKILL.md` |
-| Game systems: bank save/load, spawner, waves, revive, tech | `galaxy-game-systems` | `skills/galaxy/galaxy-game-systems/SKILL.md` |
-| AI behavior, tech tree, wave difficulty scaling | `galaxy-ai-and-techtree` | `skills/galaxy/galaxy-ai-and-techtree/SKILL.md` |
-| Debug, Data Table, Catalog runtime, UserData | `galaxy-debug-data-catalog` | `skills/galaxy/galaxy-debug-data-catalog/SKILL.md` |
+| Core syntax, types, structs, arrays, control flow | `galaxy-language-fundamentals` | `skills/galaxy/galaxy-language-fundamentals/index.md` |
+| File structure, include order, modular layout | `galaxy-code-organization` | `skills/galaxy/galaxy-code-organization/index.md` |
+| Math, strings, type conversion, colors, bit ops | `galaxy-math-strings-conversion` | `skills/galaxy/galaxy-math-strings-conversion/index.md` |
+| Units: creation, properties, XP/upgrade, groups, orders | `galaxy-units-and-groups` | `skills/galaxy/galaxy-units-and-groups/index.md` |
+| Points, regions, geometry, pathing | `galaxy-points-regions-geometry` | `skills/galaxy/galaxy-points-regions-geometry/index.md` |
+| Players, alliances, race, resources, camera, difficulty | `galaxy-players-and-alliances` | `skills/galaxy/galaxy-players-and-alliances/index.md` |
+| Actor visuals: ActorSend, AttachModelToUnit, PlayAnimation | `galaxy-actor-and-visuals` | `skills/galaxy/galaxy-actor-and-visuals/index.md` |
+| Sound, music, camera, cinematic, weather, lighting | `galaxy-sound-camera-environment` | `skills/galaxy/galaxy-sound-camera-environment/index.md` |
+| UI dialogs, XML frames, hero/upgrade panels, HUD, SSF | `galaxy-ui-and-dialogs` | `skills/galaxy/galaxy-ui-and-dialogs/index.md` |
+| Triggers: TriggerExecute, event registration, async | `galaxy-triggers-and-functions` | `skills/galaxy/galaxy-triggers-and-functions/index.md` |
+| Game systems: bank save/load, spawner, waves, revive, tech | `galaxy-game-systems` | `skills/galaxy/galaxy-game-systems/index.md` |
+| AI behavior, tech tree, wave difficulty scaling | `galaxy-ai-and-techtree` | `skills/galaxy/galaxy-ai-and-techtree/index.md` |
+| Debug, Data Table, Catalog runtime, UserData | `galaxy-debug-data-catalog` | `skills/galaxy/galaxy-debug-data-catalog/index.md` |
 
 > Sub-skills complement the existing top-level skills: `sc2-bank-system` (bank schema/persistence), `sc2-map-triggers` (trigger XML wiring), `sc2-attack-wave-scaling` (GUI wave count wrappers). When a sub-skill topic overlaps with a top-level skill, the top-level skill owns project conventions and the sub-skill owns API reference.
 

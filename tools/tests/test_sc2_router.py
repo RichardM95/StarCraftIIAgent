@@ -37,7 +37,7 @@ class Reports(unittest.TestCase):
 
     def test_router(self):
         with patch.object(sc2.subprocess, "call", return_value=7) as call:
-            self.assertEqual(sc2.main(["query", "--help"]), 7)
+            self.assertEqual(sc2.main(["graph", "query", "--help"]), 7)
             self.assertEqual(call.call_args.args[0][-1], "--help")
             self.assertEqual(sc2.main(["check", "--change", "docs"]), 7)
             self.assertIn("docs", call.call_args.args[0])
@@ -48,16 +48,44 @@ class Reports(unittest.TestCase):
             rows, problems = sc2.inspect(args)
         self.assertEqual(problems, ["issue ledger unavailable"])
         self.assertEqual(rows[0]["checks"], [dict(rule="sc2_graph_trace", skill="sc2-graph",
-                                                command="python tools/sc2.py sc2graph trace --help")])
+                                                command="python tools/sc2.py graph trace --help")])
         self.assertEqual(sc2.suggested_checks("GUI")[0]["rule"], "trigger.coverage")
         self.assertEqual(sc2.suggested_checks("command card")[0]["rule"], "cards.effective")
+        self.assertEqual(sc2.suggested_checks("地形寻路")[0]["skill"], "sc2-terrain-editing")
+        self.assertEqual(sc2.suggested_checks("攻击波")[0]["rule"], "wave.scaling")
+        self.assertEqual(sc2.suggested_checks("skill frontmatter")[0]["rule"], "skills.metadata")
+        self.assertEqual(sc2.suggested_checks("文档链接")[0]["rule"], "docs.links")
+
+    def test_intent_composition(self):
+        for query, rules in [
+            ("修改技能冷却时间", {"catalog.id"}),
+            ("给技能换图标", {"sc2_graph_search"}),
+            ("修改技能说明和命令卡", {"cards.effective", "text.anchors"}),
+            ("检查 SKILL.md 元数据", {"skills.metadata"}),
+            ("调整触发器并检查改动影响", {"trigger.coverage", "sc2_graph_impact"}),
+        ]:
+            self.assertEqual({x["rule"] for x in sc2.suggested_checks(query)}, rules)
+
+    def test_registered_topics(self):
+        registry = json.loads((sc2.ROOT / "integrations/CAPABILITIES.json").read_bytes())
+        paths = {p.relative_to(sc2.ROOT).as_posix() for p in (sc2.ROOT / "skills").rglob("SKILL.md")}
+        self.assertEqual(paths, set(registry["workflows"].values()))
+        refs = set()
+        for topic in registry["topics"].values():
+            self.assertIn(topic["skill"], registry["workflows"])
+            index = sc2.ROOT / topic["index"]
+            self.assertTrue(index.is_file())
+            self.assertEqual({p.relative_to(sc2.ROOT).as_posix() for p in (index.parent / "references").glob("*.md")},
+                             set(topic["references"]))
+            refs.update(topic["references"])
+        self.assertGreaterEqual(len(refs), 77)
 
     def test_graph_commands_stay_distinct(self):
         with patch.object(sc2.subprocess, "call", return_value=7) as call:
-            self.assertEqual(sc2.main(["sc2graph", "impact", "--help"]), 7)
+            self.assertEqual(sc2.main(["graph", "impact", "--help"]), 7)
             self.assertEqual(call.call_args.args[0][1:], [str(sc2.TOOLS / "sc2-local.py"),
                                                         "graph", "impact", "--help"])
-            self.assertEqual(sc2.main(["graph", "--help"]), 7)
+            self.assertEqual(sc2.main(["graph", "index", "--help"]), 7)
             self.assertEqual(Path(call.call_args.args[0][1]).name, "build-sc2-catalog-graph.py")
 
     def test_closure(self):

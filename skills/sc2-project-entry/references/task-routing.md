@@ -1,36 +1,46 @@
-# Task routing
+# Task Routing
 
-| Requested outcome | Primary skill | First effective action |
+Select the matching row and load only the relevant specialist skill.
+
+## Core Data, Art & Text
+
+| Domain / Task | Primary Skill | First Effective Action & Key Reference |
 |---|---|---|
-| Find assets, providers, cross-file declarations, impact or Galaxy callers | [sc2-graph](../../sc2-graph/SKILL.md) | Select search/resolve, references/explore/impact or symbols/trace on the explicit project. Skip for single effective values. |
-| Reconcile design, tests and current behavior | [Evidence rules](../../../docs/agents/retrospective.en.md#when-design-and-implementation-disagree) | Resolve project data with `tools/project-paths.py`. Compare the current editable source and effective dependencies with the latest matching test and its scope. Update the topic and its index together. |
-| Analyze or build a Boss encounter, including its health bar, attack rotation, phases or rewards | [sc2-boss-encounters](../../sc2-boss-encounters/SKILL.md) | Identify the encounter entry, Boss unit and resolution on the explicit map |
-| Design or revise optional objectives around each mission's challenge | [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | Inspect what the challenge changes on each target map, then follow [optional objective design](../../sc2-map-triggers/references/map-adaptation.md#design-optional-objectives-around-the-challenge) |
-| Query, create, repair, refactor or convert triggers, variables or objectives | [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | sc2_trigger_context on the explicit project, then [GUI-first conversion and audit](../../sc2-map-triggers/references/gui-first.md) |
-| Check offline GUI generation support or locate an unsupported declaration | [sc2-tools-validation](../../sc2-tools-validation/SKILL.md) | Scan the explicit map or mod and its active dependencies before choosing build or Editor validation |
-| Terrain, expansion, placed units/doodads, create/move regions or pathing | sc2-terrain-editing | capabilities, then inspect/select the actual map |
-| Complete an objective on entry into an existing region | sc2-map-triggers | Query and uniquely bind the existing region |
-| Move a spawn point, create/move a region or place a unit, then implement or check its mission behavior | sc2-terrain-editing then sc2-map-triggers | Hand off the working copy and bound IDs after placement changes, then refresh trigger context on that copy |
-| Diagnose behavior of an already placed mission object | sc2-map-triggers | Read logic first; load terrain skill if placement is implicated |
-| Inspect handwritten Galaxy or script an isolated test map / wave conversion / unit data | sc2-galaxy-scripting / sc2-attack-wave-scaling / sc2-catalog-xml | Verify handwritten entry / wave source / active effective definitions |
+| Find assets, providers, cross-file declarations, impact, or Galaxy callers | [sc2-graph](../../sc2-graph/SKILL.md) | Run `search`/`resolve`, `references`/`explore`/`impact`, or `symbols`/`trace` on the explicit project. Skip for single effective values. |
+| Write or edit mod XML (units, abilities, behaviors, effects, weapons, upgrades, validators, footprints) | [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) | Use `sc2_graph_explain` for effective fields and `sc2_graph_effective_references` for inherited references (`wiki/implementation/xml-patterns.md`, `catalog-rules.md`). |
+| Deep actor work (`CActorUnit`/Action/Model/Beam/Sound, VFX/audio, texture swaps, morph transitions, inactive extraction) | [sc2-actor-system](../../sc2-actor-system/SKILL.md) | Query active effective actor chain (`wiki/reference/actors.md`, `editor-roundtrip-and-actors.md`). |
+| Extract, validate, or publish custom unit data chains or merge mod layers | [sc2-unit-migration](../../sc2-unit-migration/SKILL.md) | Audit dependency conflicts and unit closure first (`wiki/guides/unit-migration.md`). |
+| Official Blizzard assets, CASC paths, and read-only extraction | [sc2-official-assets](../../sc2-official-assets/SKILL.md) | Verify virtual path and extract via `tools/sc2-official-cache.py` (`wiki/reference/official-casc-cache.md`). |
+| Icon, portrait, or battlefield unit appearance design | [sc2-art](../../sc2-art/SKILL.md) | Route to `sc2-icon-art`, `sc2-unit-portrait`, or `sc2-unit-actor-art` by deliverable. |
+| M3 model creation, Blender export, materials, mounts, muzzle alignment, animations, portrait rigs, or model crashes | [sc2-m3-modeling](../../sc2-m3-modeling/SKILL.md) | Start with the matching reference and trace the active Actor and Model. |
+| Catalog IDs, editor names, player names, and tooltip wording | [sc2-data-naming-and-text](../../sc2-data-naming-and-text/SKILL.md) | Check target effective values and SCORE reference cases before drafting text. |
+| Localization (`GameStrings`/`ObjectStrings`/`TriggerStrings`), string anchors, blank editor names, `GameHotkeys` | [sc2-localization](../../sc2-localization/SKILL.md) | Identify the display consumer and run read-only anchor audit (`wiki/implementation/localization.md`). |
 
+## Triggers, Galaxy, Campaign & Roguelike Systems
 
-The handoff includes the working copy path, changed components, object or region names and IDs, and evidence scope. Terrain writes change resource fingerprints. Re-read context before generating GUI candidates. A missing/ambiguous resource needs the actual target's candidates. For existing-resource requests, inspect it read-only before authoring behavior.
-
-| Task type | Load next skill | Wiki page |
+| Domain / Task | Primary Skill | First Effective Action & Key Reference |
 |---|---|---|
-| Export/adapt bilingual roguelike talent lists as Excel, inspect UserData or static GUI registrations | [肉鸽天赋清单导出](../../sc2-roguelike-talent-export/SKILL.md) | Project-local export mapping and diagnostics |
-| Design or implement roguelike mechanics, audit passive entries across forms, diagnose draw/shop/reward/restore paths, compare balance | [SC2肉鸽机制专用技能](../../sc2-roguelike-mechanics/SKILL.md) | `wiki/implementation/bank-system.md` for restoration |
-| Icon, portrait or battlefield unit appearance design | [SC2美术入口](../../sc2-art/SKILL.md) | Icon, portrait and unit Actor art specialists |
-| M3 model creation, Blender export, materials, mounts, muzzle alignment, animation, portrait rig or model crash | [模型制作与验收](../../sc2-m3-modeling/SKILL.md) | Start with the relevant reference and trace the active Actor and Model |
-| Catalog IDs, editor names, player names and tooltip wording | [数据命名与说明](../../sc2-data-naming-and-text/SKILL.md) | SCORE reference cases; target effective values |
-| Galaxy diagnosis or [isolated test map scripting](../../sc2-map-triggers/references/gui-first.md#test-maps) | `sc2-galaxy-scripting` | `wiki/implementation/galaxy-gotchas.md`, `wiki/reference/galaxy-language.md` |
-| Writing/editing mod XML (units, abilities, behaviors, effects, weapons, upgrades, validators, footprints) | `sc2-catalog-xml` | `wiki/implementation/xml-patterns.md`, `wiki/implementation/xml-patterns/catalog-rules.md` |
-| Extracting, validating or publishing custom unit data chains between mods | `sc2-unit-migration` | `wiki/guides/unit-migration.md`, `wiki/guides/unit-migration.en.md` |
-| Deep actor work (CActorUnit/Action/Model/Beam/Sound, VFX/audio, texture swaps, morph transitions, inactive-XML extraction) | `sc2-actor-system` | `wiki/reference/actors.md`, `wiki/implementation/xml-patterns/editor-roundtrip-and-actors.md` |
-| Bank system, campaign persistence, mission saves, unlocks | `sc2-bank-system` | `wiki/implementation/bank-system.md`, `wiki/reference/galaxy-bank.md` |
-| Localization (GameStrings/ObjectStrings/TriggerStrings), string anchors, blank editor names, GameHotkeys | `sc2-localization` | `wiki/implementation/localization.md` |
-| Supplementary local/MCP tools, official assets, editor warnings | `sc2-shared-tools` | `wiki/guides/shared-tools.md` |
-| Choose verification, run static or packaged tests, assess evidence | `sc2-tools-validation` | `wiki/guides/offline-testing.md`, `wiki/implementation/testing-feedback-workflow.md` |
-| Open the Editor, save native Components, or verify an action in the Editor | `sc2-editor-handoff` | `wiki/guides/editor-handoff.md` |
-| Attack wave scaling, AI personality wave migration | `sc2-attack-wave-scaling` | `skills/sc2-attack-wave-scaling/references/ai-personality-to-gui-triggers.md` |
+| Query, create, repair, refactor, or convert triggers, variables, objectives, or existing-region entry behavior | [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | Run `sc2_trigger_context` on the explicit project, bind existing regions uniquely, then follow [GUI-first](../../sc2-map-triggers/references/gui-first.md). |
+| Design or revise optional objectives around a mission's challenge | [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | Inspect what the challenge changes on each target map, then follow [optional objective design](../../sc2-map-triggers/references/map-adaptation.md#design-optional-objectives-around-the-challenge). |
+| Attack wave quantity scaling or Custom AI personality migration to GUI triggers | [sc2-attack-wave-scaling](../../sc2-attack-wave-scaling/SKILL.md) | Inspect active wave source/profile (`skills/sc2-attack-wave-scaling/references/ai-personality-to-gui-triggers.md`). |
+| Inspect handwritten Galaxy or script an isolated test map | [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) | Confirm handwritten source entry and include order (`wiki/implementation/galaxy-gotchas.md`, `galaxy-language.md`). |
+| Bank system, campaign persistence, mission saves, unlocks | [sc2-bank-system](../../sc2-bank-system/SKILL.md) | Inspect active Bank schema and save/restore call sites (`wiki/implementation/bank-system.md`, `galaxy-bank.md`). |
+| Analyze, design, or build a Boss encounter (health bar, attack rotation, phases, rewards) | [sc2-boss-encounters](../../sc2-boss-encounters/SKILL.md) | Identify the encounter entry, Boss unit, and resolution on the explicit map. |
+| Design, implement, diagnose, or balance roguelike mechanics (talents, curses, draw, shop, freeze, rewards, restore) | [sc2-roguelike-mechanics](../../sc2-roguelike-mechanics/SKILL.md) | Establish active UserData/GUI mapping and trace restoration (`wiki/implementation/bank-system.md`). |
+| Export/adapt bilingual roguelike talent lists as Excel, inspect UserData or static GUI registrations | [sc2-roguelike-talent-export](../../sc2-roguelike-talent-export/SKILL.md) | Probe project UserData/GUI registration tables and diagnostics. |
+
+## Terrain, Validation, Tools & Reconciliation
+
+| Domain / Task | Primary Skill | First Effective Action & Key Reference |
+|---|---|---|
+| Terrain, map expansion, placed units/doodads, create/move regions, or pathing | [sc2-terrain-editing](../../sc2-terrain-editing/SKILL.md) | Query terrain capabilities, then inspect the explicit target map. |
+| Move spawn point, create/move region, or place unit, then implement or check mission behavior | [sc2-terrain-editing](../../sc2-terrain-editing/SKILL.md) → [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | Hand off the working copy and bound IDs after placement edits, then refresh trigger context on that copy (see handoff note below). |
+| Diagnose behavior of an already placed mission object | [sc2-map-triggers](../../sc2-map-triggers/SKILL.md) | Read trigger logic first; load `sc2-terrain-editing` only if placement is implicated. |
+| Choose verification, check offline GUI generation coverage, run static or packaged tests, assess evidence | [sc2-tools-validation](../../sc2-tools-validation/SKILL.md) | Scan the explicit target and active dependencies before choosing offline build or Editor validation (`wiki/guides/offline-testing.md`, `testing-feedback-workflow.md`). |
+| Open the SC2 Editor, save native Components, or verify an Editor action | [sc2-editor-handoff](../../sc2-editor-handoff/SKILL.md) | Confirm target path and controller authorization (`wiki/guides/editor-handoff.md`). |
+| Supplementary local/MCP tools, CLI registration, or Editor warnings | [sc2-shared-tools](../../sc2-shared-tools/SKILL.md) | Check local CLI/MCP availability and contract (`wiki/guides/shared-tools.md`). |
+| Reconcile design documents, tests, and current implementation | [Evidence rules](../../../docs/agents/retrospective.en.md#when-design-and-implementation-disagree) | Resolve project data with `tools/project-paths.py`, compare editable source against latest matching test scope, and update topic + index together. |
+
+## Terrain-to-Trigger Handoff Note
+
+When a task spans terrain/placement edits and trigger logic, the handoff must include: working copy path, changed components, object or region names and IDs, and evidence scope. Terrain writes change resource fingerprints—always re-read trigger context before generating GUI candidates. Missing or ambiguous resources require candidates from the actual target; inspect existing resources read-only before authoring behavior.

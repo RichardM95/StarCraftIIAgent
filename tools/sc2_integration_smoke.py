@@ -53,7 +53,7 @@ async def run():
             report['sc2_mcp_tools'] = len(tools.tools)
             opened = await call(sc2, 'sc2_project_open', {'path': str(source), 'writable': False})
             key = opened['result']['project_id']
-            inspected = await call(sc2, 'sc2_catalog_inspect', {'project_id': key, 'catalog_type': 'Unit', 'object_id': 'IntegrationProbe'})
+            inspected = await call(sc2, 'sc2_graph_inspect', {'project_id': key, 'catalog_type': 'Unit', 'object_id': 'IntegrationProbe'})
             report['catalog_inspect'] = inspected['ok']
             report['source_unchanged_after_sc2_reads'] = fingerprint(source) == baseline
             report['passed'] = report['catalog_inspect'] and report['source_unchanged_after_sc2_reads']

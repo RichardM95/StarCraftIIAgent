@@ -100,7 +100,7 @@ def rebuild_command(args: argparse.Namespace, context: dict, manifest: dict | No
     command = [sys.executable, str(BUILDER), "--mod-dir", str(context["primary"]),
                "--mods-dir", str(context["mods_dir"]), "--campaigns-dir", str(campaigns),
                "--locale", getattr(args, "locale", None) or selection.get("locale", "enUS"),
-               "--out", str(context["out"]), "--sqlite-only", '--official-research']
+               "--out", str(context["out"]), "--sqlite-only", "--shared-base", '--official-research']
     cache = getattr(args, "official_cache", None)
     if cache is None and same_install and selection.get("official_cache"):
         from sc2_official import identity
@@ -362,6 +362,14 @@ class SqliteCatalogStore(CatalogStore):
         self.path = path
         self.conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         self.conn.row_factory = sqlite3.Row
+        from sc2_catalog_inputs import attach_official
+        try:
+            attach_official(self.conn, ROOT)
+            self.has_grams = bool(self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_grams'").fetchone())
+        except Exception:
+            self.conn.close()
+            raise
 
     def close(self) -> None:
         self.conn.close()
@@ -407,16 +415,41 @@ class SqliteCatalogStore(CatalogStore):
     def find_candidates(self, text: str, family: str | None = None) -> list[str]:
         query = text.lower()
         params: list[str] = []
+        # Separate equality from substring search so SQLite can use both
+        # NOCASE indexes. Keep the old insertion order for ambiguous labels.
+        restriction = " AND catalog_family = :family COLLATE NOCASE" if family else ""
+        # ORDER BY rowid LIMIT 1 on the OR expression makes SQLite prefer a
+        # table scan. Minimize across two independent index seeks instead.
+        hit = self.conn.execute(f"""
+            SELECT id FROM nodes WHERE rowid = (SELECT min(r) FROM (
+                SELECT rowid AS r FROM nodes WHERE id = :text COLLATE NOCASE {restriction}
+                UNION ALL
+                SELECT rowid AS r FROM nodes WHERE label = :text COLLATE NOCASE {restriction}
+            ))""", {"text":query, "family":family}).fetchone()
+        if hit:
+            return [hit["id"]]
         sql = "SELECT id, label FROM nodes"
         where = []
         if family:
             where.append("lower(catalog_family) = ?")
             params.append(family.lower())
-        where.append("(lower(id) = ? OR lower(label) = ? OR lower(id) LIKE ? OR lower(label) LIKE ?)")
-        params.extend([query, query, f"%{query}%", f"%{query}%"])
+        where.append("(id LIKE ? OR label LIKE ?)")
+        params.extend([f"%{query}%", f"%{query}%"])
         if where:
             sql += " WHERE " + " AND ".join(where)
-        rows = self.conn.execute(sql, params).fetchall()
+        from sc2_catalog_inputs import candidate_grams
+        grams = candidate_grams(query) if self.has_grams else None
+        if grams:
+            try:
+                rows = self.conn.execute(sql + " AND rowid IN (SELECT rowid FROM node_grams "
+                                         "WHERE node_grams MATCH ?)", [*params, grams]).fetchall()
+            except sqlite3.OperationalError as exc:
+                if not any(x in str(exc) for x in ("no such module", "no such tokenizer")):
+                    raise
+                self.has_grams = False
+                rows = self.conn.execute(sql, params).fetchall()
+        else:
+            rows = self.conn.execute(sql, params).fetchall()
         exact = [row["id"] for row in rows if row["id"].lower() == query or row["label"].lower() == query]
         if exact:
             return exact[:1]
@@ -1198,7 +1231,7 @@ def main() -> int:
         "production-chain": command_production_chain,
     }
     if args.command in {"show", "path", "unresolved", "actor-chain", "ability-chain", "unit-chain", "production-chain"}:
-        print(tr("Explicit XML reference index only. Check inherited and ID-based links with sc2_catalog_explain and sc2_catalog_references."), file=sys.stderr)
+        print(tr("Explicit XML reference index only. Check inherited and ID-based links with sc2_graph_explain and sc2_graph_effective_references."), file=sys.stderr)
     commands[args.command](args)
     return 0
 

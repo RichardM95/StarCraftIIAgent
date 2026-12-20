@@ -212,22 +212,68 @@ def create_operations(service):
 
 
     @register(True)
-    def sc2_catalog_search(project_id: str, catalog_type: str, query: str='', limit: int=100) -> dict:
+    def sc2_graph_route(project_id: str, query: str="", intents: list[str]|None=None,
+                        intent: str="read", risks: list[str]|None=None) -> dict:
+        """检查任务与风险 / Validate registered tasks. Routing never grants write access."""
+        from sc2_route import route
+        service.record(project_id)
+        return route(query, intents, intent=intent, risks=risks)
+
+
+    @register(True)
+    def sc2_graph_solve(project_id: str, spec: dict) -> dict:
+        """条件数值求解 / Evaluate bounded numeric scenarios and constraints."""
+        from sc2_numeric import solve
+        service.record(project_id)
+        try:
+            return solve(spec)
+        except ValueError as exc:
+            raise SC2Error("invalid_numeric_spec", str(exc)) from exc
+
+    @register(True)
+    def sc2_graph_mechanism(project_id: str, ability: str, proposed: str|None=None, probe_globals: dict|None=None) -> dict:
+        """Inspect local ability ranges and predict isolated upgrade multipliers."""
+        from sc2_mechanism import inspect_range
+        from .gameplay_probe import prepare_gameplay_probe
+        context = service.prepare_dependencies(project_id) if proposed is not None else None
+        result = inspect_range(service.record(project_id)[1], ability, proposed)
+        if context is not None:
+            from .reference_index import validator_usages
+            plan = result["change_plan"]
+            plan["source_context_id"] = context["source_context_id"]
+            plan["dependencies_complete"] = context["complete"]
+            from sc2_decision import decide
+            names = {key for row in plan["validator_review"] for key in row["upstream"]}
+            usages = validator_usages(service, project_id, context, sorted(names))
+            decide(result, usages, context["complete"])
+        if probe_globals is not None:
+            if not result["probe_plan"] or len(set(probe_globals.values())) != 2:
+                raise SC2Error("invalid_gameplay_probe", "Require a range case and two distinct GUI observations")
+            for batch in result["probe_plan"]:
+                batch["gameplay_probe"] = prepare_gameplay_probe({
+                    "kind": batch["kind"], "globals": probe_globals, "expected": batch["expected"]
+                })
+            result["probe_state"] = "ready_for_isolated_run"
+        return result
+
+
+    @register(True)
+    def sc2_graph_objects(project_id: str, catalog_type: str, query: str='', limit: int=100) -> dict:
         """查询实际加载顺序中的 Catalog 对象，返回来源；依赖不完整时不声称最终值。"""
         roots,dep=service.roots(project_id)
         return {'objects':catalog.search_catalog(roots,catalog_type,query,limit),'dependencies_complete':dep['complete']}
 
 
     @register(True)
-    def sc2_catalog_inspect(project_id: str, catalog_type: str, object_id: str) -> dict:
+    def sc2_graph_inspect(project_id: str, catalog_type: str, object_id: str) -> dict:
         """解释字段、继承、数组合并及来源；输出为静态近似，未知规则单列。"""
         roots,dep=service.roots(project_id)
         return {**catalog.inspect_catalog(roots,catalog_type,object_id),'dependencies':dep}
 
 
     @register(True)
-    def sc2_catalog_references(project_id: str, catalog_type: str, object_id: str, source_context_id: str|None=None, mode: str="full") -> dict:
-        """direct 查询直接入边和出边；full 同时返回传递闭包。"""
+    def sc2_graph_effective_references(project_id: str, catalog_type: str, object_id: str, source_context_id: str|None=None, mode: str="auto") -> dict:
+        """按需展开有效引用 / auto limits large closures, direct returns neighbors, full includes transitive links."""
         from .reference_index import query
         return query(service,project_id,catalog_type,object_id,source_context_id,mode)
 
@@ -554,13 +600,13 @@ def create_operations(service):
 
 
     @register(True)
-    def sc2_catalog_explain(project_id: str, catalog: str, object_id: str, fields: list[str]|None=None, source_context_id: str|None=None, observations: dict|None=None, include_references: bool=False) -> dict:
+    def sc2_graph_explain(project_id: str, catalog: str, object_id: str, fields: list[str]|None=None, source_context_id: str|None=None, observations: dict|None=None, include_references: bool=False) -> dict:
         """分别解释静态值、逐层来源、未知规则和有证据绑定的实测对照。"""
         return service.explain_catalog(project_id,catalog,object_id,fields,source_context_id,observations,include_references)
 
 
     @register(True)
-    def sc2_catalog_schema() -> dict:
+    def sc2_graph_schema() -> dict:
         """返回当前已证实的 Catalog 类型、字段和数组规则；未知语义保持 unknown。"""
         from .catalog import _CATALOGS
         from .catalog_rules import rule_profile
@@ -756,6 +802,64 @@ def create_operations(service):
         def run(cancel):
             return execute(service, project_id, action, cancel=cancel, **kwargs)
         return service.jobs.submit('graph_'+action,run) if background else run(None)
+
+    @register(True)
+    def sc2_graph_prepare(project_id: str) -> dict:
+        """Bind project sources and schedule missing asset or symbol indexes."""
+        from .graph import execute
+        from sc2_integration_runtime import process_lock
+        context = service.prepare_dependencies(project_id)
+        generation = context["source_context_id"]
+        result = dict(project_id=project_id, source_context_id=generation,
+                      complete=context["complete"], unknown=context.get("unknown", []))
+
+        def build(cancel):
+            with process_lock(service.state / "graph-warmup.lock", timeout=60):
+                from .graph import catalog_file
+                from .agent_bridge import WORKSPACE
+                from sc2_paths import is_project_source, load_project_config
+                import os
+                _, root = service.record(project_id)
+                core_ready = False
+                if (root.suffix.lower() == ".sc2mod" and not os.environ.get("SC2_AGENT_RUNTIME_ROOT")
+                        and (WORKSPACE / "agent-config.json").is_file()
+                        and is_project_source(WORKSPACE, root, load_project_config(WORKSPACE))):
+                    # The catalog loader validates selection and publishes under its refresh lock.
+                    catalog_file(root)
+                    core_ready = True
+                current = execute(service, project_id, "status", source_context_id=generation)
+                if not current["ready"]:
+                    execute(service, project_id, "build", source_context_id=generation, cancel=cancel)
+                execute(service, project_id, "symbols", query="", limit=1,
+                        source_context_id=generation, cancel=cancel)
+                core_ready = core_ready or current.get("storage") == "unified"
+                references = "standalone"
+                if core_ready:
+                    from .reference_index import warm_references
+                    references = warm_references(service, project_id, context, cancel)
+                return dict(project_id=project_id, source_context_id=generation,
+                            core_ready=core_ready, effective_references=references)
+
+        from .storage import file_lock, write_json
+        import json
+        lock = service.state / "graph-schedule.lock"
+        pending = service.state / "graph-schedule.json"
+        with file_lock(lock):
+            if pending.is_file():
+                previous = json.loads(pending.read_text(encoding="utf8"))
+                if previous.get("source_context_id") == generation and previous.get("project_id") == project_id:
+                    try:
+                        active = service.jobs.status(previous["job_id"])
+                    except SC2Error as exc:
+                        if exc.code != "job_not_found":
+                            raise
+                    else:
+                        if active["state"] in ("queued", "running"):
+                            return dict(result, job_id=active["job_id"], state=active["state"])
+            job = service.jobs.submit("graph_prepare", build)
+            write_json(pending, dict(project_id=project_id, source_context_id=generation, job_id=job["job_id"]))
+        return dict(result, job_id=job["job_id"], state=job["state"])
+
 
     @register(True)
     def sc2_graph_status(project_id: str, source_context_id: str|None=None) -> dict:

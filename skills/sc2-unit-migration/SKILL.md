@@ -1,6 +1,6 @@
 ---
 name: sc2-unit-migration
-description: Migrate SC2 mod data between components, including local-layer merges without official dependency payloads and selective custom-unit chains with typed references, resources, conflict previews and verified publication.
+description: Migrate SC2 mod data between components, including local-layer merges without official dependency payloads and selective custom-unit chains with typed references, resources, conflict previews and verified publication. 用于跨模组单位数据链迁移、本地层合并、冲突预览与安全导入。
 ---
 
 # SC2 Unit Migration

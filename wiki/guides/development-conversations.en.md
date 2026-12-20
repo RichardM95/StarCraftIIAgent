@@ -27,7 +27,7 @@ Expected reply: List direct users, source fields and missing dependencies for ea
 
 Verification: Query both Behavior IDs with `direct`; use `full` for downstream impact.
 
-`sc2_catalog_references(project_id,catalog_type,object_id,mode)` <!-- example: saved-map-1 -->
+`sc2_graph_effective_references(project_id,catalog_type,object_id,mode)` <!-- example: saved-map-1 -->
 
 ### Preview a one-time evacuation objective
 
@@ -416,7 +416,7 @@ Agent checks and delivery: Reuse current paths/implementation and run tools/docs
 
 More setup requests: [installation](../../setup.en.md). Trigger-specific conversations: [44 scenarios and two dialogues](../reference/trigger-agent-dialogue-examples.en.md); underlying mechanisms: [in-game cases](../reference/trigger-dialogue-examples.en.md).
 
-<!-- translation-source: wiki/guides/development-conversations.md; sha256: bf43550d37ad2633784f6d0e0c61a0f8f2b517fb156c7e77114ec8b0a9edfc7c -->
+<!-- translation-source: wiki/guides/development-conversations.md; sha256: a04d17852445964eb10fc5ea95ebef3ffa434914831c9437cae518b35ed5c6f8 -->
 
 ## Download, edit and verify
 

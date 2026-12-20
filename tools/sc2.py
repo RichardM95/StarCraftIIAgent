@@ -7,7 +7,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 import sc2_diagnostics as diag
+from sc2_catalog_inputs import base_path, graph_health
 from sc2_ledger import records
+from sc2_route import route as route_task
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -17,9 +19,9 @@ COMMANDS = {
     "trigger-ids": "repair_duplicate_trigger_ids.py",
     "wave-verify": "verify_attack_wave_modifier_scaling.py",
     "validate": "validate-mod.py", "issues": "audit-issue-lifecycle.py",
-    "graph": "build-sc2-catalog-graph.py", "links": "check-doc-links.py",
+    "links": "check-doc-links.py",
     "bugreport": "extract-playtest-bugreport.py", "map-deps": "audit-map-dependencies.py",
-    "query": "sc2-catalog-query.py", "reference": "sc2-reference-query.py",
+    "reference": "sc2-reference-query.py",
     "deps": "inspect-mod-dependencies.py", "triggers": "sc2-trigger-query.py",
     "terrain": "sc2-terrain.py", "migrate": "sc2-migrate.py",
     "strings": "audit-gamestrings-anchors.py", "cards": "audit-actor-and-card-integrity.py",
@@ -32,7 +34,7 @@ RULES = {
     "trigger.coverage": ("Components", "error", "coverage --target {target} --check-static", "Verify GUI generation and static compilation"),
     "docs.links": ("docs", "error", "links {target}", "Repair broken local links and anchors"),
     "docs.pairs": ("docs", "error", "translations {target}", "Synchronize translated pages and UI messages"),
-    "skills.metadata": ("skills", "error", "skill-check", "Check skill names and descriptions"),
+    "skills.metadata": ("skills", "error", "skill-check", "Check skill frontmatter, routing reachability, and size"),
     "component.static": ("Components", "error", "validate --mod-dir {target}", "Run XML and Galaxy checks"),
     "cards.effective": ("Unit", "error", "cards --mode effective --mod-dir {target} --unit {id}", "Check inherited command cards"),
     "trigger.ids": ("Triggers", "error", "trigger-ids {target} --check", "Inspect collisions before exporting a candidate"),
@@ -47,6 +49,7 @@ RULES = {
     "catalog.reference": ("Unit", "review", "unit-closure --target {target} --unit {id}", "Resolve missing typed links"),
     "scripts.callbacks": ("Galaxy", "partial", None, "Verify callback signatures with sc2-editor-mcp/script.py in project context"),
     "text.anchors": ("locale", "error", "strings --mod-dir {target}", "Repair missing localized keys"),
+    "terrain.capabilities": ("map", "review", "terrain capabilities", "Check supported terrain drawing operations"),
     "runtime.acceptance": ("map", "manual", None, "Record actual gameplay evidence"),
 }
 
@@ -69,7 +72,7 @@ def dispatch(command, args):
 
 def parser():
     cli = argparse.ArgumentParser(description="SC2 offline diagnostics / 离线诊断",
-                                  epilog="Pass-through / 原工具参数: " + ", ".join([*COMMANDS, "sc2graph"]))
+                                  epilog="Pass-through / 原工具参数: " + ", ".join([*COMMANDS, "graph"]))
     sub = cli.add_subparsers(dest="command", required=True)
     for name in ("where", "start", "record", "find-id", "doctor", "rules", "check", "dep-conflicts",
                  "unit-closure", "diff-dep", "ref-check", "rename-map", "rename-id"):
@@ -88,6 +91,10 @@ def parser():
         if name in ("record", "start"):
             p.add_argument("--query", help="Search issue headings and body / 搜索账本标题和正文")
             p.add_argument("--status", help="Exact lifecycle status / 精确验收状态")
+        if name == "start":
+            p.add_argument("--task", action="append", help="Registered task ID, repeat for multiple intents")
+            p.add_argument("--intent", choices=("read","change"), default="read")
+            p.add_argument("--risk", action="append")
         if name == "record":
             p.add_argument("--ledger", type=Path)
         if name == "find-id":
@@ -122,30 +129,20 @@ def parser():
     return cli
 
 
-def suggested_checks(query):
+def suggested_checks(query, tasks=None):
     text = query.casefold()
-    lookups = (
-        (("调用链", "调用者", "谁调用", "call chain", "callers"), "trace"),
-        (("符号", "symbol"), "symbols"),
-        (("影响范围", "改动影响", "impact"), "impact"),
-        (("跨文件引用", "谁引用", "谁用了", "cross-file references"), "references"),
-        (("素材来源", "资源来源", "asset provider"), "resolve"),
-        (("查素材", "找模型", "asset search"), "search"),
-    )
-    for keys, action in lookups:
-        if any(key in text for key in keys):
-            return [dict(rule="sc2_graph_" + action, skill="sc2-graph",
-                         command=f"python tools/sc2.py sc2graph {action} --help")]
-    topics = (
-        (("命令卡", "快捷键", "command card"), "cards.effective", "sc2-catalog-xml"),
-        (("触发", "gui", "galaxy"), "trigger.coverage", "sc2-tools-validation"),
-        (("本地化", "文本", "locale"), "text.anchors", "sc2-localization"),
-        (("改名", "重命名", "rename"), "catalog.rename", "sc2-catalog-xml"),
-        (("语义对比", "semantic diff"), "catalog.semantic", "sc2-tools-validation"),
-        (("依赖", "继承", "dependency"), "catalog.override", "sc2-catalog-xml"),
-    )
-    return [dict(rule=rule, command="python tools/sc2.py " + (RULES[rule][2] or "rename-id --help"),
-                 skill=skill) for keys, rule, skill in topics if any(key in text for key in keys)]
+    registry = json.loads((ROOT / "integrations/CAPABILITIES.json").read_text("utf-8"))
+    checks = []
+    for route in registry["routes"]:
+        if route['id'] not in (tasks or ()) and not any(term in text for term in route["match"]):
+            continue
+        skill = route["skill"]
+        rule = route["rule"]
+        if skill not in registry["workflows"]:
+            raise ValueError(f"Unknown workflow: {skill}")
+        command = route.get("command") or RULES[rule][2] or "rename-id --help"
+        checks.append(dict(rule=rule, skill=skill, command="python tools/sc2.py " + command))
+    return checks
 
 
 def inspect(args):
@@ -172,8 +169,17 @@ def inspect(args):
     if command in ("where", "start"):
         info = diag.location(ROOT)
         problems = [] if info["ready"] else ["source unavailable"]
-        if command == "start" and args.query:
-            info["checks"] = suggested_checks(args.query)
+        if command == "start" and (args.query or args.task or args.risk or args.intent == "change"):
+            info["route"] = route_task(args.query or "", args.task, intent=args.intent, risks=args.risk)
+            info["checks"] = suggested_checks(args.query or "", info["route"]["tasks"])
+        if command == "start" and info.get("source") and info["ready"]:
+            from sc2_prepare import prepare
+            try:
+                info["graph"] = prepare(info["source"])
+                if not info["graph"].get("ok"):
+                    problems.append("Graph preparation failed")
+            except (OSError, RuntimeError, ValueError) as exc:
+                problems.append(str(exc))
         if command == "start" and info["data"]:
             docs = info["data"] / "docs"
             info.update(docs=docs, issues=docs / "issues.md", routing=ROOT / "wiki/index.md")
@@ -192,8 +198,11 @@ def inspect(args):
             if data:
                 ledger = data / "docs/issues.md"
                 index = data / "runtime/catalog/catalog.sqlite"
-                rows.append(dict(ledger=ledger, ledger_count=len(records(ledger)) if ledger.is_file() else 0,
+                health = graph_health(index, ROOT)
+                rows.append(dict(graph=health, ledger=ledger, ledger_count=len(records(ledger)) if ledger.is_file() else 0,
                                  catalog_present=index.is_file(),
+                                 official_base_present=base_path(ROOT).is_file(),
+                                 assets_present="assets" in health.get("partitions", []) or (data / "runtime/integrations/sc2graph/project.sqlite").is_file(),
                                  catalog_inputs=index.with_suffix(".sqlite.inputs.json").is_file(),
                                  staging_count=sum(1 for _ in (data / "runtime").glob(".catalog.stage-*")),
                                  storage_command="python tools/sc2.py storage audit",
@@ -219,7 +228,12 @@ def inspect(args):
 
 
 def main(argv):
-    if argv and argv[0] == "sc2graph":
+    if argv and argv[0] == "graph":
+        if len(argv) > 1 and argv[1] in ("index", "query", "solve", "mechanism", "prepare") and not any(
+                arg.split("=", 1)[0] == "--project-id" for arg in argv[2:]):
+            script = {"index": "build-sc2-catalog-graph.py", "query": "sc2-catalog-query.py",
+                      "solve": "sc2_numeric.py", "mechanism": "sc2_mechanism.py", "prepare": "sc2_prepare.py"}[argv[1]]
+            return subprocess.call([sys.executable, str(TOOLS / script), *argv[2:]])
         return subprocess.call([sys.executable, str(TOOLS / "sc2-local.py"), "graph", *argv[1:]])
     if argv and argv[0] in COMMANDS:
         return dispatch(argv[0], argv[1:])
