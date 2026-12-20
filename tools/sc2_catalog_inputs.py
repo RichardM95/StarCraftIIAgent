@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
+import stat as filemode
 from pathlib import Path
 
 from sc2_dependencies import find_info_component
@@ -73,7 +74,7 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
     return list(dict.fromkeys(path for path, exists in zip(files, present) if exists))
 
 
-def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False) -> list[Path]:
+def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, known=None) -> list[Path]:
     data_by_manifest = {}
     files = catalog_xml_inputs(root, mods, official_research=official_research, manifests=data_by_manifest, inventory_only=True)
     manifests = set(data_by_manifest)
@@ -108,8 +109,15 @@ def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_re
         if data.get('engine') and data['engine'].get('path'):
             files.append(Path(data['engine']['path']))
         # Include each cache inventory once: registries, includes and available locales.
+        prefix = official.parent.as_posix() + "/"
+        direct = known and official.parent.resolve(strict=True).as_posix() == official.parent.as_posix()
+
         def checked_file(name):
-            path = safe_path(official.parent, name)
+            # Only an exact canonical path, confirmed in this request, can
+            # bypass duplicate resolution. All other names use safe_path.
+            path = known.get(prefix + name) if direct and ":" not in name else None
+            if path is None:
+                path = safe_path(official.parent, name)
             return path if path.is_file() else None
 
         files.extend(path for path in _path_batches(list(data["files"]), checked_file) if path is not None)
@@ -176,7 +184,7 @@ def read_manifest(index_path: Path) -> dict:
 
 
 def changed_input(
-    index_path: Path, paths: list[Path], *, verify_hashes: bool = False, expected_manifest: dict | None = None
+    index_path: Path, paths: list[Path], *, verify_hashes: bool = False, expected_manifest: dict | None = None, known=None
 ) -> Path | None:
     """Return the first changed input; metadata is fast, optional hashes are exact."""
     path = manifest_path(index_path)
@@ -191,6 +199,19 @@ def changed_input(
         return path
 
     def inspect(item):
+        if known and not verify_hashes and type(item) is type(path):
+            key = item.as_posix()
+            if key in known and item.name.casefold() != ".build.info":
+                previous = old[key]
+                try:
+                    info = item.stat(follow_symlinks=False)
+                    if (filemode.S_ISREG(info.st_mode)
+                            and not getattr(info, "st_file_attributes", 0) & filemode.FILE_ATTRIBUTE_REPARSE_POINT
+                            and info.st_size == previous.get("size")
+                            and info.st_mtime_ns == previous.get("mtime_ns")):
+                        return key, (item, False, None)
+                except OSError:
+                    return key, (item, True, None)
         key = item.resolve(strict=False).as_posix()
         previous = old.get(key)
         if not isinstance(previous, dict):

@@ -228,6 +228,8 @@ def inspect(args):
 
 
 def main(argv):
+    if argv[:2] == ["graph", "serve"]:
+        return subprocess.call([sys.executable, str(TOOLS / "sc2-catalog-query.py"), "serve", *argv[2:]])
     if argv and argv[0] == "graph":
         if len(argv) > 1 and argv[1] in ("index", "query", "solve", "mechanism", "prepare") and not any(
                 arg.split("=", 1)[0] == "--project-id" for arg in argv[2:]):
