@@ -102,6 +102,18 @@ class AutoRefreshTests(unittest.TestCase):
     def saved_index(self):
         return {p.name: p.read_bytes() for p in self.out.iterdir() if p.is_file()}
 
+    def test_local_field_update_preserves_unrelated_indexes(self):
+        self.units.write_text('<Catalog><CUnit id="Old"><AbilArray Link="Blink"/></CUnit></Catalog>')
+        self.query()
+        self.units.write_text('<Catalog><CUnit id="Old"><AbilArray Link="Jump"/></CUnit></Catalog>')
+        with patch.object(B, "build_graph", side_effect=AssertionError("unnecessary full rebuild")):
+            store = Q.load_store(self.args())
+            try:
+                hits = store.edges_out("object:Unit:Old")
+                self.assertEqual([row["target"] for row in hits], ["object:Abil:Jump"])
+            finally:
+                store.close()
+
     def test_component_reference_nested_catalog_refresh(self):
         root = self.suite / 'DataEditorXML/SC2GameDataComponents/CM/Demo.SC2Mod/Base.SC2Data'
         path = root / 'GameData/Commanders/Demo.xml'

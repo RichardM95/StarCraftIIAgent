@@ -1,6 +1,8 @@
 """Source release regression cases adapted from Tang-Tian-dev PR #1."""
 import hashlib
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import sys
@@ -12,12 +14,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release
 
 
+# Windows can drop empty values from the inherited environment after
+# another test temporarily clears os.environ. Pass Git the original mapping.
+GIT_ENV = os.environ.copy()
+
+
 class SourceRelease(unittest.TestCase):
     def test_snapshot_does_not_ship_local_changes(self):
-        with tempfile.TemporaryDirectory() as directory:
+        scratch = release.ROOT / ".runtime"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="release-check-") as directory:
             root = Path(directory)
             def git(*args):
-                subprocess.run(["git", "-C", directory, *args], check=True, capture_output=True)
+                run = subprocess.run(["git", "-C", directory, *args], capture_output=True, env=GIT_ENV)
+                self.assertEqual(run.returncode, 0, run.stderr)
             git("init")
             (root / ".gitignore").write_text(".runtime/\n")
             source = root / "demo.txt"
@@ -26,6 +36,12 @@ class SourceRelease(unittest.TestCase):
             git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "sample")
             source.write_text("dirty")
             (root / "private.txt").write_text("private")
+            original = subprocess.run
+            def inherited(*args, **kwargs):
+                return original(*args, **kwargs, env=GIT_ENV)
+            runner = patch.object(release.subprocess, "run", inherited)
+            runner.start()
+            self.addCleanup(runner.stop)
             commit, files, dest = release.plan(root)
             archive = release.write_artifacts(root, commit, files, dest)
             with zipfile.ZipFile(archive) as bundle:

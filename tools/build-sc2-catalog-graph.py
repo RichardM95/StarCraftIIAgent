@@ -584,6 +584,7 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
         conn.execute("PRAGMA journal_mode=OFF")
         conn.execute("PRAGMA synchronous=OFF")
         conn.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO metadata VALUES ('builder', ?)", (builder_version(),))
         conn.execute("INSERT INTO metadata VALUES ('build_id', ?)", (build_id,))
         conn.executescript(
             """
@@ -881,6 +882,71 @@ def write_summaries(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], de
     (summaries / "object-pages.md").write_text("\n".join(page_index) + "\n", encoding="utf-8")
 
 
+def refresh_local_links(stage, previous, selection, files, build_id):
+    """Update reference rows for a field-only edit. Wider changes use a full build."""
+    from contextlib import closing
+    from sc2_catalog_inputs import read_manifest, attach_official
+
+    if not previous.is_file() or not selection.get("primary") or previous.is_symlink():
+        return None
+    try:
+        old = read_manifest(previous)
+    except ValueError:
+        return None
+    if (old.get("selection") != selection or old["files"].keys() != files.keys()
+            or old["dependencies"]["status"] != "complete" or DEPENDENCY_STATE.get("status") != "complete"):
+        return None
+    changed = [Path(k) for k, v in files.items() if old["files"][k] != v]
+    if len(changed) != 1:
+        return None
+    path = changed[0]
+    local = Path(selection["primary"]) / "Base.SC2Data" / "GameData"
+    if path.suffix.lower() != ".xml" or not path.is_relative_to(local.resolve()):
+        return None
+    if path not in input_files() or source_info(path)[0] != "local_mod":
+        return None
+    root = parse_xml_file(path)
+    if root.tag != "Catalog":
+        return None
+    declarations, links = [], set()
+    rel = _rel_path(path)
+    for element in root:
+        ident = element.get("id")
+        if ident:
+            declarations.append((element.tag, ident, element.get("parent")))
+            definition = Definition(*source_info(path), rel, element.tag, ident, element.get("parent"))
+            collect_references(definition, element, ident, links)
+    staged = stage / "catalog.sqlite"
+    if staged != previous:
+        shutil.copyfile(previous, staged)
+    with closing(sqlite3.connect(staged.resolve().as_uri(), uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if db.execute("SELECT value FROM metadata WHERE key='builder'").fetchone() != (builder_version(),):
+            return None
+        if db.execute("SELECT value FROM metadata WHERE key='build_id'").fetchone() != (old["build_id"],):
+            return None
+        rows = db.execute("SELECT tag,object_id,parent FROM definitions WHERE file=? ORDER BY rowid", (rel,))
+        if sorted(rows, key=repr) != sorted(declarations, key=repr):
+            return None
+        before = {r[0] for r in db.execute("SELECT target FROM edges WHERE source_file=?", (rel,))}
+        if any(t.startswith(("asset:", "loc:")) for t in before ^ {e.target for e in links}):
+            return None
+        attach_official(db, ROOT)
+        with db:
+            db.execute("DELETE FROM main.edges WHERE source_file=?", (rel,))
+            db.executemany("INSERT INTO main.edges(source,target,type,evidence,source_file,source_class) "
+                           "VALUES(?,?,?,?,?,?)",
+                           [(e.source, e.target, e.type, e.evidence, rel, e.source_class)
+                            for e in sorted(links, key=lambda x: (x.source, x.target, x.type, x.evidence))])
+            db.execute("UPDATE metadata SET value=? WHERE key='build_id'", (build_id,))
+        return tuple(db.execute(f"SELECT count(*) FROM {name}").fetchone()[0] for name in ("nodes", "edges"))
+
+
+def builder_version():
+    from sc2_catalog_inputs import file_digest
+    return file_digest(Path(__file__))
+
+
 @component_session
 def main() -> int:
     global BUILD_MOD_DIR, BUILD_MODS_DIR, BUILD_CAMPAIGNS_DIR, ALLOW_INCOMPLETE_DEPENDENCIES, OFFICIAL_CACHE, LOCALE, ALLOW_PARTIAL_OFFICIAL_CACHE, OFFICIAL_RESEARCH
@@ -948,17 +1014,27 @@ def main() -> int:
     with staged_directory(out_dir) as stage:
         if out_dir.exists():
             shutil.copytree(out_dir, stage, dirs_exist_ok=True)
-        try:
-            nodes, edges, definitions = build_graph()
-        except (ValueError, OSError) as exc:
-            print(tr('ERROR: {p0}; previous index was preserved', p0=exc))
-            return 1
-        if not args.sqlite_only:
-            write_json(stage, nodes, edges, definitions, build_id=build_id)
-        write_sqlite(stage, nodes, edges, build_id=build_id, shared=args.shared_base or not args.out)
-        if not args.sqlite_only:
-            write_graphml(stage, nodes, edges)
-            write_summaries(stage, nodes, edges, definitions, args.max_object_pages)
+        counts = None
+        if args.sqlite_only and args.shared_base:
+            previous = catalog_output_dir(ROOT, config, primary) / "catalog.sqlite"
+            try:
+                counts = refresh_local_links(stage, previous, selection, input_inventory, build_id)
+            except (sqlite3.DatabaseError, OSError, ValueError):
+                # A broken snapshot or changed layout must pass the same complete build checks.
+                counts = None
+        if counts is None:
+            try:
+                nodes, edges, definitions = build_graph()
+            except (ValueError, OSError) as exc:
+                print(tr('ERROR: {p0}; previous index was preserved', p0=exc))
+                return 1
+            if not args.sqlite_only:
+                write_json(stage, nodes, edges, definitions, build_id=build_id)
+            write_sqlite(stage, nodes, edges, build_id=build_id, shared=args.shared_base or not args.out)
+            if not args.sqlite_only:
+                write_graphml(stage, nodes, edges)
+                write_summaries(stage, nodes, edges, definitions, args.max_object_pages)
+            counts = len(nodes), len(edges)
         final_inventory = inventory(index_inputs(ROOT, mods, official_research=OFFICIAL_RESEARCH or ALLOW_PARTIAL_OFFICIAL_CACHE))
         if final_inventory != input_inventory:
             changed = [key for key in sorted(set(final_inventory) | set(input_inventory))
@@ -972,8 +1048,8 @@ def main() -> int:
                           build_id=build_id, selection=selection)
         publish_directory(stage, out_dir, "catalog-index")
 
-    print(tr('nodes: {p0}', p0=len(nodes)))
-    print(tr('edges: {p0}', p0=len(edges)))
+    print(tr('nodes: {p0}', p0=counts[0]))
+    print(tr('edges: {p0}', p0=counts[1]))
     if not args.sqlite_only:
         local_duplicates = json.loads((out_dir / "duplicates-local.json").read_text(encoding="utf-8"))
         unresolved = json.loads((out_dir / "unresolved-local-references.json").read_text(encoding="utf-8"))
