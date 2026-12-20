@@ -13,7 +13,7 @@ Use the connected sc2-editor MCP. After opening a new target, sc2_graph_prepare 
 |---|---|
 | 复合任务与风险 | sc2_graph_route combines agent-selected registry IDs with secondary intents. Supply intent=change only for requested edits. Pass shared, conflict or incomplete risks when discovered. Routes never authorize writes. |
 | 对象检索与字段 | sc2_graph_objects searches active declarations. Use sc2_graph_inspect for a summary, sc2_graph_explain for field provenance and sc2_graph_schema for supported rules. |
-| 有效引用 | sc2_graph_effective_references with direct or full mode. Keep declaration-only hits separate. |
+| 有效引用 | sc2_graph_effective_references defaults to auto. Check closure_included before inferring transitive impact. Request full explicitly for a large closure. Keep declaration-only hits separate. |
 | 范围推演 | sc2_graph_mechanism for explicit local ability ranges and individual upgrade factors. Verify conditions before edits. |
 | 找模型、贴图、音效、查覆盖 | sc2_graph_search with query and kind. For a known logical path go directly to sc2_graph_resolve with target and optional locale. |
 | 谁用了这个技能、按钮或资源 | sc2_graph_references (incoming). Use sc2_graph_search with kind=object only to disambiguate an unknown ID. |

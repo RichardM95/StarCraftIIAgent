@@ -98,6 +98,8 @@ def test_validator_usages_cold_and_cached(tmp_path, monkeypatch):
             simulated.setattr(reference_index, "assert_source_context_current", lambda _: None)
             incomplete = reference_index.validator_usages(service, pid, dict(ctx, complete=False), identifiers)
             assert incomplete["Near"]["error"] == "incomplete_dependencies"
+        initial = reference_index.query(service, pid, "Validator", "Test", None, "auto")
+        assert initial["mode"] == "direct" and not initial["closure_included"]
         cold = reference_index.validator_usages(service, pid, ctx, identifiers)
         assert cold["Near"]["incoming"][0]["from"]["object_id"] == "Test"
         from threading import Event
@@ -109,6 +111,8 @@ def test_validator_usages_cold_and_cached(tmp_path, monkeypatch):
         assert reference_index.warm_references(service, pid, ctx) == "refreshed"
         assert reference_index.warm_references(service, pid, ctx) == "hit"
         monkeypatch.setattr(service, "_query_library", lambda *_: pytest.fail("cache miss"))
+        cached = reference_index.query(service, pid, "Validator", "Test", None, "auto")
+        assert cached["mode"] == "full" and cached["closure_included"]
         warm = reference_index.validator_usages(service, pid, ctx, identifiers)
         assert [x["from"] for x in warm["Far"]["incoming"]] == [x["from"] for x in cold["Far"]["incoming"]]
         def stale(_):
@@ -118,3 +122,16 @@ def test_validator_usages_cold_and_cached(tmp_path, monkeypatch):
             reference_index.validator_usages(service, pid, ctx, identifiers)
     finally:
         service.jobs.shutdown()
+
+
+def test_auto_closure_bound_and_cycle():
+    with closing(sqlite3.connect(":memory:")) as db:
+        reference_index.configure(db)
+        keys = [reference_index.encode(("Unit", str(n))) for n in range(257)]
+        db.executemany("insert into owner(id,data) values(?,?)", [(k,b"x") for k in keys])
+        db.executemany("insert into link(src,dest) values(?,?)", zip(keys, keys[1:]))
+        db.execute("insert into link(src,dest) values(?,?)", (keys[-1],keys[1]))
+        assert not reference_index.compact_closure(db, ("Unit","0"))
+        assert reference_index.compact_closure(db, ("Unit","1"))
+        db.execute("update owner set data=zeroblob(524289) where id=?", (keys[1],))
+        assert not reference_index.compact_closure(db, ("Unit","1"))

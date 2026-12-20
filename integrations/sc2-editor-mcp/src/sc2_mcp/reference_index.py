@@ -456,9 +456,21 @@ def indexed_trace(db, key, global_warnings, direct, fingerprints):
     return _trace_rows(*key, target, *rows, direct=direct)
 
 
+def compact_closure(db, key):
+    """Bound reachability before decompressing any owner payloads."""
+    count, size = db.execute("""
+        WITH RECURSIVE reached(id) AS (
+            SELECT ? UNION SELECT dest FROM link JOIN reached ON link.src=reached.id LIMIT 257
+        )
+        SELECT count(*), coalesce(sum(length(data)),0)
+        FROM reached CROSS JOIN owner ON owner.id=reached.id
+    """, (encode(key),)).fetchone()
+    return count <= 256 and size <= 512 * 1024
+
+
 def query(service, project_id, catalog, identifier, context_id, mode):
-    if mode not in {"direct", "full"}:
-        raise SC2Error("invalid_reference_mode", "mode 必须为 direct 或 full")
+    if mode not in {"auto", "direct", "full"}:
+        raise SC2Error("invalid_reference_mode", "mode 必须为 auto、direct 或 full")
     key = (_catalog_name(catalog), identifier)
     for attempt in range(2):
         try:
@@ -519,7 +531,7 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
             lib = service._query_library(ctx, False)
         return lib
 
-    direct = mode == "direct"
+    direct = mode in ("direct", "auto")
     count = 0
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -532,7 +544,9 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
                 and old.get("version") == INDEX_VERSION
             ):
                 state = "hit"
-            elif direct and not old.get("generation"):
+                if mode == "auto":
+                    direct = not ctx["complete"] or not compact_closure(db, key)
+            elif mode == "auto" or (direct and not old.get("generation")):
                 loading = perf_counter()
                 lib = library()
                 calculating = perf_counter()
@@ -576,6 +590,8 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         if mode == "warm":
             raise SC2Error("reference_refresh_failed", str(exc)) from exc
         state = "uncached: " + str(exc)
+        if mode == "auto":
+            direct = True
         if isinstance(lib, _IndexedLibrary):
             lib = None  # Its lazy document reader belonged to the closed transaction.
         try:
@@ -592,7 +608,9 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         service.save_source_context(project_id, ctx)
     return {
         **result,
-        "mode": mode,
+        "mode": "direct" if direct else mode if mode == "warm" else "full",
+        "requested_mode": mode,
+        "closure_included": not direct and mode != "warm",
         "index_status": state,
         "timings_ms": {key: round(value, 2) for key, value in timings.items()},
         "recomputed_objects": count,

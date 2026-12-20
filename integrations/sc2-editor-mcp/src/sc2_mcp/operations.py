@@ -273,8 +273,8 @@ def create_operations(service):
 
 
     @register(True)
-    def sc2_graph_effective_references(project_id: str, catalog_type: str, object_id: str, source_context_id: str|None=None, mode: str="full") -> dict:
-        """direct 查询直接入边和出边；full 同时返回传递闭包。"""
+    def sc2_graph_effective_references(project_id: str, catalog_type: str, object_id: str, source_context_id: str|None=None, mode: str="auto") -> dict:
+        """按需展开有效引用 / auto limits large closures, direct returns neighbors, full includes transitive links."""
         from .reference_index import query
         return query(service,project_id,catalog_type,object_id,source_context_id,mode)
 
