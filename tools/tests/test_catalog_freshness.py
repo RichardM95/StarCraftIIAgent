@@ -4,6 +4,7 @@ import os
 os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 
 import argparse
+import json
 import importlib.util
 from pathlib import Path
 import sqlite3
@@ -16,7 +17,8 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from index_fixture import stamp
-from sc2_catalog_inputs import changed_input, index_inputs, inventory, save_manifest
+from sc2_catalog_inputs import (catalog_xml_inputs, changed_input, index_inputs, inventory,
+                                manifest_path, read_manifest, save_manifest)
 
 SPEC = importlib.util.spec_from_file_location("catalog_query_freshness_tool", TOOLS / "sc2-catalog-query.py")
 assert SPEC and SPEC.loader
@@ -58,6 +60,77 @@ class CatalogFreshnessTests(unittest.TestCase):
             os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
             self.assertIsNone(changed_input(index, [source]))
             self.assertEqual(source, changed_input(index, [source], verify_hashes=True))
+
+    def test_batch_preserves_order_and_strict_content_checks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            index = root / "catalog.sqlite"
+            files = [root / f"entry-{i:03}.xml" for i in range(160)]
+            for item in files:
+                item.write_bytes(b"ab")
+            save_manifest(index, inventory(files))
+            files.reverse()
+            self.assertIsNone(changed_input(index, files, verify_hashes=True))
+            for item in (files[0], files[-1]):
+                before = item.stat()
+                item.write_bytes(b"cd")
+                os.utime(item, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertIsNone(changed_input(index, files))
+            self.assertEqual(changed_input(index, files, verify_hashes=True), files[-1])
+            files[-2].unlink()
+            self.assertEqual(changed_input(index, files), files[-2])
+            self.assertEqual(changed_input(index, files[:-2] + files[-1:]), files[-2])
+            added = root / "000.xml"
+            added.touch()
+            self.assertEqual(changed_input(index, files + [added]), added)
+
+    def test_manifest_replacement_during_check(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            index = root / "catalog.sqlite"
+            item = root / "item"
+            item.write_bytes(b"value")
+            files = inventory([item])
+            save_manifest(index, files, build_id="before")
+            expected = read_manifest(index)
+            self.assertIsNone(changed_input(index, [item], expected_manifest=expected))
+
+            def publish(path):
+                save_manifest(index, files, build_id="after")
+                return files[path.resolve().as_posix()]["sha256"]
+
+            with patch("sc2_catalog_inputs.file_digest", side_effect=publish):
+                self.assertEqual(changed_input(index, [item], verify_hashes=True,
+                                               expected_manifest=expected), manifest_path(index))
+            manifest_path(index).unlink()
+            self.assertEqual(changed_input(index, [item], expected_manifest=expected), manifest_path(index))
+
+    def test_research_inventory_keeps_all_files_and_rejects_escape(self):
+        from sc2_official import MANIFEST
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            cache = root / "official"
+            mod = cache / "mods/core.sc2mod"
+            xml = mod / "base.sc2data/gamedata/test.xml"
+            xml.parent.mkdir(parents=True)
+            xml.write_text("<Catalog/>", encoding="utf-8")
+            other = cache / "extra.txt"
+            other.touch()
+            names = {f"unused/n{i}": {} for i in range(128)}
+            names[xml.relative_to(cache).as_posix()] = {}
+            names[other.name] = {}
+            manifest = cache / MANIFEST
+            data = {"files": names, "identity": {"install": str(root)}}
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(catalog_xml_inputs(root, [mod], official_research=True), [xml])
+            paths = index_inputs(root, [mod], official_research=True)
+            self.assertEqual(paths.count(xml), 1)
+            self.assertIn(other, paths)
+            self.assertIn(manifest, paths)
+            names["../outside"] = {}
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unsafe cache path"):
+                index_inputs(root, [mod], official_research=True)
 
     def test_changed_catalog_blocks_default_query_but_allows_historical_view(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,8 +1,10 @@
 """Input inventory for the SC2 catalog index and its freshness checks."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from sc2_dependencies import find_info_component
@@ -15,7 +17,28 @@ MANIFEST_VERSION = 8
 LOCALIZATION_NAMES = ("GameStrings.txt", "ObjectStrings.txt", "TriggerStrings.txt")
 
 
-def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, manifests=None) -> list[Path]:
+def _path_batches(items, operation):
+    """Overlap filesystem calls without creating a Future for each path."""
+    if len(items) < 128:
+        return list(map(operation, items))
+
+    def batch(start):
+        return [operation(item) for item in items[start:start + 32]]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return [value for chunk in pool.map(batch, range(0, len(items), 32)) for value in chunk]
+
+
+def _map_files(paths, operation):
+    # Only ordinary filesystem paths may go to workers. Logical members
+    # depend on the calling thread's component session and native handles.
+    native = type(Path())
+    if any(type(item) is not native for item in paths):
+        return list(map(operation, paths))
+    return _path_batches(paths, operation)
+
+
+def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False, manifests=None, inventory_only=False) -> list[Path]:
     files: list[Path] = []
     manifests = {} if manifests is None else manifests
     registrations = {}
@@ -34,6 +57,11 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
         manifest = cache_manifest(mod)
         if manifest and manifest not in manifests:
             manifests[manifest] = json.loads(manifest.read_text(encoding='utf-8'))
+        if manifest and official_research and inventory_only:
+            # The complete cache inventory below includes every research XML.
+            # Preserve catalog_paths' component containment check as well.
+            mod.resolve().relative_to(manifest.parent.resolve())
+            continue
         if manifest and not official_research and manifest not in registrations:
             from sc2_engine_dependencies import catalog_registration
             data = manifests[manifest]
@@ -41,13 +69,14 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
                                        if data.get('engine') else False)
         files.extend(catalog_paths(mod, research=official_research, manifest_data=manifests.get(manifest),
                                    registration=registrations.get(manifest, False)))
-    return list(dict.fromkeys(path for path in files if path.is_file()))
+    present = _map_files(files, lambda path: path.is_file())
+    return list(dict.fromkeys(path for path, exists in zip(files, present) if exists))
 
 
 def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_research=False) -> list[Path]:
     data_by_manifest = {}
-    files = catalog_xml_inputs(root, mods, official_research=official_research, manifests=data_by_manifest)
-    manifests = set()
+    files = catalog_xml_inputs(root, mods, official_research=official_research, manifests=data_by_manifest, inventory_only=True)
+    manifests = set(data_by_manifest)
     config = root / "agent-config.json"
     if config.is_file():
         files.append(config)
@@ -79,7 +108,11 @@ def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_re
         if data.get('engine') and data['engine'].get('path'):
             files.append(Path(data['engine']['path']))
         # Include each cache inventory once: registries, includes and available locales.
-        files.extend(path for k in data["files"] if (path := safe_path(official.parent, k)).is_file())
+        def checked_file(name):
+            path = safe_path(official.parent, name)
+            return path if path.is_file() else None
+
+        files.extend(path for path in _path_batches(list(data["files"]), checked_file) if path is not None)
     if manifests:
         files.extend(Path(__file__).with_name(name) for name in ('sc2_official.py', 'sc2_engine_dependencies.py', 'sc2_dependencies.py'))
     return sorted(set(files), key=lambda path: str(path).casefold())
@@ -143,44 +176,64 @@ def read_manifest(index_path: Path) -> dict:
 
 
 def changed_input(
-    index_path: Path, paths: list[Path], *, verify_hashes: bool = False
+    index_path: Path, paths: list[Path], *, verify_hashes: bool = False, expected_manifest: dict | None = None
 ) -> Path | None:
     """Return the first changed input; metadata is fast, optional hashes are exact."""
     path = manifest_path(index_path)
-    if not path.is_file():
+    if expected_manifest is None and not path.is_file():
         return None
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = expected_manifest if expected_manifest is not None else read_manifest(index_path)
         old = manifest["files"]
         if manifest["version"] != MANIFEST_VERSION or not isinstance(old, dict):
             return path
     except (OSError, ValueError, KeyError, TypeError):
         return path
-    current = {item.resolve(strict=False).as_posix(): item for item in paths}
-    for key in sorted(set(old) | set(current)):
-        item = current.get(key)
+
+    def inspect(item):
+        key = item.resolve(strict=False).as_posix()
         previous = old.get(key)
-        if item is None or not isinstance(previous, dict):
-            return Path(key)
+        if not isinstance(previous, dict):
+            return key, (Path(key), True, None)
         try:
             stat = item.stat()
-            if stat.st_size != previous.get("size"):
-                return item
-            # The launcher touches this small installation marker even when
-            # the selected build is unchanged. Verify bytes on every lookup.
-            build_marker = item.name.casefold() == ".build.info"
-            if not build_marker and stat.st_mtime_ns != previous.get("mtime_ns"):
-                return item
-            if archive_of(item):
-                current_archive = source_for(item).sha256
-                recorded_archive = (previous.get('source') or {}).get('archive_sha256') if Path(item) != archive_of(item) else previous.get('sha256')
-                if recorded_archive != current_archive:
-                    return item
-            if (verify_hashes or build_marker) and file_digest(item) != previous.get("sha256"):
-                return item
+            # Launchers can touch the marker without changing its contents.
+            marker = item.name.casefold() == ".build.info"
+            changed = (stat.st_size != previous.get("size") or
+                       (not marker and stat.st_mtime_ns != previous.get("mtime_ns")))
+            if not changed and (verify_hashes or marker):
+                changed = file_digest(item) != previous.get("sha256")
+            archive = None if changed else archive_of(item)
+            return key, (item, changed, archive)
         except OSError:
+            return key, (item, True, None)
+
+    # Pick the first mismatch by canonical name, independent of worker order.
+    current = dict(_map_files(paths, inspect))
+    for key in sorted(set(old) | set(current)):
+        if key not in current:
+            return Path(key)
+        item, changed, archive = current[key]
+        if changed:
             return item
+        if archive:
+            previous = old[key]
+            recorded = (previous.get("source") or {}).get("archive_sha256") if Path(item) != archive else previous.get("sha256")
+            try:
+                if source_for(item).sha256 != recorded:
+                    return item
+            except OSError:
+                return item
+    # The caller may have an open SQLite snapshot from before a concurrent
+    # directory publication. Never certify it against a different manifest.
+    if expected_manifest is not None:
+        try:
+            if read_manifest(index_path) != expected_manifest:
+                return path
+        except ValueError:
+            return path
     return None
+
 
 def base_path(workspace):
     """A workspace shares official declarations, never project bindings."""
@@ -281,7 +334,7 @@ def graph_health(path, workspace):
             bound = db.execute("select count(*) from base_sources").fetchone()[0] if "base_sources" in tables else 0
             if not build or build[0] != manifest.get("build_id"):
                 return {"state":"generation_mismatch"}
-            state = "stale" if changed_input(path, [Path(f) for f in manifest["files"]]) else manifest["dependencies"]["status"]
+            state = "stale" if changed_input(path, [Path(f) for f in manifest["files"]], expected_manifest=manifest) else manifest["dependencies"]["status"]
             return {"state":state, "generation":build[0], "bound_official_files":bound,
                     "partitions":sorted(tables & {"assets","gui","models","symbols","owner","edges","definitions"})}
     except (ValueError, sqlite3.Error, OSError) as exc:
@@ -320,9 +373,13 @@ def index_substrings(db):
 
 
 def candidate_grams(text):
-    # Use non-overlapping triples to bound posting list intersections.
-    # Avoid assumptions about Unicode case folding and SQL wildcards.
-    if not text.isascii() or len(text) < 3 or any(x in text for x in ("%","_",chr(0))):
+    """Require only trigrams wholly inside literal LIKE segments."""
+    if not text.isascii() or len(text) < 3 or "\0" in text:
         return None
-    triples = dict.fromkeys(text[i:i+3] for i in range(0,min(72,len(text)-2),3))
-    return " AND ".join('"' + tri.replace('"', '""') + '"' for tri in triples)
+    # Bound the MATCH expression even for patterns with many short segments.
+    triples = {}
+    for match in re.finditer(r"[^%_]{3}", text):
+        triples[match.group()] = None
+        if len(triples) == 24:
+            break
+    return " AND ".join('"' + tri.replace('"', '""') + '"' for tri in triples) or None
