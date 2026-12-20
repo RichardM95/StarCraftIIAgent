@@ -335,6 +335,16 @@ class CatalogStore:
     def find_candidates(self, text: str, family: str | None = None) -> list[str]:
         raise NotImplementedError
 
+    def find_filtered(self, text: str, family: str | None, kind: str | None,
+                      source_class: str | None) -> list[str]:
+        candidates = self.find_candidates(text, family)
+        if kind:
+            candidates = [nid for nid in candidates if (self.get_node(nid) or {}).get("kind") == kind]
+        if source_class:
+            candidates = [nid for nid in candidates
+                          if source_class in (self.get_node(nid) or {}).get("source_classes", [])]
+        return candidates
+
     def edges_out(self, node_id: str) -> list[dict]:
         raise NotImplementedError
 
@@ -364,7 +374,12 @@ class SqliteCatalogStore(CatalogStore):
         self.conn.row_factory = sqlite3.Row
         from sc2_catalog_inputs import attach_official
         try:
+            # Map read-only pages on demand for scattered FTS rowid lookups.
+            if sys.maxsize > 2**32:
+                self.conn.execute("PRAGMA main.mmap_size=2147483648")
             attach_official(self.conn, ROOT)
+            self.has_family_index = bool(self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_nodes_family'").fetchone())
             self.has_grams = bool(self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_grams'").fetchone())
         except Exception:
@@ -413,8 +428,11 @@ class SqliteCatalogStore(CatalogStore):
         return self._node_from_row(row)
 
     def find_candidates(self, text: str, family: str | None = None) -> list[str]:
+        return self.find_filtered(text, family, None, None)
+
+    def find_filtered(self, text: str, family: str | None, kind: str | None,
+                      source_class: str | None) -> list[str]:
         query = text.lower()
-        params: list[str] = []
         # Separate equality from substring search so SQLite can use both
         # NOCASE indexes. Keep the old insertion order for ambiguous labels.
         restriction = " AND catalog_family = :family COLLATE NOCASE" if family else ""
@@ -427,34 +445,83 @@ class SqliteCatalogStore(CatalogStore):
                 SELECT rowid AS r FROM nodes WHERE label = :text COLLATE NOCASE {restriction}
             ))""", {"text":query, "family":family}).fetchone()
         if hit:
+            # An excluded exact hit must not expose less specific matches.
+            if kind or source_class:
+                node = self.get_node(hit["id"]) or {}
+                if ((kind and node.get("kind") != kind) or
+                        (source_class and source_class not in node.get("source_classes", []))):
+                    return []
             return [hit["id"]]
-        sql = "SELECT id, label FROM nodes"
-        where = []
-        if family:
-            where.append("lower(catalog_family) = ?")
-            params.append(family.lower())
-        where.append("(id LIKE ? OR label LIKE ?)")
-        params.extend([f"%{query}%", f"%{query}%"])
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+
         from sc2_catalog_inputs import candidate_grams
         grams = candidate_grams(query) if self.has_grams else None
+        columns = "n.id, n.label"
+        if kind or source_class:
+            columns += ", n.kind, n.source_classes"
+        params = {"pattern": f"%{query}%", "family": family.lower() if family else None,
+                  "grams": grams}
+        like = "(n.id LIKE :pattern OR n.label LIKE :pattern)"
+        scan = f"SELECT {columns} FROM nodes n WHERE {like}"
+        if family and self.has_family_index and query.isascii() and family.isascii():
+            # Seek to the next distinct spelling instead of lower() on every
+            # node. Keep all case variants, including mixed-case custom IDs.
+            scan += """ AND n.catalog_family IN (
+                WITH RECURSIVE families(f) AS (
+                    SELECT min(catalog_family) FROM nodes
+                    UNION ALL
+                    SELECT (SELECT min(catalog_family) FROM nodes WHERE catalog_family > f)
+                    FROM families WHERE f IS NOT NULL
+                )
+                SELECT f FROM families WHERE lower(f) = :family)"""
+            # A common wildcard fragment can otherwise fetch nearly the
+            # entire graph by rowid before rejecting unrelated families.
+            if "%" in query or "_" in query:
+                grams = None
+        elif family:
+            scan += " AND lower(n.catalog_family) = :family"
+        cursor = self.conn.cursor()
+        cursor.row_factory = None
         if grams:
+            # Stream posting lists instead of materializing an IN subquery.
+            sql = f"""SELECT {columns} FROM node_grams CROSS JOIN nodes n
+                      ON n.rowid = node_grams.rowid
+                      WHERE node_grams MATCH :grams AND {like}"""
+            if family:
+                sql += " AND lower(n.catalog_family) = :family"
             try:
-                rows = self.conn.execute(sql + " AND rowid IN (SELECT rowid FROM node_grams "
-                                         "WHERE node_grams MATCH ?)", [*params, grams]).fetchall()
+                cursor.execute(sql, params)
             except sqlite3.OperationalError as exc:
                 if not any(x in str(exc) for x in ("no such module", "no such tokenizer")):
                     raise
                 self.has_grams = False
-                rows = self.conn.execute(sql, params).fetchall()
+                cursor.execute(scan, params)
         else:
-            rows = self.conn.execute(sql, params).fetchall()
-        exact = [row["id"] for row in rows if row["id"].lower() == query or row["label"].lower() == query]
-        if exact:
-            return exact[:1]
-        candidates = [row["id"] for row in rows]
-        candidates.sort(key=lambda nid: (0 if nid.lower().endswith(query) else 1, len(nid), nid))
+            cursor.execute(scan, params)
+
+        candidates = []
+        sources = {}
+        for row in cursor:
+            nid, label = row[0], row[1]
+            # SQLite NOCASE above covers ASCII only. Preserve Python's
+            # Unicode exact-match precedence before applying either filter.
+            if nid.lower() == query or label.lower() == query:
+                if kind or source_class:
+                    # Projecting metadata can change the scan order. Resolve
+                    # rare Unicode ties with the unfiltered projection first.
+                    return super().find_filtered(text, family, kind, source_class)
+                return [nid]
+            keep = not kind or row[2] == kind
+            if keep and source_class:
+                raw = row[3]
+                if raw not in sources:
+                    sources[raw] = source_class in json.loads(raw)
+                keep = sources[raw]
+            if keep:
+                candidates.append(nid)
+        # Stable passes avoid allocating a tuple per match on broad patterns.
+        candidates.sort()
+        candidates.sort(key=len)
+        candidates.sort(key=lambda nid: not nid.lower().endswith(query))
         return candidates
 
     def edges_out(self, node_id: str) -> list[dict]:
@@ -559,11 +626,12 @@ class JsonCatalogStore(CatalogStore):
         return rows
 
 
-def stale_default_index_input(store: CatalogStore, *, verify_hashes: bool = False, allow_incomplete_dependencies: bool = False, official_cache: Path | None = None, allow_partial_official_cache: bool = False, campaigns_dir: Path | None = None) -> Path | None:
+def stale_default_index_input(store: CatalogStore, *, manifest: dict | None = None, verify_hashes: bool = False, allow_incomplete_dependencies: bool = False, official_cache: Path | None = None, allow_partial_official_cache: bool = False, campaigns_dir: Path | None = None) -> Path | None:
     """Find a changed default-index input, including added or removed files."""
     if not isinstance(store, (SqliteCatalogStore, JsonCatalogStore)):
         return None
-    manifest = read_manifest(store.path)
+    if manifest is None:
+        manifest = read_manifest(store.path)
     if manifest.get("version") != MANIFEST_VERSION:
         return manifest_path(store.path)
     selection = manifest["selection"]
@@ -598,8 +666,27 @@ def stale_default_index_input(store: CatalogStore, *, verify_hashes: bool = Fals
                     raise IncompleteDependenciesError("Incomplete active dependencies: " + "; ".join(state["problems"]))
                 print(tr('WARNING: PARTIAL current dependency investigation: {p0}', p0="; ".join(state["problems"])), file=sys.stderr)
             mods = [Path(node["path"]) for node in {**graph['nodes'], **graph.get('research_nodes', {})}.values()]
-    return changed_input(store.path, index_inputs(workspace, mods,
-                         official_research=selection.get('official_research', False) or selection.get('allow_partial_official_cache', False)), verify_hashes=verify_hashes)
+    research = selection.get("official_research", False) or selection.get("allow_partial_official_cache", False)
+    paths = index_inputs(workspace, mods, official_research=research)
+    return changed_input(store.path, paths, verify_hashes=verify_hashes, expected_manifest=manifest)
+
+
+@contextmanager
+def query_summaries(args, store):
+    """Reuse verified XML projections only for default graph queries."""
+    src = ROOT / "integrations/sc2-editor-mcp/src"
+    if (args.db or args.graph or getattr(args, "verify_input_hashes", False)
+            or not isinstance(store, SqliteCatalogStore)
+            or not (src / "sc2_mcp/graph_reuse.py").is_file()):
+        yield
+        return
+    # CLI and MCP may have different Expat versions. Keep their caches separate.
+    state = ROOT / ".runtime/catalog-query"
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))
+    from sc2_mcp.graph_reuse import official_summaries
+    with official_summaries(state):
+        yield
 
 
 def read_store(args: argparse.Namespace, context: dict | None = None) -> CatalogStore:
@@ -704,10 +791,11 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
             reject("Index locale differs from --locale", True)
     stale_input = None
     try:
-        stale_input = stale_default_index_input(store, verify_hashes=getattr(args, "verify_input_hashes", False),
-                                                allow_incomplete_dependencies=allow_partial, official_cache=getattr(args, "official_cache", None),
-                                                allow_partial_official_cache=getattr(args, 'allow_partial_official_cache', False),
-                                                campaigns_dir=getattr(args, 'campaigns_dir', None))
+        with query_summaries(args, store):
+            stale_input = stale_default_index_input(store, manifest=manifest, verify_hashes=getattr(args, "verify_input_hashes", False),
+                                                    allow_incomplete_dependencies=allow_partial, official_cache=getattr(args, "official_cache", None),
+                                                    allow_partial_official_cache=getattr(args, 'allow_partial_official_cache', False),
+                                                    campaigns_dir=getattr(args, 'campaigns_dir', None))
         message = f"Catalog index is stale; changed input: {stale_input}" if stale_input is not None else None
     except IncompleteDependenciesError as exc:
         reject(str(exc) + "; use --allow-incomplete-dependencies only for partial investigation")
@@ -734,11 +822,7 @@ def command_stats(args: argparse.Namespace) -> None:
 
 def command_find(args: argparse.Namespace) -> None:
     store = load_store(args)
-    candidates = store.find_candidates(args.query, args.family)
-    if args.kind:
-        candidates = [nid for nid in candidates if (store.get_node(nid) or {}).get("kind") == args.kind]
-    if args.source_class:
-        candidates = [nid for nid in candidates if args.source_class in (store.get_node(nid) or {}).get("source_classes", [])]
+    candidates = store.find_filtered(args.query, args.family, args.kind, args.source_class)
     for nid in candidates[: args.limit]:
         node = store.get_node(nid) or {}
         detail = []
