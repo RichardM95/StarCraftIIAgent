@@ -1,8 +1,3 @@
----
-name: sc2data-effects-weapons
-description: "SC2 Data Editor — Effects, Weapons, Upgrades, and the damage chain in XML."
----
-
 # SC2 Data Editor – Effects & Weapons
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

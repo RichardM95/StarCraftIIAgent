@@ -7,10 +7,13 @@ description: 查素材、谁引用了它、改动影响、官方案例、Galaxy 
 
 ## Choose one starting operation
 
-Use the connected sc2-editor MCP. Read sc2_capabilities and open the explicit map/mod with sc2_project_open (writable=false) once. Reuse its project_id while the target stays unchanged. For direct field changes, inheritance or a known file extraction, go straight to the specialist tool.
+Use the connected sc2-editor MCP. After opening a new target, sc2_graph_prepare binds its sources and queues asset and symbol indexing. CLI: `python tools/sc2.py graph prepare --target PATH`. Check the returned job before treating missing references as absent. Read sc2_capabilities and open the explicit map/mod with sc2_project_open (writable=false) once. Reuse its project_id while the target stays unchanged. For direct field changes, inheritance or a known file extraction, go straight to the specialist tool.
 
 | User intent | First call and follow-up |
 |---|---|
+| 对象检索与字段 | sc2_graph_objects searches active declarations. Use sc2_graph_inspect for a summary, sc2_graph_explain for field provenance and sc2_graph_schema for supported rules. |
+| 有效引用 | sc2_graph_effective_references with direct or full mode. Keep declaration-only hits separate. |
+| 范围推演 | sc2_graph_mechanism for explicit local ability ranges and individual upgrade factors. Verify conditions before edits. |
 | 找模型、贴图、音效、查覆盖 | sc2_graph_search with query and kind. For a known logical path go directly to sc2_graph_resolve with target and optional locale. |
 | 谁用了这个技能、按钮或资源 | sc2_graph_references (incoming). Use sc2_graph_search with kind=object only to disambiguate an unknown ID. |
 | 对象怎样关联、改动会影响谁 | sc2_graph_explore for both directions or sc2_graph_impact for incoming dependencies. Start with depth=2. Separate direct and indirect hits. |

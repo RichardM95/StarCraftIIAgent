@@ -1,8 +1,3 @@
----
-name: galaxy-triggers-and-functions
-description: "Trigger declaration, event registration, async execution via TriggerExecute, the static parameter pattern for functions that use Wait, trigger management, cinematic sequencer queue, and common event types in Galaxy script."
----
-
 # Galaxy Scripting – Triggers & Functions
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

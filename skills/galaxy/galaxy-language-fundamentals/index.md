@@ -1,8 +1,3 @@
----
-name: galaxy-language-fundamentals
-description: "Core Galaxy language syntax, all primitive and engine handle types (including funcref/structref/arrayref), naming conventions, include/file structure, structs, arrays, control flow, and map initialization patterns."
----
-
 # Galaxy Scripting – Language Fundamentals
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

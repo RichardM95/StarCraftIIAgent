@@ -1,8 +1,3 @@
----
-name: sc2data-actors-visuals
-description: "SC2 Data Editor — Actors, visual effects, animations, sounds, and the actor event system in XML."
----
-
 # SC2 Data Editor – Actors & Visuals
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

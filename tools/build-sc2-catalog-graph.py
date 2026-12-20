@@ -573,7 +573,7 @@ def write_json(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], definit
     (out_dir / "unresolved-local-references.json").write_text(json.dumps(unresolved, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build_id: str | None = None) -> None:
+def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build_id: str | None = None, *, shared=False) -> None:
     db_path = out_dir / "catalog.sqlite"
     tmp_path = out_dir / "catalog.sqlite.tmp"
     if tmp_path.exists():
@@ -593,7 +593,6 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
                 label TEXT NOT NULL,
                 catalog_family TEXT,
                 source_classes TEXT NOT NULL,
-                definitions TEXT NOT NULL,
                 data TEXT NOT NULL
             );
             CREATE TABLE definitions (
@@ -630,7 +629,6 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
                     str(node.get("label") or node["id"]),
                     node.get("catalog_family"),
                     json.dumps(source_classes, ensure_ascii=False, separators=(",", ":")),
-                    json.dumps(definitions_json, ensure_ascii=False, separators=(",", ":")),
                     json.dumps(node, ensure_ascii=False, separators=(",", ":")),
                 )
             )
@@ -653,8 +651,8 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
 
         conn.executemany(
             """
-            INSERT INTO nodes(id, kind, label, catalog_family, source_classes, definitions, data)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO nodes(id, kind, label, catalog_family, source_classes, data)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             node_rows,
         )
@@ -687,6 +685,12 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
             """
         )
         conn.commit()
+        if shared:
+            from sc2_catalog_inputs import split_official
+            split_official(conn, ROOT, {
+                d["file"]: d["casc"] for node in nodes.values()
+                for d in node.get("definitions", []) if d.get("casc")
+            })
     finally:
         conn.close()
 
@@ -891,6 +895,7 @@ def main() -> int:
     parser.add_argument("--allow-incomplete-dependencies", action="store_true", help="Build an explicitly marked partial investigation index; never validates effective values")
     parser.add_argument("--out", default=None, help="Output directory (default: project runtime/catalog, or external reference cache)")
     parser.add_argument("--max-object-pages", type=int, default=350, help="Maximum generated local object summary pages")
+    parser.add_argument("--shared-base", action="store_true", help="Share official declarations across projects even with --out")
     parser.add_argument("--sqlite-only", action="store_true", help="Refresh only the SQLite query index; skip JSON, GraphML, and summary pages")
     args = parser.parse_args()
     if args.allow_partial_official_cache and (not args.official_cache or not args.allow_incomplete_dependencies):
@@ -950,7 +955,7 @@ def main() -> int:
             return 1
         if not args.sqlite_only:
             write_json(stage, nodes, edges, definitions, build_id=build_id)
-        write_sqlite(stage, nodes, edges, build_id=build_id)
+        write_sqlite(stage, nodes, edges, build_id=build_id, shared=args.shared_base or not args.out)
         if not args.sqlite_only:
             write_graphml(stage, nodes, edges)
             write_summaries(stage, nodes, edges, definitions, args.max_object_pages)

@@ -44,7 +44,7 @@ Targetless messages go to self; actors address each other by **name**, **alias**
 
 ## Checking Apparently Empty Action Actor Links
 
-Use `sc2_catalog_explain` on the **concrete action actor** to read the effective field, source layer/parent, and target `reference`. In Core ActorData, `GenericAttackBase` supplies `LaunchAssets.Model="##id##Launch"` and `ImpactMap[None].Model="##id##Impact"` (whereas `LaunchModel` links to an **Actor**). Use `sc2_catalog_references` (`mode="direct"` or `full`) on the Model ID; legacy explicit-only XML indexes cannot prove a model is orphaned. Always distinguish cleared/removed slots, absent optional defaults, unresolved parents, and broken links before editing.
+Use `sc2_graph_explain` on the **concrete action actor** to read the effective field, source layer/parent, and target `reference`. In Core ActorData, `GenericAttackBase` supplies `LaunchAssets.Model="##id##Launch"` and `ImpactMap[None].Model="##id##Impact"` (whereas `LaunchModel` links to an **Actor**). Use `sc2_graph_effective_references` (`mode="direct"` or `full`) on the Model ID; legacy explicit-only XML indexes cannot prove a model is orphaned. Always distinguish cleared/removed slots, absent optional defaults, unresolved parents, and broken links before editing.
 
 ## Common Presentation Faults (Priority-Trace Table)
 

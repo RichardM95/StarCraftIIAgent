@@ -1,8 +1,3 @@
----
-name: galaxy-units-and-groups
-description: "Unit creation, properties, behaviors, abilities, XP/leveling, unit groups, orders, death/kill events, custom values, and cargo in Galaxy script."
----
-
 # Galaxy Scripting – Units & Unit Groups
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

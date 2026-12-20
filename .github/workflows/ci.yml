@@ -1,0 +1,60 @@
+name: CI
+
+# Runs on Windows on purpose.
+#
+# This kit drives the StarCraft II Editor, shells out to PowerShell and curl.exe, and
+# works with Windows drive-letter paths.  SC2 modding is a Windows workflow.  The path
+# handling under test (tools/sc2_paths.py, tools/init-project.py, tools/deploy-mod.py)
+# operates on paths like E:/Games/StarCraft II/Mods; on Linux, Path.resolve() treats
+# that as a relative path and every path assertion fails for reasons that cannot
+# happen for a real user.
+#
+# Everything here runs WITHOUT a configured StarCraft II project.  The full
+# "python tools/test-suite.py" needs agent-config.json and an installed mod, so it is
+# intentionally not part of CI - it is the local pre-flight gate instead.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: python ${{ matrix.python-version }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install test dependencies
+        run: python -m pip install lxml
+
+      - name: Unit tests
+        run: python -m unittest discover -s tools/tests -p "test_*.py"
+
+      - name: Skill frontmatter
+        run: python tools/audit-skill-frontmatter.py
+
+      - name: Documentation links
+        run: python tools/check-doc-links.py
+
+      - name: Documentation translations
+        run: python tools/audit-doc-translations.py
+
+      - name: Source download contract
+        run: python tools/check-source-download.py --ui-language zh-CN

@@ -1,8 +1,3 @@
----
-name: galaxy-points-regions-geometry
-description: "Points, regions, geometry, pathfinding, and map coordinate helpers in Galaxy script."
----
-
 # Galaxy Scripting – Points, Regions & Geometry
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

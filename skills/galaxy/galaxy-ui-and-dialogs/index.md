@@ -1,8 +1,3 @@
----
-name: galaxy-ui-and-dialogs
-description: "Dialog and dialog control creation, XML frame hookup, hero/upgrade selection panels, scoreboard panels, dialog events, HUD messages, localized text, minimap pings, and the SSF hooked-frame UI pattern in Galaxy script."
----
-
 # Galaxy Scripting – UI & Dialogs
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

@@ -100,7 +100,7 @@ def rebuild_command(args: argparse.Namespace, context: dict, manifest: dict | No
     command = [sys.executable, str(BUILDER), "--mod-dir", str(context["primary"]),
                "--mods-dir", str(context["mods_dir"]), "--campaigns-dir", str(campaigns),
                "--locale", getattr(args, "locale", None) or selection.get("locale", "enUS"),
-               "--out", str(context["out"]), "--sqlite-only", '--official-research']
+               "--out", str(context["out"]), "--sqlite-only", "--shared-base", '--official-research']
     cache = getattr(args, "official_cache", None)
     if cache is None and same_install and selection.get("official_cache"):
         from sc2_official import identity
@@ -362,6 +362,12 @@ class SqliteCatalogStore(CatalogStore):
         self.path = path
         self.conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         self.conn.row_factory = sqlite3.Row
+        from sc2_catalog_inputs import attach_official
+        try:
+            attach_official(self.conn, ROOT)
+        except Exception:
+            self.conn.close()
+            raise
 
     def close(self) -> None:
         self.conn.close()
@@ -1198,7 +1204,7 @@ def main() -> int:
         "production-chain": command_production_chain,
     }
     if args.command in {"show", "path", "unresolved", "actor-chain", "ability-chain", "unit-chain", "production-chain"}:
-        print(tr("Explicit XML reference index only. Check inherited and ID-based links with sc2_catalog_explain and sc2_catalog_references."), file=sys.stderr)
+        print(tr("Explicit XML reference index only. Check inherited and ID-based links with sc2_graph_explain and sc2_graph_effective_references."), file=sys.stderr)
     commands[args.command](args)
     return 0
 

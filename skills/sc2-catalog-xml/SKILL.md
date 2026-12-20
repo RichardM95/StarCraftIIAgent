@@ -25,12 +25,12 @@ This skill owns project-wide **schema rules** and **effective-value workflow**. 
 
 | Task | Sub-skill | Path |
 |---|---|---|
-| `CUnit` / `CAbil*` / `CMover` / `CTurret` XML | `sc2data-units-abilities` | [sc2data-units-abilities](../sc2data/sc2data-units-abilities/SKILL.md) |
-| `CBehavior*` / `CValidator*` XML | `sc2data-behaviors-validators` | [sc2data-behaviors-validators](../sc2data/sc2data-behaviors-validators/SKILL.md) |
-| `CEffect*` / `CWeapon` / `CUpgrade` / damage chain XML | `sc2data-effects-weapons` | [sc2data-effects-weapons](../sc2data/sc2data-effects-weapons/SKILL.md) |
-| `CActor*` XML (Unit/Action/Model/Beam/Sound) | `sc2data-actors-visuals` | [sc2data-actors-visuals](../sc2data/sc2data-actors-visuals/SKILL.md) |
-| `.BlizWiz` XML files, wizard templates | `sc2data-wizards` | [sc2data-wizards](../sc2data/sc2data-wizards/SKILL.md) |
-| Unit catalog reference (editor IDs, races, 18 co-op commanders) | `sc2data-units-reference` | [sc2data-units-reference](../sc2data/sc2data-units-reference/SKILL.md) |
+| `CUnit` / `CAbil*` / `CMover` / `CTurret` XML | `sc2data-units-abilities` | [sc2data-units-abilities](../sc2data/sc2data-units-abilities/index.md) |
+| `CBehavior*` / `CValidator*` XML | `sc2data-behaviors-validators` | [sc2data-behaviors-validators](../sc2data/sc2data-behaviors-validators/index.md) |
+| `CEffect*` / `CWeapon` / `CUpgrade` / damage chain XML | `sc2data-effects-weapons` | [sc2data-effects-weapons](../sc2data/sc2data-effects-weapons/index.md) |
+| `CActor*` XML (Unit/Action/Model/Beam/Sound) | `sc2data-actors-visuals` | [sc2data-actors-visuals](../sc2data/sc2data-actors-visuals/index.md) |
+| `.BlizWiz` XML files, wizard templates | `sc2data-wizards` | [sc2data-wizards](../sc2data/sc2data-wizards/index.md) |
+| Unit catalog reference (editor IDs, races, 18 co-op commanders) | `sc2data-units-reference` | [sc2data-units-reference](../sc2data/sc2data-units-reference/index.md) |
 
 > When a sub-skill topic overlaps with a top-level skill (`sc2-actor-system`, `sc2-localization`, `sc2-map-triggers`), the top-level skill owns project conventions and the sub-skill owns schema reference.
 
@@ -38,9 +38,9 @@ This skill owns project-wide **schema rules** and **effective-value workflow**. 
 
 Before renaming an ID, inspect `dep-conflicts` and `unit-closure`, keep a project TSV with `rename-map`, preview `rename-id`, resolve external map/script hits first, and ask confirmation of affected files before applying (see [SC2 CLI](../../tools/README.en.md#dependency-conflicts-and-renames)).
 
-Use `sc2_catalog_explain` and `sc2_catalog_references` (`mode="direct"` for immediate users; `full` for transitive impact). After an Editor save, re-query to refresh derived indexes; an edit bound to a stale `source_context_id` requires a fresh preview. Incomplete active dependencies leave the target unverified.
+Use `sc2_graph_explain` and `sc2_graph_effective_references` (`mode="direct"` for immediate users; `full` for transitive impact). After an Editor save, re-query to refresh derived indexes; an edit bound to a stale `source_context_id` requires a fresh preview. Incomplete active dependencies leave the target unverified.
 
-1. **Query first:** Run `python tools/sc2-catalog-query.py` for the target ID, unit, or family. Never guess case-sensitive field names or IDs.
+1. **Query first:** Run `python tools/sc2.py graph query` for the target ID, unit, or family. Never guess case-sensitive field names or IDs.
 2. **Inspect one source:** Open the current XML fragment, one identified `DataEditorXML/*.txt`, or run `python tools/sc2-reference-query.py find <term> --area gamedata --family <Family> --component <name> --limit 20`. Snapshot presence does not prove active loading.
 3. **Effective-value evidence:** Record local object, parent, inherited value at exact field/index, and intended override before editing stats.
 4. **Typed catalogs:** Put new rows in `UnitData.xml`, `AbilData.xml`, `ButtonData.xml`, etc.—not `GameData.xml`. Avoid duplicate `(catalog type, id)` across files.

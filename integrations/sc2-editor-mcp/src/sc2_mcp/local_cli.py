@@ -39,7 +39,7 @@ def _graph_commands(commands):
                 options['action'] = argparse.BooleanOptionalAction
             elif key == 'effect_activation':
                 options['type'] = _activation
-            elif dict in types:
+            elif dict in types or list in types or any(getattr(t, '__origin__', None) is list for t in types):
                 options['type'] = json.loads
             elif int in types:
                 options['type'] = int

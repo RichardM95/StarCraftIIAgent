@@ -1,8 +1,3 @@
----
-name: sc2data-units-abilities
-description: "SC2 Data Editor — Units, Abilities, Movers, Turrets, Requirements, and Races in XML."
----
-
 # SC2 Data Editor – Units & Abilities
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

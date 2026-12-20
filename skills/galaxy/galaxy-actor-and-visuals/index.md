@@ -1,8 +1,3 @@
----
-name: galaxy-actor-and-visuals
-description: "Actors, visual effects, model attachments, animations, and tint/scale/opacity control in Galaxy script."
----
-
 # Galaxy Scripting – Actors & Visual Effects
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

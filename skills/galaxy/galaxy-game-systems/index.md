@@ -1,8 +1,3 @@
----
-name: galaxy-game-systems
-description: "Bank save/load, spawner and wave systems, jungle/camp respawn, resource rewards, hero revive/death, tech tree upgrades, and game attribute lobby options in Galaxy script."
----
-
 # Galaxy Scripting – Game Systems
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

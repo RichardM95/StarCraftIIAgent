@@ -1,8 +1,3 @@
----
-name: galaxy-debug-data-catalog
-description: "Debug output, Data Table key-value storage, Catalog runtime field access, UserData, and asset preloading in Galaxy script."
----
-
 # Galaxy Scripting – Debug, Data Table & Catalog
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

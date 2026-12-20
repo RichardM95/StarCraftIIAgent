@@ -176,3 +176,83 @@ def changed_input(
         except OSError:
             return item
     return None
+
+def base_path(workspace):
+    """A workspace shares official declarations, never project bindings."""
+    import os
+    override = os.environ.get("SC2_AGENT_RUNTIME_ROOT")
+    root = Path(override) if override else workspace.with_name(workspace.name + "-data")
+    return root / "reference" / "sc2graph" / "base.sqlite"
+
+
+def split_official(db, workspace, sources):
+    """Deduplicate immutable CASC rows by source digest and parser output.
+
+    The staged project stores the exact revision set it can see. Adding another
+    project or cancelling publication cannot change previously bound results.
+    """
+    if not sources:
+        return
+    import sqlite3
+    from contextlib import closing
+    path = base_path(workspace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db.execute("CREATE TABLE base_sources(file TEXT PRIMARY KEY, revision TEXT NOT NULL)")
+    with closing(sqlite3.connect(path, timeout=60)) as base, base:
+        base.executescript("""
+        CREATE TABLE IF NOT EXISTS revisions(revision TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS declarations(
+            revision TEXT, node_id TEXT, catalog_family TEXT, object_id TEXT,
+            source_class TEXT, source_name TEXT, file TEXT, tag TEXT, parent TEXT);
+        CREATE TABLE IF NOT EXISTS relations(
+            revision TEXT, source TEXT, target TEXT, type TEXT, evidence TEXT,
+            source_file TEXT, source_class TEXT);
+        CREATE INDEX IF NOT EXISTS by_node ON declarations(node_id,revision);
+        CREATE INDEX IF NOT EXISTS by_from ON relations(source,revision);
+        CREATE INDEX IF NOT EXISTS by_to ON relations(target,revision);
+        CREATE INDEX IF NOT EXISTS decl_rev ON declarations(revision);
+        CREATE INDEX IF NOT EXISTS rel_rev ON relations(revision);
+        """)
+        db.execute("CREATE INDEX by_definition_file ON definitions(file)")
+        base.execute("BEGIN IMMEDIATE")
+        for file, identity in sorted(sources.items()):
+            definitions = db.execute("SELECT * FROM definitions WHERE file=?", (file,)).fetchall()
+            edges = db.execute("SELECT source,target,type,evidence,source_file,source_class "
+                               "FROM edges WHERE source_file=?", (file,)).fetchall()
+            revision = hashlib.sha256(json.dumps(
+                [identity, file, sorted(definitions, key=repr), sorted(edges)],
+                sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            if base.execute("INSERT OR IGNORE INTO revisions VALUES(?)", (revision,)).rowcount:
+                base.executemany("INSERT INTO declarations VALUES(?,?,?,?,?,?,?,?,?)",
+                                 ((revision, *row) for row in definitions))
+                base.executemany("INSERT INTO relations VALUES(?,?,?,?,?,?,?)",
+                                 ((revision, *row) for row in edges))
+            db.execute("INSERT INTO base_sources VALUES(?,?)", (file, revision))
+            db.execute("DELETE FROM definitions WHERE file=?", (file,))
+            db.execute("DELETE FROM edges WHERE source_file=?", (file,))
+    db.execute("DROP INDEX by_definition_file")
+    db.commit()
+    db.execute("VACUUM")
+
+
+def attach_official(db, workspace):
+    """Expose only the immutable revisions selected by this project."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_sources'").fetchone():
+        return
+    path = base_path(workspace)
+    if not path.is_file():
+        raise ValueError("Official graph base missing. Rebuild the project index.")
+    db.execute("ATTACH DATABASE ? AS officialbase", (path.resolve().as_uri() + "?mode=ro",))
+    if db.execute("SELECT revision FROM main.base_sources EXCEPT "
+                  "SELECT revision FROM officialbase.revisions LIMIT 1").fetchone():
+        raise ValueError("Official graph revision missing. Rebuild the project index.")
+    db.executescript("""
+    CREATE TEMP VIEW definitions AS
+      SELECT * FROM main.definitions UNION ALL
+      SELECT d.node_id,d.catalog_family,d.object_id,d.source_class,d.source_name,d.file,d.tag,d.parent
+      FROM officialbase.declarations d JOIN main.base_sources s ON d.file=s.file AND d.revision=s.revision;
+    CREATE TEMP VIEW edges AS
+      SELECT * FROM main.edges UNION ALL
+      SELECT -r.rowid,r.source,r.target,r.type,r.evidence,r.source_file,r.source_class
+      FROM officialbase.relations r JOIN main.base_sources s ON r.source_file=s.file AND r.revision=s.revision;
+    """)

@@ -1,8 +1,3 @@
----
-name: galaxy-ai-and-techtree
-description: "AI behavior, melee AI initialization, tech tree upgrades, wave difficulty scaling, AI waves, unit restrictions, and tactical AI helpers in Galaxy script."
----
-
 # Galaxy Scripting – AI & Tech Tree
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

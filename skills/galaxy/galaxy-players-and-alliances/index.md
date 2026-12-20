@@ -1,8 +1,3 @@
----
-name: galaxy-players-and-alliances
-description: "Player data patterns, playergroups, alliance setup, race helpers, player resources, camera control, game attributes, difficulty, player state flags, player color, and game-over calls in Galaxy script."
----
-
 # Galaxy Scripting – Players & Alliances
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

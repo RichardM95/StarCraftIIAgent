@@ -14,7 +14,7 @@ from .errors import SC2Error
 from .graph_inspect import TERMS, gui_edges, image_preview, snapshot_paths
 from .graph_store import (VERSION, INSERT, TYPES, connect, identity, logical,
                           meta, official, official_path, provider, publish)
-from sc2_catalog_inputs import changed_input, read_manifest
+from sc2_catalog_inputs import attach_official, changed_input, read_manifest
 
 
 def inventory(root, context, verify=False):
@@ -267,6 +267,8 @@ def walk(db,target,direction,depth,scope,limit,offset,gui=False,official_models=
                 indirect=sum(1 for e in edges.values() if e['depth']>1),
                 potential_only=True,
                 truncated=len(edges)>offset+limit or len(edges)>=10000,
+                traversal_limit_reached=len(edges)>=10000,
+                has_more_in_window=len(edges)>offset+limit,
                 coverage='catalog_and_project_gui_declarations' if gui else 'catalog_declarations',
                 distinct_sources=len({r['source'] for r in edges.values()}))
 
@@ -617,6 +619,7 @@ def execute(service,project_id,action,*,source_context_id=None,cancel=None,force
                         component,scope,limit,offset,action=='resolve',locale)
     else:
         with closing(connect(catalog_file(root))) as db:
+            attach_official(db, WORKSPACE)
             if action=='examples':
                 result = examples(db,query,limit,offset)
             elif action=='search':

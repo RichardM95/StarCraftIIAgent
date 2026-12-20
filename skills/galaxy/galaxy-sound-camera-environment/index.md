@@ -1,8 +1,3 @@
----
-name: galaxy-sound-camera-environment
-description: "Sound playback, music, camera movement and snapshots, cinematic mode, weather, lighting, and environment effects in Galaxy script."
----
-
 # Galaxy Scripting – Sound, Camera & Environment
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

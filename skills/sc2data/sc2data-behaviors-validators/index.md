@@ -1,8 +1,3 @@
----
-name: sc2data-behaviors-validators
-description: "SC2 Data Editor — Behaviors (buffs, debuffs, auras, timers) and Validators (conditional tests) in XML."
----
-
 # SC2 Data Editor – Behaviors & Validators
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

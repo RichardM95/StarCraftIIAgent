@@ -6,6 +6,8 @@
 
 **本文件是工作区规则入口。** 需要项目路径时读取 `agent-config.json`；需要领域文档时从 [wiki/index.md](wiki/index.md) 路由，仅在路由器未覆盖时打开 [wiki/catalog.md](wiki/catalog.md)。[README.md](README.md) 是面向人类的概述，[wiki/reference/editor-guide.md](wiki/reference/editor-guide.md) 是 SC2 Editor 工作流笔记。
 
+先按[能力注册表](integrations/CAPABILITIES.json)拆分任务，区分游戏技能与智能体技能。按需直达工作流和专题，合并重复检查。查询只读。明确的修改任务自动完成范围内必要的联动修改、验证和修复。涉及其他玩法、公共系统、重大设计变化或不可逆操作时，说明影响和选项，确认后再扩大范围。
+
 ## 使用语言
 
 按[语言选择规则](wiki/guides/agent-language.md)输出：用户明确语言指令 → 固定个人偏好 → 当前用户自然语言 → 系统语言。首次需要偏好时运行 `python tools/agent-language.py --json` 只读查询；不因路径、代码或引用中的英文切换语言。工具调用显式传 `--ui-language zh-CN` 或 `--ui-language en`。优先阅读所选语言的使用指南；技能与技术资料保持单一规范源码，按所选语言解释。界面语言不改变 SC2 `--locale`、项目配置、对象 ID 或精确验收状态；普通查询不保存偏好。
@@ -24,7 +26,7 @@
 - **图谱与领域工具：** 查 SC2 素材来源、跨文件引用、修改影响或 Galaxy 调用链时，优先按 [sc2-graph](skills/sc2-graph/SKILL.md) 选操作；简单改值与有效值核对沿用领域工具；CodeGraph 用于套件源码。
 - **子代理委派：** 主智能体默认执行。当前任务须经用户明确允许使用子代理，才可委派给原生子代理、CLI 或 MCP 工作者，许可仅适用于该任务。
 - **统一技能库：** 位于 `skills/`（router + sub-skill 布局）。SC2 模组/地图实现加载 [sc2-project-entry](skills/sc2-project-entry/SKILL.md) 再按主题加载专用技能；普通文档或工具维护只读相关规则与文件。本工作区的 `AGENTS.md`、`agent-config.json`、`skills/` 与工具 `--help`/源码是当前契约，全局技能只负责入口定位。
-- **问题追踪与战役研究：** 问题记在 Markdown 账本中（见 [issue-tracker.md](docs/agents/issue-tracker.md)）。战役研究先用 `tools/sc2-catalog-query.py`，查官方案例用 `tools/sc2-reference-query.py` 限定组件、catalog 类型与结果数再读命中片段（见 [research.md](docs/agents/research.md)）。预包含的 `DataEditorXML/` 覆盖 **WoL**、**HotS**、**LotV** 战役/模组层；若项目使用不同基础（Nova、Co-op、自定义扩展），向用户索取该导出并更新 [data-editor-xml.md](wiki/reference/data-editor-xml.md)。
+- **问题追踪与战役研究：** 问题记在 Markdown 账本中（见 [issue-tracker.md](docs/agents/issue-tracker.md)）。战役研究先用 `tools/sc2.py graph query`，查官方案例用 `tools/sc2-reference-query.py` 限定组件、catalog 类型与结果数再读命中片段（见 [research.md](docs/agents/research.md)）。预包含的 `DataEditorXML/` 覆盖 **WoL**、**HotS**、**LotV** 战役/模组层；若项目使用不同基础（Nova、Co-op、自定义扩展），向用户索取该导出并更新 [data-editor-xml.md](wiki/reference/data-editor-xml.md)。
 
 ## 关键规则（任何代码变更前必须知道）
 
@@ -40,7 +42,7 @@
 **仅供测试的独立地图可直接用自定义脚本**，无需另行指定，按[测试地图边界](skills/sc2-map-triggers/references/gui-first.md#test-maps)隔离测试逻辑；正式图副本准备交付的部分仍执行正式规则，合入前排除测试注入。**正式地图调用模组使用导出 GUI action** 并核对编译输出，链接器证据范围见[触发器查询](wiki/reference/trigger-knowledge.md#编辑器行为的证据范围)。
 
 ### Catalog、XML 与本地化
-- 写 XML 前运行 `python tools/sc2-catalog-query.py`；查字段形状或案例时精确查 `DataEditorXML/*.txt` 或 `python tools/sc2-reference-query.py`。字段名与 ID 区分大小写；样例不代表活动依赖。
+- 写 XML 前运行 `python tools/sc2.py graph query`；查字段形状或案例时精确查 `DataEditorXML/*.txt` 或 `python tools/sc2-reference-query.py`。字段名与 ID 区分大小写；样例不代表活动依赖。
 - 新增或修改 Catalog 文字时，玩家文字入目标语言的 `GameStrings.txt`，数据编辑器文字入同语言 `ObjectStrings.txt`；按 [sc2-localization](skills/sc2-localization/SKILL.md) 核对引用、交付前审计并在 Editor 保存后按需补齐。
 - 编写、改写或审核玩家名称与说明时遵循[数据命名与说明文本技能](skills/sc2-data-naming-and-text/SKILL.md)。
 

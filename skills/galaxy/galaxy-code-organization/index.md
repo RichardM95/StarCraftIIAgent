@@ -1,8 +1,3 @@
----
-name: galaxy-code-organization
-description: "File structure, include order, and modular layout for Galaxy script projects."
----
-
 # Galaxy Code Organization & File Splitting
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

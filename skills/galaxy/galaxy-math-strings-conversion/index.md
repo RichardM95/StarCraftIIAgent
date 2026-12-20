@@ -1,8 +1,3 @@
----
-name: galaxy-math-strings-conversion
-description: "Integer and fixed-point math, trigonometry, random numbers, type conversions, string and text operations, color construction, bitwise operations, and number formatting for display in Galaxy script."
----
-
 # Galaxy Scripting – Math, Strings & Conversion
 
 Use [sc2-galaxy-scripting](../../sc2-galaxy-scripting/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

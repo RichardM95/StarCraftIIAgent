@@ -1,8 +1,3 @@
----
-name: sc2data-units-reference
-description: "StarCraft II unit catalog reference — editor IDs, races, attributes, and roles for all multiplayer units and structures across Wings of Liberty, Heart of the Swarm, and Legacy of the Void."
----
-
 # SC2 Units Reference
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

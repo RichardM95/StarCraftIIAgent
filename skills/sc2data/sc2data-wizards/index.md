@@ -1,8 +1,3 @@
----
-name: sc2data-wizards
-description: "SC2 Data Editor — Wizards for automating complex or repetitive data creation/modification in XML."
----
-
 # SC2 Data Editor – Wizards
 
 Use [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) for project rules. Verify examples against the active project and its dependencies.

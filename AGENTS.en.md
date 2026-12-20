@@ -1,11 +1,13 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: e402ef28790e6b2cba985389b404abb407c392d2972659d8b8896729def8e059 -->
+<!-- translation-source: AGENTS.md; sha256: eb02d6fffef842494456f7240ded120a5103dd96ce78c0c411f418a7c9098b78 -->
 
 **Author: 扯蛋虾米.** Unified attribution: [AUTHORS](AUTHORS.en.md).
 
 **AGENTS.md is the authoritative workspace rule entry.** Read `agent-config.json` when project paths matter; route domain reading through [wiki/index](wiki/index.en.md), opening [wiki/catalog](wiki/catalog.en.md) only if needed. [README](README.en.md) is the human overview; [wiki/reference/editor-guide.md](wiki/reference/editor-guide.md) contains Editor workflow notes (Chinese original).
+
+Split mixed requests using the [capability registry](integrations/CAPABILITIES.json). Distinguish game abilities from agent skills. Load workflows and topics on demand. Queries are read-only. For explicit edits, handle necessary in-scope changes, checks and fixes. Confirm before expanding to other gameplay, shared systems, major design changes or irreversible operations.
 
 ## User language
 
@@ -25,7 +27,7 @@ Follow [language selection](wiki/guides/agent-language.en.md): explicit user ins
 - **Graph and domain tools:** For SC2 asset discovery, cross-file references, change impact, or Galaxy call chains, start with [sc2-graph](skills/sc2-graph/SKILL.md); keep simple edits and effective-value checks with domain tools; use CodeGraph for toolkit source code.
 - **Subagent delegation:** The primary agent handles tasks by default. Delegate to a native subagent, CLI, or MCP worker only with explicit user permission for the current task; permission applies only to that task.
 - **Unified skill library:** Located under `skills/` (router + sub-skill layout). SC2 mod/map implementation tasks load [sc2-project-entry](skills/sc2-project-entry/SKILL.md), then relevant specialists; documentation or tool maintenance reads only relevant rules and files. Local `AGENTS.md`, `agent-config.json`, `skills/`, and tool `--help`/source are the contract; global skills only locate this workspace.
-- **Issue tracking and campaign research:** Record issues in committed Markdown ledgers (see [issue-tracker.en.md](docs/agents/issue-tracker.en.md)). For campaign research, query with `tools/sc2-catalog-query.py` first, and use `tools/sc2-reference-query.py` scoped by component, catalog family, and limit before opening matched snippets (see [research.en.md](docs/agents/research.en.md)). Bundled `DataEditorXML/` covers **WoL**, **HotS**, and **LotV** campaign/mod layers; for other bases (Nova, Co-op, custom extensions), request that export and update [data-editor-xml.md](wiki/reference/data-editor-xml.md).
+- **Issue tracking and campaign research:** Record issues in committed Markdown ledgers (see [issue-tracker.en.md](docs/agents/issue-tracker.en.md)). For campaign research, query with `tools/sc2.py graph query` first, and use `tools/sc2-reference-query.py` scoped by component, catalog family, and limit before opening matched snippets (see [research.en.md](docs/agents/research.en.md)). Bundled `DataEditorXML/` covers **WoL**, **HotS**, and **LotV** campaign/mod layers; for other bases (Nova, Co-op, custom extensions), request that export and update [data-editor-xml.md](wiki/reference/data-editor-xml.md).
 
 ## Rules before code changes
 
@@ -41,7 +43,7 @@ For new work, changes, fixes, and refactors, split features via [Data Editor cov
 **Dedicated test maps may use Custom Script** without a separate request under the [test map boundary](skills/sc2-map-triggers/references/gui-first.md#test-maps); production changes in a test copy still follow production rules and must exclude test injections before merging. **Production maps call exported mod GUI actions** and verify generated calls; see [Editor evidence boundary](wiki/reference/trigger-knowledge.en.md#editor-behavior-evidence-boundary).
 
 ### Catalog, XML and localization
-- Run `python tools/sc2-catalog-query.py` before XML edits; inspect `DataEditorXML/*.txt` or `python tools/sc2-reference-query.py` for exact field shapes and precedents. Names and IDs are case-sensitive; samples do not prove active loading.
+- Run `python tools/sc2.py graph query` before XML edits; inspect `DataEditorXML/*.txt` or `python tools/sc2-reference-query.py` for exact field shapes and precedents. Names and IDs are case-sensitive; samples do not prove active loading.
 - Write player-facing Catalog text to the target locale's `GameStrings.txt` and Data Editor text to `ObjectStrings.txt`; follow [sc2-localization](skills/sc2-localization/SKILL.md) to verify references, audit before handoff, and restore missing entries after Editor saves.
 - Follow [data naming and player text](skills/sc2-data-naming-and-text/SKILL.md) when writing, revising, or reviewing player-facing names and descriptions.
 
