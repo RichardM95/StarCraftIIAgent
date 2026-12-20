@@ -1,0 +1,76 @@
+include "TriggerLibs/NativeLib"
+
+bank results;
+trigger runner;
+
+unit Spawn (string kind, fixed dx) {
+    UnitCreate(1, kind, c_unitCreateIgnorePlacement, 1, Point(40.0 + dx, 40.0), 0.0);
+    return UnitLastCreated();
+}
+
+void ResetTimer () {
+    PlayerAddCooldown(1, "__cooldown__", -PlayerGetCooldown(1, "__cooldown__"));
+}
+
+void Sample (string phase, fixed distance) {
+    unit caster;
+    unit target;
+    fixed actual;
+    bool valid;
+    bool cast;
+    bool hit;
+    ResetTimer();
+    valid = PlayerGetCooldown(1, "__cooldown__") <= 0.0;
+    caster = Spawn("__caster__", 0.0);
+    target = Spawn("__target__", distance);
+    valid = valid && UnitGetType(caster) == "__caster__" && UnitGetType(target) == "__target__";
+    Wait(3.0, c_timeGame);
+    actual = DistanceBetweenPoints(UnitGetPosition(caster), UnitGetPosition(target));
+    valid = valid && actual > distance - 0.25 && actual < distance + 0.25;
+    cast = PlayerGetCooldown(1, "__cooldown__") > 0.0;
+    UnitRemove(target);
+    ResetTimer();
+    PlayerAddCooldown(1, "__cooldown__", 10.0);
+    target = Spawn("__target__", distance);
+    valid = valid && UnitGetType(target) == "__target__" && UnitBehaviorCount(target, "__behavior__") == 0;
+    valid = valid && PlayerGetCooldown(1, "__cooldown__") > 0.0;
+    UnitCreateEffectUnit(caster, "__effect__", caster);
+    Wait(0.5, c_timeGame);
+    hit = UnitBehaviorCount(target, "__behavior__") > 0;
+    actual = DistanceBetweenPoints(UnitGetPosition(caster), UnitGetPosition(target));
+    valid = valid && actual > distance - 0.25 && actual < distance + 0.25;
+    BankValueSetFromFixed(results, phase, "AutoRange", StringToFixed(CatalogFieldValueGet(c_gameCatalogAbil, "__ability__", "AutoCastRange", 1)));
+    BankValueSetFromFixed(results, phase, "SearchRadius", StringToFixed(CatalogFieldValueGet(c_gameCatalogEffect, "__effect__", "AreaArray[0].Radius", 1)));
+    BankValueSetFromInt(results, phase, "Valid", BoolToInt(valid));
+    BankValueSetFromInt(results, phase, "Cast", BoolToInt(cast));
+    BankValueSetFromInt(results, phase, "Hit", BoolToInt(hit));
+    BankValueSetFromFixed(results, phase, "Distance", actual);
+    BankValueSetFromString(results, phase, "StageStatus", "FINISHED");
+    BankSave(results);
+    UnitRemove(target);
+    UnitRemove(caster);
+    ResetTimer();
+}
+
+bool Run (bool testConds, bool runActions) {
+    if (!runActions) {
+        return true;
+    }
+    Wait(1.0, c_timeGame);
+    results = BankLoad("SC2MCPProbe___run__", 1);
+    BankValueSetFromString(results, "Run", "RunId", "__run__");
+    BankValueSetFromString(results, "Run", "Status", "STARTED");
+    BankValueSetFromFixed(results, "Run", "StartedGameTime", GameGetMissionTime());
+    BankSave(results);
+    __calls__
+    BankValueSetFromFixed(results, "Run", "FinishedGameTime", GameGetMissionTime());
+    BankValueSetFromString(results, "Run", "Status", "FINISHED");
+    BankSave(results);
+    return true;
+}
+
+void InitMap () {
+    libNtve_InitLib();
+    runner = TriggerCreate("Run");
+    TriggerAddEventMapInit(runner);
+}

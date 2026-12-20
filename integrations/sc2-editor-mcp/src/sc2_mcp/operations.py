@@ -212,11 +212,42 @@ def create_operations(service):
 
 
     @register(True)
+    def sc2_graph_route(project_id: str, query: str="", intents: list[str]|None=None,
+                        intent: str="read", risks: list[str]|None=None) -> dict:
+        """检查任务与风险 / Validate registered tasks. Routing never grants write access."""
+        from sc2_route import route
+        service.record(project_id)
+        return route(query, intents, intent=intent, risks=risks)
+
+
+    @register(True)
     def sc2_graph_mechanism(project_id: str, ability: str, proposed: str|None=None, probe_globals: dict|None=None) -> dict:
         """Inspect local ability ranges and predict isolated upgrade multipliers."""
         from sc2_mechanism import inspect_range
         from .gameplay_probe import prepare_gameplay_probe
         result = inspect_range(service.record(project_id)[1], ability, proposed)
+        if proposed is not None:
+            from .reference_index import query
+            context = service.prepare_dependencies(project_id)
+            plan = result["change_plan"]
+            plan["source_context_id"] = context["source_context_id"]
+            plan["dependencies_complete"] = context["complete"]
+            for row in plan["validator_review"]:
+                try:
+                    trace = query(service, project_id, "Validator", row["validator"],
+                                  context["source_context_id"], "direct")
+                except SC2Error as exc:
+                    if exc.code in ("source_context_stale", "source_changed"):
+                        raise
+                    row["status"] = "unknown"
+                    row["error"] = exc.code
+                    continue
+                row["incoming"] = trace["incoming"]
+                if len({(edge["from"]["catalog"], edge["from"]["object_id"])
+                        for edge in trace["incoming"]}) > 1:
+                    row["status"] = "shared"
+                elif not context["complete"] or trace["warnings"]:
+                    row["status"] = "unknown"
         if probe_globals is not None:
             if not result["probe_plan"] or len(set(probe_globals.values())) != 2:
                 raise SC2Error("invalid_gameplay_probe", "Require a range case and two distinct GUI observations")
@@ -786,12 +817,24 @@ def create_operations(service):
 
         def build(cancel):
             with process_lock(service.state / "graph-warmup.lock", timeout=60):
+                from .graph import catalog_file
+                from .agent_bridge import WORKSPACE
+                from sc2_paths import is_project_source, load_project_config
+                import os
+                _, root = service.record(project_id)
+                core_ready = False
+                if (root.suffix.lower() == ".sc2mod" and not os.environ.get("SC2_AGENT_RUNTIME_ROOT")
+                        and (WORKSPACE / "agent-config.json").is_file()
+                        and is_project_source(WORKSPACE, root, load_project_config(WORKSPACE))):
+                    # The catalog loader validates selection and publishes under its refresh lock.
+                    catalog_file(root)
+                    core_ready = True
                 current = execute(service, project_id, "status", source_context_id=generation)
                 if not current["ready"]:
                     execute(service, project_id, "build", source_context_id=generation, cancel=cancel)
                 execute(service, project_id, "symbols", query="", limit=1,
                         source_context_id=generation, cancel=cancel)
-                return dict(project_id=project_id, source_context_id=generation)
+                return dict(project_id=project_id, source_context_id=generation, core_ready=core_ready or current.get("storage") == "unified")
 
         from .storage import file_lock, write_json
         import json

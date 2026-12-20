@@ -413,13 +413,26 @@ class SqliteCatalogStore(CatalogStore):
     def find_candidates(self, text: str, family: str | None = None) -> list[str]:
         query = text.lower()
         params: list[str] = []
+        # Separate equality from substring search so SQLite can use both
+        # NOCASE indexes. Keep the old insertion order for ambiguous labels.
+        restriction = " AND catalog_family = :family COLLATE NOCASE" if family else ""
+        # ORDER BY rowid LIMIT 1 on the OR expression makes SQLite prefer a
+        # table scan. Minimize across two independent index seeks instead.
+        hit = self.conn.execute(f"""
+            SELECT id FROM nodes WHERE rowid = (SELECT min(r) FROM (
+                SELECT rowid AS r FROM nodes WHERE id = :text COLLATE NOCASE {restriction}
+                UNION ALL
+                SELECT rowid AS r FROM nodes WHERE label = :text COLLATE NOCASE {restriction}
+            ))""", {"text":query, "family":family}).fetchone()
+        if hit:
+            return [hit["id"]]
         sql = "SELECT id, label FROM nodes"
         where = []
         if family:
             where.append("lower(catalog_family) = ?")
             params.append(family.lower())
-        where.append("(lower(id) = ? OR lower(label) = ? OR lower(id) LIKE ? OR lower(label) LIKE ?)")
-        params.extend([query, query, f"%{query}%", f"%{query}%"])
+        where.append("(id LIKE ? OR label LIKE ?)")
+        params.extend([f"%{query}%", f"%{query}%"])
         if where:
             sql += " WHERE " + " AND ".join(where)
         rows = self.conn.execute(sql, params).fetchall()

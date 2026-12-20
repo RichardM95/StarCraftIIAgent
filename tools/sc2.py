@@ -7,8 +7,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 import sc2_diagnostics as diag
-from sc2_catalog_inputs import base_path
+from sc2_catalog_inputs import base_path, graph_health
 from sc2_ledger import records
+from sc2_route import route as route_task
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -90,6 +91,10 @@ def parser():
         if name in ("record", "start"):
             p.add_argument("--query", help="Search issue headings and body / 搜索账本标题和正文")
             p.add_argument("--status", help="Exact lifecycle status / 精确验收状态")
+        if name == "start":
+            p.add_argument("--task", action="append", help="Registered task ID, repeat for multiple intents")
+            p.add_argument("--intent", choices=("read","change"), default="read")
+            p.add_argument("--risk", action="append")
         if name == "record":
             p.add_argument("--ledger", type=Path)
         if name == "find-id":
@@ -124,12 +129,12 @@ def parser():
     return cli
 
 
-def suggested_checks(query):
+def suggested_checks(query, tasks=None):
     text = query.casefold()
     registry = json.loads((ROOT / "integrations/CAPABILITIES.json").read_text("utf-8"))
     checks = []
     for route in registry["routes"]:
-        if not any(term in text for term in route["match"]):
+        if route['id'] not in (tasks or ()) and not any(term in text for term in route["match"]):
             continue
         skill = route["skill"]
         rule = route["rule"]
@@ -164,8 +169,9 @@ def inspect(args):
     if command in ("where", "start"):
         info = diag.location(ROOT)
         problems = [] if info["ready"] else ["source unavailable"]
-        if command == "start" and args.query:
-            info["checks"] = suggested_checks(args.query)
+        if command == "start" and (args.query or args.task or args.risk or args.intent == "change"):
+            info["route"] = route_task(args.query or "", args.task, intent=args.intent, risks=args.risk)
+            info["checks"] = suggested_checks(args.query or "", info["route"]["tasks"])
         if command == "start" and info.get("source") and info["ready"]:
             from sc2_prepare import prepare
             try:
@@ -192,10 +198,11 @@ def inspect(args):
             if data:
                 ledger = data / "docs/issues.md"
                 index = data / "runtime/catalog/catalog.sqlite"
-                rows.append(dict(ledger=ledger, ledger_count=len(records(ledger)) if ledger.is_file() else 0,
+                health = graph_health(index, ROOT)
+                rows.append(dict(graph=health, ledger=ledger, ledger_count=len(records(ledger)) if ledger.is_file() else 0,
                                  catalog_present=index.is_file(),
                                  official_base_present=base_path(ROOT).is_file(),
-                                 assets_present=(data / "runtime/integrations/sc2graph/project.sqlite").is_file(),
+                                 assets_present="assets" in health.get("partitions", []) or (data / "runtime/integrations/sc2graph/project.sqlite").is_file(),
                                  catalog_inputs=index.with_suffix(".sqlite.inputs.json").is_file(),
                                  staging_count=sum(1 for _ in (data / "runtime").glob(".catalog.stage-*")),
                                  storage_command="python tools/sc2.py storage audit",

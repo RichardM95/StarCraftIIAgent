@@ -175,7 +175,8 @@ def refresh(path, root, context, verify, cancel, force):
 
 
 def catalog_file(root,allow_refresh=True):
-    path = runtime_location(root).parent/'catalog'/'catalog.sqlite'
+    runtime = runtime_location(root)
+    path = (runtime.parent if runtime.name == 'integrations' else runtime)/'catalog'/'catalog.sqlite'
     if allow_refresh:
         try:
             return catalog_file(root,False)
@@ -213,8 +214,11 @@ def walk(db,target,direction,depth,scope,limit,offset,gui=False,official_models=
         seeds = list(dict.fromkeys([*seeds,'asset:'+logical(target[6:])]))
     queue = deque((n,0) for n in seeds)
     seen = set(seeds)
-    edges = {}
-    aliases=None
+    edges = set()
+    page, sources = [], set()
+    direct = 0
+    aliases = None
+    indexed = db.execute("select 1 from sqlite_master where name='asset_aliases'").fetchone()
     while queue:
         node,level = queue.popleft()
         if level>=depth:
@@ -242,17 +246,28 @@ def walk(db,target,direction,depth,scope,limit,offset,gui=False,official_models=
                     continue
                 if scope=='official' and not str(row['id']).startswith('casc:') and '/reference/casc/' not in row['source_file'].replace('\\','/'):
                     continue
-                edges.setdefault(row['id'], dict(row,depth=level+1))
+                if row['id'] not in edges:
+                    if offset <= len(edges) < offset + limit:
+                        page.append(dict(row, depth=level+1))
+                    edges.add(row['id'])
+                    sources.add(row['source'])
+                    direct += level == 0
                 nxt = row[other]
                 if nxt not in seen:
                     seen.add(nxt)
                     queue.append((nxt,level+1))
                     if nxt.startswith('asset:') and level+1<depth:
-                        if aliases is None:
-                            aliases={}
-                            for alias,label in db.execute("select id,label from nodes where kind='asset'"):
-                                aliases.setdefault(logical(label),[]).append(alias)
-                        for alias in aliases.get(logical(nxt[6:]),[]):
+                        key = logical(nxt[6:])
+                        if indexed:
+                            matches = (r[0] for r in db.execute(
+                                "select id from asset_aliases where logical=? order by rowid", (key,)))
+                        else:
+                            if aliases is None:
+                                aliases={}
+                                for alias,label in db.execute("select id,label from nodes where kind='asset'"):
+                                    aliases.setdefault(logical(label),[]).append(alias)
+                            matches = aliases.get(key, [])
+                        for alias in matches:
                             if alias not in seen:
                                 seen.add(alias)
                                 queue.append((alias,level+1))
@@ -262,15 +277,14 @@ def walk(db,target,direction,depth,scope,limit,offset,gui=False,official_models=
                 break
         if len(edges)>=10000:
             break
-    return dict(items=list(edges.values())[offset:offset+limit],total=len(edges),
-                direct=sum(1 for e in edges.values() if e['depth']==1),
-                indirect=sum(1 for e in edges.values() if e['depth']>1),
+    return dict(items=page,total=len(edges),
+                direct=direct, indirect=len(edges)-direct,
                 potential_only=True,
                 truncated=len(edges)>offset+limit or len(edges)>=10000,
                 traversal_limit_reached=len(edges)>=10000,
                 has_more_in_window=len(edges)>offset+limit,
                 coverage='catalog_and_project_gui_declarations' if gui else 'catalog_declarations',
-                distinct_sources=len({r['source'] for r in edges.values()}))
+                distinct_sources=len(sources))
 
 
 def active_components(context):
@@ -407,7 +421,9 @@ def execute(service,project_id,action,*,source_context_id=None,cancel=None,force
     record, root = service.record(project_id)
     root = Path(root).resolve()
     from .graph_fresh import cached,remember,fingerprint,query_context
-    path = runtime_location(root)/'sc2graph'/'project.sqlite'
+    from .graph_project import core
+    runtime = runtime_location(root)
+    path = core(runtime, root) or runtime/'sc2graph'/'project.sqlite'
     if mode not in ('filename','visual','semantic'):
         raise SC2Error('invalid_graph','Unknown matching mode')
     local = {} if force else meta(path)
@@ -442,6 +458,7 @@ def execute(service,project_id,action,*,source_context_id=None,cancel=None,force
     shared = official_path(info)
     base = dict(source_context_id=ctx['source_context_id'],build=info,complete=ctx['complete'],
                 unknown=ctx.get('unknown',[]))
+    base['storage'] = 'unified' if path.name == 'catalog.sqlite' else 'standalone'
     base['freshness']='metadata' if fast else 'source_context'
     if action=='status' and fast:
         remote=meta(shared)

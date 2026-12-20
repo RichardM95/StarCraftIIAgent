@@ -571,6 +571,11 @@
       "operation": "sc2_graph_prepare",
       "ownership": "shared",
       "default_local_tool": null
+    },
+    {
+      "operation": "sc2_graph_route",
+      "ownership": "shared",
+      "default_local_tool": null
     }
   ],
   "topics": {
@@ -803,7 +808,9 @@
       ],
       "rule": "sc2_graph_trace",
       "skill": "sc2-graph",
-      "command": "graph trace --help"
+      "command": "graph trace --help",
+      "id": "trace",
+      "depth": "system"
     },
     {
       "match": [
@@ -812,7 +819,9 @@
       ],
       "rule": "sc2_graph_symbols",
       "skill": "sc2-graph",
-      "command": "graph symbols --help"
+      "command": "graph symbols --help",
+      "id": "symbols",
+      "depth": "local"
     },
     {
       "match": [
@@ -822,7 +831,9 @@
       ],
       "rule": "sc2_graph_impact",
       "skill": "sc2-graph",
-      "command": "graph impact --help"
+      "command": "graph impact --help",
+      "id": "impact",
+      "depth": "system"
     },
     {
       "match": [
@@ -833,7 +844,9 @@
       ],
       "rule": "sc2_graph_references",
       "skill": "sc2-graph",
-      "command": "graph references --help"
+      "command": "graph references --help",
+      "id": "references",
+      "depth": "local"
     },
     {
       "match": [
@@ -843,7 +856,9 @@
       ],
       "rule": "sc2_graph_resolve",
       "skill": "sc2-graph",
-      "command": "graph resolve --help"
+      "command": "graph resolve --help",
+      "id": "resolve",
+      "depth": "local"
     },
     {
       "match": [
@@ -853,7 +868,9 @@
       ],
       "rule": "sc2_graph_search",
       "skill": "sc2-graph",
-      "command": "graph search --help"
+      "command": "graph search --help",
+      "id": "search",
+      "depth": "local"
     },
     {
       "match": [
@@ -862,7 +879,9 @@
         "command card"
       ],
       "rule": "cards.effective",
-      "skill": "sc2-catalog-xml"
+      "skill": "sc2-catalog-xml",
+      "id": "cards.effective",
+      "depth": "local"
     },
     {
       "match": [
@@ -870,7 +889,9 @@
         "gui"
       ],
       "rule": "trigger.coverage",
-      "skill": "sc2-map-triggers"
+      "skill": "sc2-map-triggers",
+      "id": "trigger.coverage",
+      "depth": "local"
     },
     {
       "match": [
@@ -882,7 +903,9 @@
         "tooltip"
       ],
       "rule": "text.anchors",
-      "skill": "sc2-localization"
+      "skill": "sc2-localization",
+      "id": "text.anchors",
+      "depth": "local"
     },
     {
       "match": [
@@ -891,7 +914,9 @@
         "rename"
       ],
       "rule": "catalog.rename",
-      "skill": "sc2-catalog-xml"
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.rename",
+      "depth": "system"
     },
     {
       "match": [
@@ -899,7 +924,9 @@
         "semantic diff"
       ],
       "rule": "catalog.semantic",
-      "skill": "sc2-tools-validation"
+      "skill": "sc2-tools-validation",
+      "id": "catalog.semantic",
+      "depth": "local"
     },
     {
       "match": [
@@ -908,7 +935,9 @@
         "dependency"
       ],
       "rule": "catalog.override",
-      "skill": "sc2-catalog-xml"
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.override",
+      "depth": "system"
     },
     {
       "match": [
@@ -918,7 +947,9 @@
         "寻路"
       ],
       "rule": "terrain.capabilities",
-      "skill": "sc2-terrain-editing"
+      "skill": "sc2-terrain-editing",
+      "id": "terrain.capabilities",
+      "depth": "local"
     },
     {
       "match": [
@@ -927,7 +958,9 @@
         "wave"
       ],
       "rule": "wave.scaling",
-      "skill": "sc2-attack-wave-scaling"
+      "skill": "sc2-attack-wave-scaling",
+      "id": "wave.scaling",
+      "depth": "mechanism"
     },
     {
       "match": [
@@ -939,7 +972,9 @@
         "skill metadata"
       ],
       "rule": "skills.metadata",
-      "skill": "sc2-tools-validation"
+      "skill": "sc2-tools-validation",
+      "id": "skills.metadata",
+      "depth": "quick"
     },
     {
       "match": [
@@ -949,7 +984,9 @@
         "translation"
       ],
       "rule": "docs.links",
-      "skill": "sc2-tools-validation"
+      "skill": "sc2-tools-validation",
+      "id": "docs.links",
+      "depth": "quick"
     },
     {
       "match": [
@@ -960,7 +997,9 @@
         "自动施放"
       ],
       "rule": "catalog.id",
-      "skill": "sc2-catalog-xml"
+      "skill": "sc2-catalog-xml",
+      "id": "catalog.id",
+      "depth": "mechanism"
     },
     {
       "match": [
@@ -969,7 +1008,9 @@
       ],
       "rule": "sc2_graph_search",
       "skill": "sc2-icon-art",
-      "command": "graph search --help"
+      "command": "graph search --help",
+      "id": "icon",
+      "depth": "local"
     },
     {
       "match": [
@@ -978,7 +1019,9 @@
       ],
       "rule": "scripts.callbacks",
       "skill": "sc2-galaxy-scripting",
-      "command": "graph symbols --help"
+      "command": "graph symbols --help",
+      "id": "scripts.callbacks",
+      "depth": "local"
     }
   ]
 }

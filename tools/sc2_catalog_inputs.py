@@ -235,7 +235,7 @@ def split_official(db, workspace, sources):
     db.execute("VACUUM")
 
 
-def attach_official(db, workspace):
+def attach_official(db, workspace, *, snapshot=True):
     """Expose only the immutable revisions selected by this project."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_sources'").fetchone():
         return
@@ -253,6 +253,48 @@ def attach_official(db, workspace):
       FROM officialbase.declarations d JOIN main.base_sources s ON d.file=s.file AND d.revision=s.revision;
     CREATE TEMP VIEW edges AS
       SELECT * FROM main.edges UNION ALL
-      SELECT -r.rowid,r.source,r.target,r.type,r.evidence,r.source_file,r.source_class
+      SELECT CAST(-r.rowid AS INTEGER),r.source,r.target,r.type,r.evidence,r.source_file,r.source_class
       FROM officialbase.relations r JOIN main.base_sources s ON r.source_file=s.file AND r.revision=s.revision;
     """)
+    # Keep both read-only files on one snapshot for the lifetime of this query.
+    # The incremental builder uses a writable connection and owns its transaction.
+    if snapshot and not db.in_transaction:
+        db.execute("BEGIN")
+
+def graph_health(path, workspace):
+    """Report partition coverage without creating a database or refreshing sources."""
+    from contextlib import closing
+    import sqlite3
+    if not path.is_file():
+        return {"state":"missing"}
+    try:
+        manifest = read_manifest(path)
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            attach_official(db, workspace)
+            tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+            build = db.execute("select value from metadata where key='build_id'").fetchone()
+            bound = db.execute("select count(*) from base_sources").fetchone()[0] if "base_sources" in tables else 0
+            if not build or build[0] != manifest.get("build_id"):
+                return {"state":"generation_mismatch"}
+            state = "stale" if changed_input(path, [Path(f) for f in manifest["files"]]) else manifest["dependencies"]["status"]
+            return {"state":state, "generation":build[0], "bound_official_files":bound,
+                    "partitions":sorted(tables & {"assets","gui","models","symbols","owner","edges","definitions"})}
+    except (ValueError, sqlite3.Error, OSError) as exc:
+        return {"state":"unavailable", "reason":str(exc)}
+
+
+def logical_asset(path):
+    path = path.replace(chr(92), "/").casefold()
+    for token in (".sc2assets/", ".sc2data/"):
+        if token in path:
+            return path.split(token, 1)[1]
+    return path
+
+
+def index_aliases(db):
+    # Keep the input row order for deterministic breadth-first pagination.
+    db.execute("CREATE TABLE asset_aliases(logical TEXT, id TEXT)")
+    db.executemany("INSERT INTO asset_aliases VALUES(?,?)", (
+        (logical_asset(label), ident) for ident, label in
+        db.execute("SELECT id,label FROM nodes WHERE kind='asset' ORDER BY rowid")))
+    db.execute("CREATE INDEX asset_name ON asset_aliases(logical)")

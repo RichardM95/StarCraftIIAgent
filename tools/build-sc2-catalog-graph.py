@@ -671,11 +671,14 @@ def write_sqlite(out_dir: Path, nodes: dict[str, dict], edges: list[Edge], build
             """,
             [(e.source, e.target, e.type, e.evidence, e.source_file, e.source_class) for e in edges],
         )
+        from sc2_catalog_inputs import index_aliases
+        index_aliases(conn)
         conn.executescript(
             """
             CREATE INDEX idx_nodes_kind ON nodes(kind);
             CREATE INDEX idx_nodes_family ON nodes(catalog_family);
-            CREATE INDEX idx_nodes_label ON nodes(label);
+            CREATE INDEX idx_nodes_label ON nodes(label COLLATE NOCASE,id,catalog_family);
+            CREATE INDEX idx_nodes_id_ci ON nodes(id COLLATE NOCASE);
             CREATE INDEX idx_definitions_node ON definitions(node_id);
             CREATE INDEX idx_definitions_source ON definitions(source_class, source_name);
             CREATE INDEX idx_edges_source ON edges(source);
@@ -918,7 +921,10 @@ def refresh_local_links(stage, previous, selection, files, build_id):
             collect_references(definition, element, ident, links)
     staged = stage / "catalog.sqlite"
     if staged != previous:
-        shutil.copyfile(previous, staged)
+        # Other graph partitions may be committing concurrently. Copy a
+        # consistent SQLite snapshot, never a live file mid-transaction.
+        with closing(sqlite3.connect(previous.resolve().as_uri()+"?mode=ro", uri=True)) as origin, closing(sqlite3.connect(staged)) as target:
+            origin.backup(target)
     with closing(sqlite3.connect(staged.resolve().as_uri(), uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         if db.execute("SELECT value FROM metadata WHERE key='builder'").fetchone() != (builder_version(),):
@@ -931,7 +937,7 @@ def refresh_local_links(stage, previous, selection, files, build_id):
         before = {r[0] for r in db.execute("SELECT target FROM edges WHERE source_file=?", (rel,))}
         if any(t.startswith(("asset:", "loc:")) for t in before ^ {e.target for e in links}):
             return None
-        attach_official(db, ROOT)
+        attach_official(db, ROOT, snapshot=False)
         with db:
             db.execute("DELETE FROM main.edges WHERE source_file=?", (rel,))
             db.executemany("INSERT INTO main.edges(source,target,type,evidence,source_file,source_class) "

@@ -56,3 +56,39 @@ class Unified(unittest.TestCase):
             self.assertFalse(result['runtime_verified'])
             with self.assertRaises(ValueError):
                 inspect_range(tmp,'A','NaN')
+
+    def test_agent_intent_and_escalation(self):
+        from sc2_route import route
+        result = route("还有谁用了它", ["icon"], intent="change", risks=["shared"])
+        self.assertEqual(set(result["tasks"]), {"icon","references"})
+        self.assertEqual(result["depth"], "system")
+        self.assertTrue(result["review_required"])
+        self.assertFalse(result["write_authorized"])
+        self.assertIn("source.generated", result["checks"])
+        self.assertEqual(route("技能范围")["depth"], "mechanism")
+        self.assertEqual(route("技能元数据")["depth"], "quick")
+        with self.assertRaises(ValueError):
+            route("", ["arbitrary_command"])
+
+    def test_conditional_graph_and_shared_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)/"Base.SC2Data/GameData"
+            data.mkdir(parents=True)
+            (data/"ability.xml").write_text("""<Catalog>
+              <CAbilEffectInstant id="A"><AutoCastRange value="10"/><Effect value="Search"/>
+              <AutoCastValidatorArray value="Test"/></CAbilEffectInstant>
+              <CAbilEffectInstant id="Other"><AutoCastValidatorArray value="Test"/></CAbilEffectInstant>
+              <CValidatorCombine id="Test"><CombineArray value="Area"/><CombineArray value="Requirement"/></CValidatorCombine>
+              <CValidatorLocationEnumArea id="Area"><AreaArray><Radius value="10"/></AreaArray></CValidatorLocationEnumArea>
+              <CValidatorPlayerRequirement id="Requirement"><Value value="R"/></CValidatorPlayerRequirement>
+              <CRequirement id="R"><NodeArray index="Use" Link="Node"/></CRequirement>
+              <CRequirementCountUpgrade id="Node"><Count Link="Up"/></CRequirementCountUpgrade>
+              <CEffectEnumArea id="Search"><AreaArray Radius="10" Effect="Dispatch"/></CEffectEnumArea>
+              <CEffectSwitch id="Dispatch"><CaseArray Validator="Test" Effect="Pass"/><CaseDefault value="Fail"/></CEffectSwitch>
+            </Catalog>""")
+            result = inspect_range(tmp, "A", "12")
+            graph = result["condition_graph"]
+            self.assertEqual(graph["Requirement:Node"]["upgrade"]["Link"], "Up")
+            self.assertEqual(graph["Effect:Dispatch"]["links"][-1]["target"], "Effect:Fail")
+            self.assertEqual(result["change_plan"]["validator_review"][0]["status"], "shared")
+            self.assertFalse(result["change_plan"]["apply"])

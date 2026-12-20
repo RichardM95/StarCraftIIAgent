@@ -11,11 +11,99 @@ from xml.etree import ElementTree as ET
 def _number(text):
     try:
         value = Decimal(text)
-    except InvalidOperation as exc:
+    except (TypeError, InvalidOperation) as exc:
         raise ValueError("Invalid number") from exc
     if not value.is_finite() or value < 0 or value > 100000:
         raise ValueError("Expected a finite non-negative range or multiplier")
     return value
+
+
+def condition_graph(objects, obj, next_effect):
+    """Keep branch order and negation. Resolve only explicit local links."""
+    nodes = {}
+    pending = [("Validator", v.get("value")) for v in obj.findall("AutoCastValidatorArray")]
+    if next_effect:
+        pending.append(("Effect", next_effect))
+    while pending:
+        kind, ident = pending.pop()
+        key = f"{kind}:{ident}"
+        if key in nodes:
+            continue
+        entries = [item for item in objects.get(ident, ()) if item.tag.startswith("C"+kind)]
+        if len(entries) != 1:
+            nodes[key] = {"unknown": "missing_or_ambiguous"}
+            continue
+        item = entries[0]
+        node = nodes[key] = {"type": item.tag, "links": []}
+        if item.get("parent"):
+            node["parent"] = item.get("parent")
+        def link(role, target_kind, target, **conditions):
+            if target:
+                node["links"].append(dict(role=role, target=f"{target_kind}:{target}", **conditions))
+                pending.append((target_kind, target))
+        for child in item:
+            value = child.get("value")
+            if child.tag in ("Negate", "Type", "Find", "Compare", "Filters", "SearchFilters", "Behavior"):
+                node[child.tag] = value
+            elif child.tag in ("CombineArray","ValidatorArray"):
+                link(child.tag, "Validator", value)
+            elif child.tag == "Value" and item.tag == "CValidatorPlayerRequirement":
+                link("requires", "Requirement", value)
+            elif child.tag == "NodeArray" and child.get("index") == "Use":
+                link("use", "Requirement", child.get("Link"))
+            elif child.tag == "OperandArray":
+                link("operand", "Requirement", value)
+            elif child.tag == "Count" and item.tag == "CRequirementCountUpgrade":
+                node["upgrade"] = dict(child.attrib)
+            elif child.tag == "CaseArray":
+                link("case", "Effect", child.get("Effect"), validator=child.get("Validator"))
+                link("condition", "Validator", child.get("Validator"))
+            elif child.tag in ("CaseDefault","EffectArray"):
+                link(child.tag, "Effect", value)
+            elif child.tag == "AreaArray":
+                node.setdefault("areas", []).append({**child.attrib, **{v.tag:v.get("value") for v in child}})
+                link("eligible", "Validator", child.findtext("Validator") or
+                     next((v.get("value") for v in child.findall("Validator")),None))
+    return nodes
+
+
+def range_changes(fields, base, desired, scenarios, validators, objects, seen):
+    """Produce a reviewable change set. Equality alone never authorizes a write."""
+    operations, review = [], []
+    for name, before, after in zip(fields, base, desired):
+        kind, ident, path = name.split(",")
+        if before != after:
+            operations.append(dict(operation="set", catalog=kind, object_id=ident, field_path=path,
+                                   expected=str(before), value=str(after)))
+    consumers = defaultdict(set)
+    for ident, items in objects.items():
+        for item in items:
+            for child in item.iter():
+                for ref in child.attrib.values():
+                    if ref in seen and child is not item:
+                        consumers[ref].add((item.tag,ident))
+    for vid, radii in validators.items():
+        matches = {Decimal(c["predicted"][1]) for c in scenarios
+                   if len(radii)==1 and Decimal(c["current"][1]) == _number(radii[0])}
+        if len(radii)==1 and _number(radii[0]) == base[1]:
+            matches.add(desired[1])
+        uses = set()
+        stack = [vid]
+        visited = set()
+        while stack:
+            node = stack.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            for tag, ident in consumers[node]:
+                if tag.startswith("CValidator") and ident in seen:
+                    stack.append(ident)
+                else:
+                    uses.add((tag,ident))
+        review.append(dict(validator=vid, current=radii, possible=sorted(map(str,matches)),
+                           consumers=sorted(uses), status="shared" if len(uses)>1 else "requires_effective_references"))
+    return {"operations":operations, "validator_review":review, "apply":False,
+            "requires":["active_dependencies","effective_references","explicit_array_slots","source_context"]}
 
 
 def inspect_range(target, ability, proposed=None):
@@ -116,7 +204,10 @@ def inspect_range(target, ability, proposed=None):
         group = probes[start:start+30]
         batches.append(dict(kind="coverage_mask", expected={"matched_mask": (1 << len(group))-1},
                             cases=[dict(item, bit=1 << i) for i,item in enumerate(group)]))
-    return dict(ability=ability, probe_plan=batches, probe_state="requires_isolated_map",
+    follow = areas[0].get("Effect")
+    return dict(condition_graph=condition_graph(objects, obj, follow),
+                change_plan=range_changes(fields, base, desired, scenarios, validators, objects, seen),
+                ability=ability, probe_plan=batches, probe_state="requires_isolated_map",
                 review_scope="validator candidates by matching local radius only",
                 search=effect, next_effect=areas[0].get("Effect"),
                 fields=fields, declared=list(map(str, base)), scenarios=scenarios,

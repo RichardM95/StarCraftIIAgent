@@ -103,14 +103,23 @@ def direct_scan(lib, key, target, complete):
     return _trace_rows(*key, target, *rows, direct=True), len(owners)
 
 
-def configure(db):
+def configure(db, unified=False):
     # DELETE journal can hold one preimage per database page plus headers.
     # Reserve more than half the total budget for rollback and bookkeeping.
     size = db.execute("pragma page_size").fetchone()[0]
     limit = (BUDGET // 2 - 1024 * 1024) // size
-    if limit < 8 or db.execute("pragma page_count").fetchone()[0] > limit:
+    if unified:
+        # Quota applies to this partition, not unrelated catalog pages.
+        used = db.execute("pragma page_count").fetchone()[0]
+        free = db.execute("pragma freelist_count").fetchone()[0]
+        prior = 0
+        if db.execute("select 1 from sqlite_master where name='meta'").fetchone():
+            prior = int(dict(db.execute("select k,v from meta")).get("page_cost", "0"))
+        limit += used - free - prior
+    if limit < 8 or BUDGET < 1024*1024 or (not unified and db.execute("pragma page_count").fetchone()[0] > limit):
         raise sqlite3.OperationalError("reference index exceeds disk budget")
-    db.execute(f"pragma max_page_count={limit}")
+    db.execute(f"pragma max_page_count={max(limit, used) if unified else limit}")
+    baseline = used - free - prior if unified else None
     db.execute("pragma temp_store=MEMORY")
     db.execute(
         "create table if not exists document(path text primary key,sha text,data blob)"
@@ -126,6 +135,7 @@ def configure(db):
         "create table if not exists link (dest text,src text,primary key(src,dest)) without rowid"
     )
     db.execute("create index if not exists incoming on link(dest,src)")
+    return baseline
 
 
 def flatten_xml(node):
@@ -473,7 +483,11 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
         timings["source_recheck"] = (perf_counter() - checking) * 1000
         timings["source"] += timings["source_recheck"]
     directory = service.state / "reference-index" / project_id
-    path = guard_absolute_path(directory / "graph.sqlite")
+    from .agent_bridge import runtime_location
+    from .graph_project import core
+    _, root = service.record(project_id)
+    unified = core(runtime_location(root), root)
+    path = guard_absolute_path(unified or directory / "graph.sqlite")
     for suffix in ("-journal", "-wal", "-shm"):
         guard_absolute_path(path.with_name(path.name + suffix))
 
@@ -488,7 +502,7 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
     try:
         directory.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
-            configure(db)
+            baseline = configure(db, bool(unified))
             db.execute("begin")
             old = dict(db.execute("select k,v from meta"))
             if (
@@ -519,6 +533,11 @@ def _query_current(service, project_id, key, context_id, mode, *, ctx=None, lib=
                     json.loads(old["warnings"]) if state == "hit" else lib.warnings
                 )
                 result = indexed_trace(db, key, warnings, direct, ctx["fingerprints"])
+            if unified and state == "refreshed":
+                pages = db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]
+                if (pages - baseline) * db.execute("pragma page_size").fetchone()[0] > BUDGET // 2 - 1024*1024:
+                    raise sqlite3.OperationalError("reference index exceeds disk budget")
+                db.execute("insert or replace into meta values('page_cost',?)", (str(max(0, pages-baseline)),))
             verify_current()
             committing = perf_counter()
         timings["publish"] += (perf_counter() - committing) * 1000

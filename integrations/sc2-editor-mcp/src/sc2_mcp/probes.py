@@ -27,7 +27,7 @@ from .validation import validate_changes, lexical_balance
 TEMPLATE_VERSION = '20261016.3'
 _IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
 _FIELD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_]+\])?(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_]+\])?)*\Z')
-_TEMPLATES = {'catalog_snapshot', 'unit_combat_behavior', 'variant_upgrade_parity', 'terrain_diagnostic'}
+_TEMPLATES = {'catalog_snapshot', 'unit_combat_behavior', 'variant_upgrade_parity', 'terrain_diagnostic', 'range_boundary'}
 
 
 def _identifier(value, name):
@@ -48,6 +48,9 @@ def render_template(template: str, parameters: dict, run_id: str) -> tuple[bytes
     if not isinstance(run_id, str) or not re.fullmatch('[a-f0-9]{32}', run_id):
         raise SC2Error('invalid_probe_id', '探针 ID 无效')
     bank = 'SC2MCPProbe_' + run_id
+    if template == 'range_boundary':
+        from .range_probe import render
+        return render(parameters, run_id)[:2]
     if template == 'terrain_diagnostic':
         from .terrain_probe import render_terrain_probe
         return render_terrain_probe(parameters, run_id)
@@ -198,6 +201,10 @@ class Probes:
         parse_probe_bank(b'<Bank/>',assertions=assertions)
         probe_id=uuid.uuid4().hex
         raw,phases=render_template(template,parameters,probe_id)
+        if template == 'range_boundary':
+            from .range_probe import render
+            assertions = render(parameters, probe_id)[2] + (assertions or [])
+            parse_probe_bank(b'<Bank/>', assertions=assertions)
         root=guard_absolute_path(Path(root)).resolve()
         before=snapshot(root)
         area=self.folder(probe_id)

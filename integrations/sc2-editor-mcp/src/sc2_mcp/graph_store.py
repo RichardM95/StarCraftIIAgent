@@ -14,6 +14,7 @@ from .casc import _check_cancel, _progress
 from .errors import SC2Error
 from sc2_casc import BUNDLED_DLL, BUNDLED_SHA256, CascProcess
 from sc2_official import identity
+from sc2_catalog_inputs import logical_asset as logical
 
 
 class ManagedReader:
@@ -94,14 +95,6 @@ TYPES = {ext: kind for kind, group in {
 }.items() for ext in group.split()}
 
 
-def logical(path):
-    path = path.replace('\\','/').casefold()
-    for token in ('.sc2assets/', '.sc2data/'):
-        if token in path:
-            return path.split(token,1)[1]
-    return path
-
-
 def provider(path, size, key, locale_flags, component=None, origin='official'):
     path = path.replace('\\','/')
     low = path.casefold()
@@ -120,11 +113,15 @@ def connect(path):
     return db
 
 
-def meta(path):
+def meta(path, table='manifest'):
     if not path.exists():
         return {}
     with closing(connect(path)) as db:
-        return json.loads(db.execute('select value from manifest').fetchone()[0])
+        if table not in ('manifest','symbol_manifest'):
+            raise ValueError(table)
+        if not db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
+            return {}
+        return json.loads(db.execute(f'select value from {table}').fetchone()[0])
 
 
 @contextmanager
@@ -153,7 +150,11 @@ def publish(path, info, cancel):
                 if db.execute('pragma quick_check').fetchone()[0]!='ok':
                     raise ValueError('Invalid graph database')
             _check_cancel(cancel)
-            os.replace(tmp,path)
+            if path.name == 'catalog.sqlite':
+                from .graph_project import install_inventory
+                install_inventory(path, tmp, cancel)
+            else:
+                os.replace(tmp,path)
         finally:
             tmp.unlink(missing_ok=True)
 
