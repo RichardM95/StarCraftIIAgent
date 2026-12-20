@@ -77,6 +77,8 @@
   "Skill frontmatter issues ({p0}):": "技能元数据问题（{p0}）：",
   "Build a deterministic graph from SC2 catalog XML dumps and local mod data.": "根据 SC2 Catalog XML 导出与本地模组数据构建确定性关系图。",
   "Explicit primary component for investigation": "显式指定调查的主组件",
+  "Run this query without the shared process": "本次查询不使用共享进程",
+  "Inspect or stop the shared query process": "查看或停止共享查询进程",
   "Read-only JSON Lines session over stdin/stdout": "通过标准输入输出运行只读 JSON Lines 常驻会话",
   "Require input hashes for every request": "每次请求都强制校验输入文件哈希",
   "Read-only official cache": "只读官方缓存",

@@ -172,7 +172,7 @@ def execute(request, parser, load, dispatch, session, language, force_strict=Fal
                 or argv[0].startswith("-")):
             raise ValueError("Expected command followed by string arguments")
         args = parser.parse_args(["--ui-language", language, "--no-auto-rebuild", *argv])
-        if args.command == "serve":
+        if args.command in ("serve", "service"):
             raise ValueError("Nested sessions are not supported")
         args.verify_input_hashes = force_strict or strict
         parsed.append(args)

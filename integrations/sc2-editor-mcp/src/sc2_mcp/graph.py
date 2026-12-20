@@ -174,6 +174,21 @@ def refresh(path, root, context, verify, cancel, force):
     return meta(path)
 
 
+def _current_inputs(path, manifest):
+    from sc2_paths import catalog_output_dir
+    import os
+    if (not os.environ.get("SC2_AGENT_RUNTIME_ROOT") and (WORKSPACE / "agent-config.json").is_file()
+            and (WORKSPACE / "tools/sc2_graph_auto.py").is_file()
+            and os.environ.get("SC2_GRAPH_SERVICE") != "0"
+            and path == catalog_output_dir(WORKSPACE) / "catalog.sqlite"):
+        from sc2_graph_auto import request
+        result = request(dict(op="catalog", path=str(path), build=manifest["build_id"],
+                              digest=hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()))
+        if result and result.get("ok"):
+            return True
+    return changed_input(path, [Path(p) for p in manifest["files"]], expected_manifest=manifest) is None
+
+
 def catalog_file(root,allow_refresh=True):
     runtime = runtime_location(root)
     path = (runtime.parent if runtime.name == 'integrations' else runtime)/'catalog'/'catalog.sqlite'
@@ -196,7 +211,7 @@ def catalog_file(root,allow_refresh=True):
     manifest = read_manifest(path)
     if (manifest['dependencies']['status']!='complete' or
             Path(manifest['selection']['primary']).resolve()!=root or
-            changed_input(path,[Path(p) for p in manifest['files']])):
+            not _current_inputs(path, manifest)):
         raise SC2Error('catalog_stale','Refresh the target Catalog index')
     with closing(connect(path)) as db:
         if db.execute("select value from metadata where key='build_id'").fetchone()[0]!=manifest['build_id']:

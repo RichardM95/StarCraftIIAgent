@@ -98,7 +98,15 @@
 
 ## 常驻查询服务
 
-连续查询同一工作区时运行 `python tools/sc2.py graph serve --ui-language zh-CN`，由调用方保持进程和输入管道打开。按 UTF-8 每行发送一个 JSON 对象，每行返回一个 JSON 响应。该命令不监听网络端口、不安装系统服务、不修改地图或模组。单次查询继续用 `graph query`。
+Windows 下，已配置项目的普通 `python tools/sc2.py graph query --ui-language zh-CN find Marine` 和 `tools/sc2-catalog-query.py` 自动启动只读进程。MCP 在验证同一项目默认 Catalog 时也可复用它。不同任务无需传递 PID。进程按用户、权限、工作区、配置、工具版本、Python 环境和空闲设置隔离。通信使用带认证的本地命名管道，连接信息存于 `%LOCALAPPDATA%/StarCraftIIAgent/queries`。用户目录拒绝写入时改用工作区的 `.runtime/queries`，凭据经 Windows 当前用户 DPAPI 保护。凭据保护不可用时回退直查。退出时清除连接信息。
+
+- 默认空闲 300 秒退出。可用环境变量 `SC2_GRAPH_IDLE_SECONDS` 调整为 1–3600 秒。查询执行时间不计入空闲。相同环境下运行 `python tools/sc2.py graph service status --ui-language zh-CN` 查看 PID、请求数与监听目录数，将 `status` 换成 `stop` 可结束进程。两者都不会拉起服务或续期。
+- 用 `graph query --no-service` 单次直查，或设置 `SC2_GRAPH_SERVICE=0` 停用。显式数据库、宽松校验、隔离运行目录、未配置项目和其他平台沿用直接路径。服务不可用或需要刷新时交回原调用方验证和处理，保留 `--no-auto-rebuild` 与 `--verify-input-hashes` 的语义。
+- 每次重新检查输入与索引，跨请求只复用已核实的路径信息。MCP 仍按其原有清单范围验证。进程不缓存最终结果，也不代替机制推演或联动修改的专项检查。
+
+### 手动批量会话
+
+需要在同一快照中批量查询时运行 `python tools/sc2.py graph serve --ui-language zh-CN`，由调用方保持进程和输入管道打开。按 UTF-8 每行发送一个 JSON 对象，每行返回一个 JSON 响应。该命令不监听网络端口、不安装系统服务、不修改地图或模组。单次查询继续用 `graph query`。
 
 ```json
 {"id":1,"argv":["find","%marine%","--family","Unit","--limit","10"]}

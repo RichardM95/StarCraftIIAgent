@@ -68,6 +68,33 @@ class SessionTests(unittest.TestCase):
         return execute(request or {"argv": self.argv}, self.parser, query.load_store,
                        query.dispatch, self.session, "en")
 
+    def test_automatic_worker_revalidates_and_honors_strict(self):
+        from sc2_graph_auto import Handler
+        worker = Handler()
+        self.addCleanup(worker.close)
+        message = dict(op="query", language="en", auto=False, strict=False, locale=None, argv=self.argv)
+        with patch.dict(worker.module["read_store"].__globals__,
+                        ROOT=self.root, catalog_output_dir=lambda _: self.root):
+            first = worker.handle(message)
+            self.assertEqual(first["results"], self.ask()["results"])
+            self.assertEqual(worker.handle(dict(message, strict=True))["validation"]["mode"], "strict")
+            old = self.unit.stat()
+            self.unit.write_bytes(b"<Changed/>")
+            os.utime(self.unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+            with self.assertRaisesRegex(SystemExit, "UnitData.xml"):
+                worker.handle(dict(message, strict=True))
+
+    def test_automatic_worker_does_not_publish(self):
+        from sc2_graph_auto import Handler
+        worker = Handler()
+        self.addCleanup(worker.close)
+        request = dict(op="query", language="en", auto=True, strict=False, locale=None, argv=self.argv)
+        with patch.dict(worker.module["read_store"].__globals__,
+                        ROOT=self.root, catalog_output_dir=lambda _: self.root, auto_context=lambda _: None):
+            self.unit.write_bytes(b"<Edited/>")
+            with self.assertRaisesRegex(SystemExit, "UnitData.xml"):
+                worker.handle(request)
+
     def test_batch_is_one_snapshot_and_closes(self):
         with patch.object(query, 'read_store', wraps=query.read_store) as read:
             result = self.ask(batch=[self.argv, ["find", "Marine"]])
