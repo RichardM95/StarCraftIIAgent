@@ -208,30 +208,36 @@ def ensure_python(args):
     return install_python(args)
 
 
-def frontend(args):
+def sc2_compiler(args):
     """Validate the same Python compiler used by CLI, MCP and symbol indexing."""
     sys.path.insert(0, str(MCP / "src"))
     try:
-        from sc2_mcp import galaxy_compiler_adapter as compiler
+        from sc2_mcp import sc2_compiler_adapter as compiler
     finally:
         sys.path.pop(0)
     core = local(STATE / compiler.NAME)
     archive = local(core.with_suffix(".zip"))
 
-    detail = dict(compiler="GalaxyScriptCompiler", revision=compiler.REVISION,
+    detail = dict(compiler=compiler.DISPLAY_NAME, revision=compiler.REVISION,
                   archive=archive.relative_to(ROOT).as_posix())
 
+    supplied = args.compiler_archive
     try:
         compiler.verify_archive(archive)
         archive_ok = True
     except (FileNotFoundError, ValueError) as exc:
-        if not args.repair or not (args.compiler_archive or os.getenv("SC2_AGENT_COMPILER_ARCHIVE")):
+        if args.repair and not supplied:
+            supplied = os.getenv("SC2_AGENT_COMPILER_ARCHIVE")
+            if not supplied:
+                legacy = local(STATE / compiler.LEGACY_ARCHIVE)
+                if legacy.is_file():
+                    supplied = legacy
+        if not args.repair or not supplied:
             raise ValueError(f"{exc}. Supply the pinned ZIP with env --repair --compiler-archive <ZIP> "
                              "or SC2_AGENT_COMPILER_ARCHIVE.") from exc
         archive_ok = False
 
     source = archive
-    supplied = args.compiler_archive or (not archive_ok and os.getenv("SC2_AGENT_COMPILER_ARCHIVE"))
     if args.repair and supplied:
         source = Path(supplied)
         if not source.is_absolute():
@@ -327,7 +333,7 @@ def options():
     cli.add_argument("--repair", action="store_true", help="Restore workspace-local generated dependencies")
     cli.add_argument("--offline", action="store_true", default=os.getenv("SC2_AGENT_OFFLINE") == "1")
     cli.add_argument("--compiler-archive",
-                     help="Pinned local GalaxyScriptCompiler ZIP for repair (workspace-relative or absolute)")
+                     help="Pinned local SC2Compiler ZIP for repair (workspace-relative or absolute)")
     cli.add_argument("--wheelhouse", default=os.getenv("SC2_AGENT_WHEELHOUSE"))
     cli.add_argument("--python", default=os.getenv("SC2_AGENT_PYTHON"))
     cli.add_argument("--target", help="Verify or restore the official snapshot for this Components directory")
@@ -370,7 +376,7 @@ def inspect(args):
     check("resources", resources)
     check("managed_casc", casc_helper, False)
     check("python", lambda: ensure_python(args) if args.repair else check_python())
-    check("galaxy", lambda: frontend(args))
+    check("sc2compiler", lambda: sc2_compiler(args))
 
     def project():
         from sc2_diagnostics import location

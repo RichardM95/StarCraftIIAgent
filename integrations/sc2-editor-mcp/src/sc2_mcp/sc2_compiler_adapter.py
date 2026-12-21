@@ -12,7 +12,9 @@ import zipfile
 REVISION = "b8aa80080df844ef1330e45a4458ffcb8e78e298"
 ARCHIVE_HASH = "7590b10e2ed546ddfa9ddcca7c9ad3cfe408e49ecaaaf1d07223c31535cafeaa"
 CORE_HASH = "45915ca304d029b50b7c6f0eaef6c669d2ac9d3d970a451ac8ad2d314894b0c5"
-NAME = "gsc-" + REVISION[:8]
+DISPLAY_NAME = "SC2Compiler"
+NAME = "sc2-compiler-" + REVISION[:8]
+LEGACY_ARCHIVE = f"gsc-{REVISION[:8]}.zip"
 PACKAGE = "galaxy_script_compiler"
 
 
@@ -23,27 +25,27 @@ def _large_unit(request):
 def verify(root):
     directory = root / PACKAGE
     if root.resolve() != root.absolute() or not directory.is_dir() or directory.resolve() != directory.absolute():
-        raise ValueError("missing or redirected GalaxyScriptCompiler core")
+        raise ValueError("missing or redirected SC2Compiler core")
     h = hashlib.sha256()
     for p in sorted(directory.iterdir(), key=lambda p: p.as_posix()):
         if not p.is_file() or p.is_symlink() or p.suffix not in (".py", ".json"):
             raise ValueError("unexpected compiler file")
         h.update(p.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
     if h.hexdigest() != CORE_HASH:
-        raise ValueError("missing or modified GalaxyScriptCompiler core")
+        raise ValueError("missing or modified SC2Compiler core")
 
 
 def verify_archive(archive):
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_HASH:
-            raise ValueError("unexpected GalaxyScriptCompiler archive digest")
+            raise ValueError("unexpected SC2Compiler archive digest")
 
 
 def unpack(archive, root):
     """Only extract package code and parser tables, never library assets."""
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_HASH:
-            raise ValueError("unexpected GalaxyScriptCompiler archive digest")
+            raise ValueError("unexpected SC2Compiler archive digest")
         prefix = f"GalaxyScriptCompiler-{REVISION}/{PACKAGE}/"
         directory = root / PACKAGE
         directory.mkdir(parents=True)
@@ -107,7 +109,7 @@ def _compile_with_locations(config, entry, files):
     """
     from unittest.mock import patch
     from galaxy_script_compiler import backend, compiler
-    from galaxy_bindings import scan
+    from sc2_compiler_bindings import scan
 
     anchors = {}
 
@@ -184,7 +186,7 @@ def compile_request(root, request, archive):
         return name, files[name]
 
     sys.path.insert(0, str(Path(__file__).parent))
-    from galaxy_bindings import index
+    from sc2_compiler_bindings import index
     cycles, rows, reachable = index(files, loaded[0], request.get("symbols"))
     document = request.get("document")
     if document:

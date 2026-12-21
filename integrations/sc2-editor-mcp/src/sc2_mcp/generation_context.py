@@ -85,11 +85,11 @@ def capability_fingerprint():
     module = Path(__file__).parent
     workspace = next(p for p in module.parents if (p/'tools/sc2_triggers.py').is_file())
     files = set(module.glob('trigger_*.py'))
-    files.update(module/name for name in ('generation_context.py', 'galaxy_frontend.py',
-                                         'galaxy_validation.py', 'galaxy_compiler_adapter.py'))
+    files.update(module/name for name in ('generation_context.py', 'sc2_compiler.py',
+                                         'sc2_compiler_validation.py', 'sc2_compiler_adapter.py'))
     files.update(workspace/'tools'/name for name in
                  ('sc2_triggers.py', 'sc2_dependencies.py', 'sc2_official.py', 'sc2_components.py', 'sc2_engine_dependencies.py'))
-    files.add(module / 'galaxy_bindings.py')
+    files.add(module / 'sc2_compiler_bindings.py')
     identity = {p.relative_to(workspace).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(files)}
     return fingerprint(identity)

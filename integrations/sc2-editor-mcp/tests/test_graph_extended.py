@@ -12,7 +12,7 @@ from sc2_mcp import graph, graph_features as features, graph_symbols
 from sc2_mcp.graph_inspect import image_preview
 from sc2_mcp.graph_model import shape, model_edges
 from sc2_mcp.graph_fresh import fingerprint
-from sc2_mcp.galaxy_frontend import check_files
+from sc2_mcp.sc2_compiler import check_files
 
 
 def test_bindings_shadowing_and_include():

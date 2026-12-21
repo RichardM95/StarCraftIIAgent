@@ -1,4 +1,4 @@
-"""Install or check the pinned compiler from an explicitly supplied local ZIP."""
+"""Install or check SC2Compiler using a pinned local ZIP."""
 from pathlib import Path
 import sc2_environment as env
 
@@ -14,9 +14,9 @@ def main():
     try:
         if args.repair:
             with env.process_lock(env.local(env.STATE / "environment.lock"), timeout=120):
-                result = env.frontend(args)
+                result = env.sc2_compiler(args)
         else:
-            result = env.frontend(args)
+            result = env.sc2_compiler(args)
         print(result["compiler"], result["revision"], result["archive"])
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))

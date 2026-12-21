@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from sc2_mcp import galaxy_compiler_adapter as adapter
+from sc2_mcp import sc2_compiler_adapter as adapter
 from sc2_mcp.agent_bridge import root
 
 runtime = root / ".runtime"
@@ -88,7 +88,7 @@ def test_pinned_compiler_include_link_and_unrelated_script():
 
 @installed
 def test_editor_binding_requires_real_catalog_evidence():
-    from sc2_mcp.galaxy_validation import check_files
+    from sc2_mcp.sc2_compiler import check_files
     files = {"main.galaxy": 'include "dep"\nint a;', "dep.galaxy": "int b;"}
     result = check_files(files, "main.galaxy", context=("test", {}, {"dep.galaxy": {"sha256": "unknown"}}))
     assert result["validation"]["comparable"]
@@ -97,7 +97,7 @@ def test_editor_binding_requires_real_catalog_evidence():
 
 @installed
 def test_migration_preserves_cycle_rejection_and_graph_binding():
-    from sc2_mcp.galaxy_validation import check_files
+    from sc2_mcp.sc2_compiler import check_files
     cycle = {"a.galaxy": 'include "b"', "b.galaxy": 'include "a"'}
     result = check_files(cycle, "a.galaxy")
     assert result["status"] == "failed"
@@ -110,7 +110,7 @@ def test_migration_preserves_cycle_rejection_and_graph_binding():
 @installed
 def test_catalog_binding_ignores_only_unreachable_companions(monkeypatch, tmp_path):
     import hashlib
-    from sc2_mcp import galaxy_compiler_adapter as compiler
+    from sc2_mcp import sc2_compiler_adapter as compiler
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.syspath_prepend(str(core))
     seen = []

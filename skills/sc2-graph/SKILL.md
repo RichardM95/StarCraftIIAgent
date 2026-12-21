@@ -33,7 +33,7 @@ For relation targets preserve exact IDs and family, e.g. `object:Abil:K5Kerrigan
 - Start with one scoped query and a small page. Reuse the same MCP session for follow-ups. A known ID or path can go directly to its lookup. Do not chain search, build and refresh by default.
 - For an empty result, check the target, scope, freshness and any unknown sources before reporting absence. Distinguish local dependency evidence from verified Battle.net identity.
 - For explicit full verification pass the matching source_context_id. Keep implicit checks for ordinary read-only follow-ups. A changed context requires resolving the project sources again.
-- Use sc2_graph_status for setup, stale results or identity questions. Check ready, unknown and freshness. Avoid preflighting each lookup. Galaxy symbols and trace can run without an asset index.
+- Use sc2_graph_status for setup, stale results or identity questions. Check ready, unknown and freshness. Avoid preflighting each lookup. SC2Compiler provides Galaxy symbols and trace. Both can run without an asset index.
 - On graph_required use sc2_graph_build for explicit setup only. Use sc2_graph_refresh for outdated inventories. Poll sc2_job_status for background jobs. Check the current target and dependencies on context mismatch. Never retry a business error through a different transport.
 - If MCP is unavailable use `python tools/sc2-local.py --ui-language zh-CN graph --help` and the [graph guide](../../wiki/guides/sc2graph.md). Use [shared setup](../../wiki/guides/shared-tools.md) for project opening and state routing.
 

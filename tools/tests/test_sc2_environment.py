@@ -105,7 +105,7 @@ class RecoveryTests(unittest.TestCase):
         import zipfile
         with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] /
                                              "integrations/sc2-editor-mcp/src"), *sys.path]):
-            from sc2_mcp import galaxy_compiler_adapter as compiler
+            from sc2_mcp import sc2_compiler_adapter as compiler
 
         source = self.root / "迁移 package.zip"
         name = compiler.PACKAGE + "/__init__.py"
@@ -120,27 +120,38 @@ class RecoveryTests(unittest.TestCase):
         with patch.multiple(compiler, ARCHIVE_HASH=archive_hash, CORE_HASH=digest), patch.dict(
                 os.environ, SC2_AGENT_COMPILER_ARCHIVE=source.name):
             with self.assertRaisesRegex(ValueError, "compiler-archive"):
-                env.frontend(check)
+                env.sc2_compiler(check)
             self.assertFalse(env.STATE.exists())
-            expected = env.frontend(repair)
-            self.assertEqual(env.frontend(check), expected)
+            legacy = env.STATE / compiler.LEGACY_ARCHIVE
+            env.STATE.mkdir()
+            legacy.write_bytes(source.read_bytes())
+            with patch.dict(os.environ, SC2_AGENT_COMPILER_ARCHIVE=""):
+                with self.assertRaisesRegex(ValueError, "compiler-archive"):
+                    env.sc2_compiler(check)
+                self.assertFalse(cache.exists())
+                expected = env.sc2_compiler(repair)
+            self.assertEqual(expected["compiler"], "SC2Compiler")
+            self.assertEqual(expected["archive"], cache.relative_to(self.root).as_posix())
+            self.assertEqual(legacy.read_bytes(), source.read_bytes())
+            self.assertEqual(cache.read_bytes(), legacy.read_bytes())
+            self.assertEqual(env.sc2_compiler(check), expected)
             (core / name).write_bytes(b"broken")
             cache.write_bytes(b"corrupt")
             with self.assertRaisesRegex(ValueError, "digest"):
-                env.frontend(check)
+                env.sc2_compiler(check)
             bad = self.root / "bad.zip"
             bad.write_bytes(b"wrong")
             with self.assertRaisesRegex(ValueError, "digest"):
-                env.frontend(env.options().parse_args(["--repair", "--compiler-archive", bad.name]))
+                env.sc2_compiler(env.options().parse_args(["--repair", "--compiler-archive", bad.name]))
             self.assertEqual(cache.read_bytes(), b"corrupt")
             self.assertEqual((core / name).read_bytes(), b"broken")
-            self.assertEqual(env.frontend(repair), expected)
+            self.assertEqual(env.sc2_compiler(repair), expected)
             self.assertEqual((core / name).read_bytes(), b"")
             self.assertTrue(any(p.read_bytes() == b"corrupt" for p in
                                 (env.STATE / "recovery").glob("*/" + cache.name)))
             source.unlink()
             (core / compiler.PACKAGE / "__pycache__").mkdir()
             with self.assertRaisesRegex(ValueError, "unexpected"):
-                env.frontend(check)
-            self.assertEqual(env.frontend(repair), expected)
-            self.assertEqual(env.frontend(check), expected)
+                env.sc2_compiler(check)
+            self.assertEqual(env.sc2_compiler(repair), expected)
+            self.assertEqual(env.sc2_compiler(check), expected)

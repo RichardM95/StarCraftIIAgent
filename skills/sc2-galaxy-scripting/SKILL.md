@@ -5,7 +5,7 @@ description: StarCraft II Galaxy scripting rules and gotchas for the selected pr
 
 # SC2 Galaxy Scripting
 
-Use the [shared Galaxy check](../../wiki/guides/trigger-pipeline.md). Inspect per-rule coverage and input identity before acting on link, jump or capacity diagnostics. A missing dependency calls for dependency recovery before source edits.
+Use the [shared SC2Compiler check](../../wiki/guides/trigger-pipeline.md). Inspect per-rule coverage and input identity before acting on link, jump or capacity diagnostics. A missing dependency calls for dependency recovery before source edits.
 
 Use [sc2-graph](../sc2-graph/SKILL.md) for definitions, reads, writes and static callers. Follow generated evidence back to editable GUI or handwritten source.
 

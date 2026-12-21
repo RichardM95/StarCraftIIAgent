@@ -9,7 +9,7 @@ import sqlite3
 from .agent_bridge import WORKSPACE, runtime_location
 from .assets import _files
 from .errors import SC2Error
-from .galaxy_validation import check_files
+from .sc2_compiler import check_files
 from .graph_store import connect, meta, publish
 
 

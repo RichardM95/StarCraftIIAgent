@@ -10,7 +10,7 @@ from .errors import SC2Error
 from .storage import safe_path, digest, write_json, guard_absolute_path
 from .trigger_writer import plan_write, validate_editor_library_layout
 from .trigger_codegen import Generator
-from .galaxy_validation import check_files
+from .sc2_compiler import check_files
 from .generation_context import resolve_context, fingerprint as context_fingerprint, capability_fingerprint
 
 

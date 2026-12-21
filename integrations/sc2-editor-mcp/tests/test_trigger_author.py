@@ -295,7 +295,7 @@ def evacuation_fixture(tmp_path):
 
 def test_actual_editor_evacuation_fixture_regenerates_and_matches_order(tmp_path):
     from sc2_mcp.trigger_codegen import Generator
-    from sc2_mcp.galaxy_frontend import check_files
+    from sc2_mcp.sc2_compiler import check_files
     _,root,mods,saved=evacuation_fixture(tmp_path)
     (root/'Triggers').write_text(saved['pre_editor_triggers_xml'],encoding='utf-8')
     result=Generator(target_for(root,str(mods))).generate()
@@ -800,7 +800,7 @@ def test_objective_handle_does_not_accept_unit_even_with_integer_backing(tmp_pat
 def test_editor_accepted_repair_retains_identity_order_and_offline_behavior(tmp_path):
     import re
     from sc2_mcp.trigger_codegen import Generator
-    from sc2_mcp.galaxy_frontend import check_files
+    from sc2_mcp.sc2_compiler import check_files
     _,root,mods,_=evacuation_fixture(tmp_path)
     fixture=Path(__file__).parent/'fixtures/trigger-pipeline/editor-98370-author-repair.json'
     accepted=json.loads(fixture.read_text('utf-8'))

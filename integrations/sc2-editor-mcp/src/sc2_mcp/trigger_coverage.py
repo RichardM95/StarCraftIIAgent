@@ -12,7 +12,7 @@ def classify_error(error):
         return 'dependency_incomplete'
     if code.startswith(('trigger_binding_', 'trigger_native_', 'trigger_include_', 'trigger_official_', 'trigger_compatibility_')):
         return 'binding_evidence_missing'
-    if code == 'galaxy_frontend_unavailable':
+    if code == 'sc2_compiler_unavailable':
         return 'compile_environment_error'
     if code == 'trigger_generation_unsupported':
         if str(error.get('message', '')).startswith('legacy integer preset'):
@@ -182,7 +182,7 @@ def analyze(target, check_static=False):
                                         for e in d.elements.values() for child in e)))
     report['diagnostics'] = [{'category': g['diagnosis_category'], 'error': g['error']} for g in generator.gaps]
     if check_static and report['complete']:
-        from .galaxy_validation import check_files
+        from .sc2_compiler import check_files
         try:
             evidence = assemble_generated(target, generated, files, headers, initializers)
             checked = check_files(files, 'agentgenerated.galaxy', generated['source_map'],

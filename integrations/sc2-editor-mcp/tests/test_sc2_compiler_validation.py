@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from sc2_mcp import galaxy_validation as validation
+from sc2_mcp import sc2_compiler_validation as validation
 from sc2_mcp.offline_test import finalize_runtime_result
 
 

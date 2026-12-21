@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 from sc2_mcp import graph_symbols as graph, source_context
-from sc2_mcp.galaxy_frontend import check_files
+from sc2_mcp.sc2_compiler import check_files
 
 
 def test_hash_reused_buffer_short_tail_and_empty(tmp_path):

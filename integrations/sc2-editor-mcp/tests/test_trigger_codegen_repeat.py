@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import xml.etree.ElementTree as E
 import pytest
 from sc2_mcp.errors import SC2Error
-from sc2_mcp.galaxy_frontend import check_files
+from sc2_mcp.sc2_compiler import check_files
 from test_trigger_codegen_stop_looping import Tree
 from test_trigger_codegen_foreach_dynamic import script,variable,replace_arg
 

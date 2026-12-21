@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from .agent_bridge import root as workspace
-from . import galaxy_compiler_adapter as compiler
+from . import sc2_compiler_adapter as compiler
 
 # Promote only with version-matched editor evidence and boundary fixtures.
 RULES = {
@@ -132,7 +132,7 @@ def check_files(files, entry, source_map=None, declarations=(), *, symbols=False
         request["document"] = document
     report = compiler.analyze(workspace / ".runtime", request, recover=recover)
     if report.get("status") == "unavailable":
-        raise SC2Error("galaxy_frontend_unavailable", "GalaxyScriptCompiler unavailable", attempts=report["recovery"])
+        raise SC2Error("sc2_compiler_unavailable", "SC2Compiler unavailable", attempts=report["recovery"])
     rows = report.pop("rows", [])
     loaded = list(report["loaded"])
     if extra:
@@ -146,7 +146,7 @@ def check_files(files, entry, source_map=None, declarations=(), *, symbols=False
             diagnostics.append(d)
     failed = any(d["severity"] == "error" for d in diagnostics)
     result = dict(status="failed" if failed else PASSED, diagnostics=diagnostics, files=loaded,
-                  complete=True, frontend={"name":"GalaxyScriptCompiler","revision":compiler.REVISION},
+                  complete=True, frontend={"name":compiler.DISPLAY_NAME,"revision":compiler.REVISION},
                   inputs=inputs, static_context=dict(entry=entry,declarations=list(declarations),engine_abi_verified=False),
                   editor_accepted=False, packaged_runtime_passed=False)
     if symbols:
