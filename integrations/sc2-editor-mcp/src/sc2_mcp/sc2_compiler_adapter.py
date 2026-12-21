@@ -3,18 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 REVISION = "b8aa80080df844ef1330e45a4458ffcb8e78e298"
-ARCHIVE_HASH = "7590b10e2ed546ddfa9ddcca7c9ad3cfe408e49ecaaaf1d07223c31535cafeaa"
-CORE_HASH = "45915ca304d029b50b7c6f0eaef6c669d2ac9d3d970a451ac8ad2d314894b0c5"
+CORE_HASH = "d0e68b29972e9ee89c8cd395fd6809d6a57e152be9bbd79d74b644d7f9e14eb1"
 DISPLAY_NAME = "SC2Compiler"
-NAME = "sc2-compiler-" + REVISION[:8]
-LEGACY_ARCHIVE = f"gsc-{REVISION[:8]}.zip"
+CORE = Path("integrations/sc2-compiler/core")
 PACKAGE = "galaxy_script_compiler"
 
 
@@ -26,36 +24,46 @@ def verify(root):
     directory = root / PACKAGE
     if root.resolve() != root.absolute() or not directory.is_dir() or directory.resolve() != directory.absolute():
         raise ValueError("missing or redirected SC2Compiler core")
+    if set(root.iterdir()) != {directory}:
+        raise ValueError("unexpected SC2Compiler module")
     h = hashlib.sha256()
     for p in sorted(directory.iterdir(), key=lambda p: p.as_posix()):
-        if not p.is_file() or p.is_symlink() or p.suffix not in (".py", ".json"):
+        if not p.is_file() or p.is_symlink() or (p.suffix != ".py" and p.name not in ("tables.json", "bindings.sha256")):
             raise ValueError("unexpected compiler file")
         h.update(p.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
     if h.hexdigest() != CORE_HASH:
         raise ValueError("missing or modified SC2Compiler core")
 
 
-def verify_archive(archive):
-    with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_HASH:
-            raise ValueError("unexpected SC2Compiler archive digest")
+def restore(workspace, candidate):
+    """Rebuild a verified candidate from the checkout's own Git objects."""
+    import io
+    import tarfile
+
+    if not (workspace / ".git").exists():
+        raise ValueError("SC2Compiler repair requires a Git checkout or a fresh copy of the bundled core")
+    try:
+        proc = subprocess.run(["git", "archive", "--format=tar", "HEAD", "--", CORE.as_posix()],
+                              cwd=workspace, env=dict(os.environ), capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Timed out recovering SC2Compiler from local Git HEAD") from exc
+    if proc.returncode:
+        raise ValueError("Cannot recover SC2Compiler from local Git HEAD")
+    directory = candidate / PACKAGE
+    directory.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tree:
+        for member in tree:
+            if member.isdir():
+                continue
+            path = Path(member.name)
+            if not member.isfile() or path.parent != CORE / PACKAGE or ":" in member.name:
+                raise ValueError("unexpected SC2Compiler source path")
+            (directory / path.name).write_bytes(tree.extractfile(member).read())
+    verify(candidate)
 
 
-def unpack(archive, root):
-    """Only extract package code and parser tables, never library assets."""
-    with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_HASH:
-            raise ValueError("unexpected SC2Compiler archive digest")
-        prefix = f"GalaxyScriptCompiler-{REVISION}/{PACKAGE}/"
-        directory = root / PACKAGE
-        directory.mkdir(parents=True)
-        with zipfile.ZipFile(stream) as z:
-            for member in z.namelist():
-                if member.startswith(prefix):
-                    name = member[len(prefix):]
-                    if name and name == Path(name).name and (name.endswith(".py") or name == "tables.json"):
-                        (directory / name).write_bytes(z.read(member))
-    verify(root)
+def binding_key(name, digest):
+    return hashlib.sha256((name + "\0" + digest).encode("utf8")).hexdigest()
 
 
 class BoundLibraries:
@@ -68,23 +76,16 @@ class BoundLibraries:
     unavailable_mods = frozenset()
 
     @classmethod
-    def bind(cls, document, archive):
+    def bind(cls, document, core):
         """Bind a document only to a matching local editor and source catalog."""
         from galaxy_script_compiler.official import EDITOR_SHA256, CATALOG_BUILD
-        if document.get("editor_sha256") != EDITOR_SHA256 or not archive.is_file():
+        if document.get("editor_sha256") != EDITOR_SHA256 or not document["libraries"]:
             return None
-        with archive.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_HASH:
-                raise ValueError("compiler catalog archive changed")
-            with zipfile.ZipFile(stream) as z:
-                catalog = json.loads(z.read(f"GalaxyScriptCompiler-{REVISION}/libraries/blizzard/98370/catalog.json"))
-        if catalog["build"] != CATALOG_BUILD:
+        proofs = (core / PACKAGE / "bindings.sha256").read_text("ascii").splitlines()
+        signatures = set(proofs)
+        if any(binding_key(k, v) not in signatures for k, v in document["libraries"].items()):
             return None
-        signatures = {(name.lower().split("/base.sc2data/")[-1], item["sha256"])
-                      for name, item in catalog["files"].items() if "sha256" in item}
-        if not document["libraries"] or any((k, v) not in signatures for k, v in document["libraries"].items()):
-            return None
-        return cls(document, catalog["build"])
+        return cls(document, CATALOG_BUILD)
 
     def __init__(self, document, build):
         self.hashes = document["hashes"]
@@ -167,7 +168,7 @@ def _compile_with_locations(config, entry, files):
     return result, sites
 
 
-def compile_request(root, request, archive):
+def compile_request(root, request):
     verify(root)
     sys.path.insert(0, str(root))
     from galaxy_script_compiler.compiler import GalaxyCompiler
@@ -193,7 +194,7 @@ def compile_request(root, request, archive):
         # Standalone AI companions do not participate in the main translation unit.
         document = dict(document, libraries={k: v for k, v in document["libraries"].items()
                                             if k in reachable})
-    libraries = BoundLibraries.bind(document, archive) if document else None
+    libraries = BoundLibraries.bind(document, root) if document else None
     if libraries and _large_unit(request):
         # The pinned worker processes one request. These are intermediate
         # record budgets, independent of the engine's 0x800000 image limit.
@@ -238,13 +239,13 @@ def compile_request(root, request, archive):
                 context=document["context"] if document else None, catalog_bound=libraries is not None)
 
 
-def analyze(runtime, request, *, recover=False):
-    """One bounded retry from the verified local archive, never a network fetch."""
+def analyze(workspace, request, *, recover=False):
+    """One bounded retry from local Git HEAD, without changing the checkout."""
     attempts = []
     for retry in range(2 if recover else 1):
         try:
             proc = subprocess.run([sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
-                                   str(runtime), "restore" if retry else "check"],
+                                   str(workspace), "restore" if retry else "check"],
                                   input=json.dumps(request, ensure_ascii=False).encode(),
                                   capture_output=True, timeout=360 if _large_unit(request) else 120)
             if proc.returncode:
@@ -267,13 +268,13 @@ def analyze(runtime, request, *, recover=False):
 
 
 if __name__ == "__main__":
-    runtime = Path(sys.argv[1])
+    workspace = Path(sys.argv[1]).resolve()
     request = json.load(sys.stdin.buffer)
-    archive = runtime / (NAME + '.zip')
     if sys.argv[2] == "restore":
-        with tempfile.TemporaryDirectory(dir=runtime) as tmp:
-            unpack(archive, Path(tmp))
-            report = compile_request(Path(tmp), request, archive)
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp).resolve()
+            restore(workspace, candidate)
+            report = compile_request(candidate, request)
     else:
-        report = compile_request(runtime / NAME, request, archive)
+        report = compile_request(workspace / CORE, request)
     sys.stdout.buffer.write(json.dumps(report, ensure_ascii=False).encode())

@@ -17,13 +17,13 @@
 
 ## 环境恢复
 
-Windows x64 使用 Python 3.12。按[SC2Compiler 来源](integrations/sc2-compiler/UPSTREAM.md)下载固定源码 ZIP，运行 `python tools/sc2-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。全新安装需要可访问的包源。
+Windows x64 使用 Python 3.12。首次安装 Python 依赖需要可访问的包源或离线轮包。SC2Compiler 由本智能体维护，吸收了 [GalaxyScriptCompiler 的部分源码](integrations/sc2-compiler/UPSTREAM.md)，并结合本地项目依赖解析、GUI 诊断映射和图谱分析。核心随仓库提供，克隆和迁移无需额外下载编译器。
 
-使用 `python tools/sc2.py compiler --ui-language zh-CN` 只读检查 SC2Compiler，环境报告见 `checks.sc2compiler`。升级时运行 `env --repair` 或常规 `start`，自动校验并复用旧版 ZIP，原件保留。也可直接用 `python tools/sc2.py env --repair --compiler-archive "<本地 ZIP 路径>" --ui-language zh-CN` 一次恢复。自动启动时可设置 `SC2_AGENT_COMPILER_ARCHIVE`。相对路径从工作区根目录解析。迁移时携带原始 ZIP，工具不会联网下载编译器。自检同时核验 ZIP 和核心文件，修复时将损坏项保留在 `.runtime/recovery/`。
+运行 `python tools/sc2.py compiler --ui-language zh-CN` 只读检查核心，环境报告见 `checks.sc2compiler`。迁移时保留 `integrations/sc2-compiler/`。若核心缺失或摘要不符，可运行 `python tools/sc2.py compiler --repair --ui-language zh-CN` 从本地 Git HEAD 恢复。修复前验证候选文件，将原目录备份到 `.runtime/recovery/`，复验失败时回滚。没有 Git 历史的完整副本可以直接运行，损坏时需从相同版本的完整副本补回核心。旧的编译器缓存不会被读取或删除。
 
 先运行 `python tools/sc2.py env --json --ui-language zh-CN` 检查，再用 `python tools/sc2.py env --repair --ui-language zh-CN` 恢复。解释器未被发现时可指定 `--python`。系统 Python 缺少 lxml 时可直接用 `integrations/sc2-editor-mcp/.venv/Scripts/python.exe` 运行验证工具。
 
-常规 `python tools/sc2.py start --ui-language zh-CN` 和 `graph prepare` 默认检查、按需安装锁定依赖并从本地 ZIP 恢复编译器。轻量路由、`--route-only` 和普通查询不会自动安装。设置 `SC2_AGENT_AUTO_REPAIR=0` 可关闭自动恢复。离线时使用 `--offline --wheelhouse <目录>`，或设置 `SC2_AGENT_OFFLINE=1` 及 `SC2_AGENT_WHEELHOUSE`。准备全部锁定的 Windows x64 Python 3.12 轮包和固定版本的编译器 ZIP。环境工具只使用本机已有的解释器和包管理器。
+常规 `python tools/sc2.py start --ui-language zh-CN` 和 `graph prepare` 默认检查、按需安装锁定依赖并从本地 Git 恢复编译器。轻量路由、`--route-only` 和普通查询不会自动安装。设置 `SC2_AGENT_AUTO_REPAIR=0` 可关闭自动恢复。离线时使用 `--offline --wheelhouse <目录>`，或设置 `SC2_AGENT_OFFLINE=1` 及 `SC2_AGENT_WHEELHOUSE`。准备全部锁定的 Windows x64 Python 3.12 轮包。环境工具只使用本机已有的解释器和包管理器。
 
 已配置项目会按本机游戏构建查找官方缓存。未选项目时可加 `--target "<主模组目录>" --mods-dir "<Mods目录>"`。自检验证已有缓存，修复仅在目标缓存目录缺失时从本机 CASC 生成，保存在工作区旁的 `<工作区名>-data/reference/casc/`。发现已有缓存损坏时保留现场并报告。
 

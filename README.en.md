@@ -71,7 +71,7 @@ Offline generation supports `catalogentry` with a confirmed string mapping and `
 
 Ask: “Test this change in an independent copy of `<map-path>`, prefer skipping the Editor, and report scope and observed results.” See [offline testing](wiki/guides/offline-testing.en.md) for coverage, longer scenarios, background jobs and evidence.
 
-The offline checker is an independent static frontend, not the Blizzard compiler. Smoke success proves this script executed and the game advanced briefly; mission conditions, visuals and save compatibility need separate checks. The offline route can reach `packaged runtime passed` without granting `Editor accepted`.
+StarCraftIIAgent maintains SC2Compiler, combining [selected GalaxyScriptCompiler sources](integrations/sc2-compiler/UPSTREAM.md) with project dependency resolution, GUI diagnostics and SC2Graph symbol analysis. The repository includes the core. Static checks do not establish native editor acceptance. Smoke success proves this script executed and the game advanced briefly; mission conditions, visuals and save compatibility need separate checks. The offline route can reach `packaged runtime passed` without granting `Editor accepted`.
 
 ## Capabilities
 
@@ -203,4 +203,4 @@ Never open Blizzard maps with a project mod active as an external override. Add 
 - `os error 206` or replacement failures: narrow operations using the [recovery guide](wiki/implementation/agent-context-efficiency.md), preserve encoding/line endings and run relevant checks.
 - Runtime problems: provide the actual map/mod, reproduction steps, Editor version, logs and screenshots; follow the [runtime diagnosis guide](wiki/implementation/runtime-diagnostics.en.md).
 
-<!-- translation-source: README.md; sha256: 91caafe9f813046dc861b143f946b828c6e1d80ce087170ba50b6c7908a02998 -->
+<!-- translation-source: README.md; sha256: 183965d9c8981d51c4dd739f0adfc34a96389be7e918656c357573366b48273b -->

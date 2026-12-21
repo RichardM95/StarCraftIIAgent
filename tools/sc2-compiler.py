@@ -1,5 +1,4 @@
-"""Install or check SC2Compiler using a pinned local ZIP."""
-from pathlib import Path
+"""Check the bundled SC2Compiler core or recover it from local Git."""
 import sc2_environment as env
 
 from sc2_i18n import UIArgumentParser
@@ -7,17 +6,15 @@ from sc2_i18n import UIArgumentParser
 
 def main():
     parser = UIArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, help="Local source ZIP from the pinned GitHub revision")
+    parser.add_argument("--repair", action="store_true", help="Recover SC2Compiler from local Git HEAD")
     args = parser.parse_args()
-    args.repair = bool(args.archive)
-    args.compiler_archive = args.archive
     try:
         if args.repair:
             with env.process_lock(env.local(env.STATE / "environment.lock"), timeout=120):
                 result = env.sc2_compiler(args)
         else:
             result = env.sc2_compiler(args)
-        print(result["compiler"], result["revision"], result["archive"])
+        print(result["compiler"], result["revision"], result["source"])
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 

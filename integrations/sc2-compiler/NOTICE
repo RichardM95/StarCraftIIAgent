@@ -1,0 +1,22 @@
+GalaxyScriptCompiler
+Copyright 2026 NstzJC
+
+GalaxyScriptCompiler's original code and documentation are licensed under
+the Apache License, Version 2.0. See LICENSE.
+
+Blizzard materials (LicenseRef-Blizzard)
+
+Blizzard Entertainment, Inc. retains all rights, including copyright, in
+the bundled StarCraft II Galaxy libraries, scripts, trigger definitions
+and localized text originating from Blizzard. The Apache License does
+not apply to these materials. This project grants no rights to them.
+
+Source tree: libraries/blizzard/98370/
+Installed package: galaxy_script_compiler/_blizzard_98370/
+See catalog.json in that directory for the origins of individual files.
+
+GalaxyScriptCompiler 的原创代码和文档采用 Apache 许可证 2.0 版，详见 LICENSE。
+随附的《星际争霸Ⅱ》官方 Galaxy 库、脚本、触发器定义和本地化文本的著作权
+及其他权利均归暴雪娱乐（Blizzard Entertainment, Inc.）所有。Apache 许可证
+不适用于这些资料，本项目不授予其使用或再分发权。文件来源见上述目录中的
+catalog.json。

@@ -130,7 +130,7 @@ def check_files(files, entry, source_map=None, declarations=(), *, symbols=False
         document = document_evidence(*context)
         document["hashes"] = {k: inputs[k] for k in actual}
         request["document"] = document
-    report = compiler.analyze(workspace / ".runtime", request, recover=recover)
+    report = compiler.analyze(workspace, request, recover=recover)
     if report.get("status") == "unavailable":
         raise SC2Error("sc2_compiler_unavailable", "SC2Compiler unavailable", attempts=report["recovery"])
     rows = report.pop("rows", [])

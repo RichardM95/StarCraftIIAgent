@@ -10,7 +10,7 @@
 
 CLI、MCP、打包和图谱共用固定版本的 Python SC2Compiler。用 `sc2_galaxy_check` 的 `build_id` 检查当前 GUI 构建，或用 `entry` 检查指定源码。编译器沿当前入口检查循环 include，共享依赖只访问一次。图谱用同一词法器记录定义、调用、读取、写入和读写，按文件及局部作用域绑定，并保留 GUI 行号映射。图谱缓存随编译器和绑定器指纹更新。
 
-按[来源与固定版本](../../integrations/sc2-compiler/UPSTREAM.md)准备本地源码 ZIP，运行 `python tools/sc2-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。省略 `--archive` 可校验已安装核心。原始包与解出的 Python 文件只放在本机 `.runtime`。更换版本后重启常驻服务并重新生成构建。
+SC2Compiler 选择性吸收[上游部分编译模块](../../integrations/sc2-compiler/UPSTREAM.md)，由智能体提供项目依赖、GUI 位置映射和验证决策。核心随仓库提供，使用 `python tools/sc2.py compiler --ui-language zh-CN` 检查，缺失或损坏时加 `--repair` 从本地 Git 恢复。仅匹配编辑器版本及全部有效脚本摘要时绑定官方布局。更换版本后重启常驻服务并重新生成构建。
 
 检查结果的 `validation.rules` 分别给出函数链接、跳转偏移和字节码容量的 `passed`、`failed` 或 `incomplete`。覆盖报告中对应字段为 `validation.galaxy.rules`。检查 `compiler.gaps` 和 `compiler.diagnostics`，区分依赖未齐和已定位的错误。仅在本机编辑器哈希及加载脚本与固定目录匹配时使用文档布局模型。其他情况单列脚本估算。引擎签名取自编译器，GUI 辅助原生声明不写入打包入口。
 

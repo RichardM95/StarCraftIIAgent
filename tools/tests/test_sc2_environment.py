@@ -101,57 +101,35 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(args.wheelhouse, "wheels")
 
     def test_local_compiler_recovery(self):
-        import hashlib
-        import zipfile
-        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] /
-                                             "integrations/sc2-editor-mcp/src"), *sys.path]):
+        import shutil
+        import subprocess
+        workspace = Path(__file__).resolve().parents[2]
+        with patch.object(sys, "path", [str(workspace / "integrations/sc2-editor-mcp/src"), *sys.path]):
             from sc2_mcp import sc2_compiler_adapter as compiler
 
-        source = self.root / "迁移 package.zip"
-        name = compiler.PACKAGE + "/__init__.py"
-        with zipfile.ZipFile(source, "w") as archive:
-            archive.writestr(f"GalaxyScriptCompiler-{compiler.REVISION}/{name}", b"")
-        archive_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-        digest = hashlib.sha256(name.encode() + bytes(1) + hashlib.sha256(b"").digest()).hexdigest()
-        core = env.STATE / compiler.NAME
-        cache = core.with_suffix(".zip")
+        core = self.root / compiler.CORE
+        shutil.copytree(workspace / compiler.CORE, core)
+        shutil.copyfile((workspace / compiler.CORE).parent / ".gitattributes", core.parent / ".gitattributes")
         check = env.options().parse_args([])
         repair = env.options().parse_args(["--repair", "--offline"])
-        with patch.multiple(compiler, ARCHIVE_HASH=archive_hash, CORE_HASH=digest), patch.dict(
-                os.environ, SC2_AGENT_COMPILER_ARCHIVE=source.name):
-            with self.assertRaisesRegex(ValueError, "compiler-archive"):
-                env.sc2_compiler(check)
-            self.assertFalse(env.STATE.exists())
-            legacy = env.STATE / compiler.LEGACY_ARCHIVE
-            env.STATE.mkdir()
-            legacy.write_bytes(source.read_bytes())
-            with patch.dict(os.environ, SC2_AGENT_COMPILER_ARCHIVE=""):
-                with self.assertRaisesRegex(ValueError, "compiler-archive"):
-                    env.sc2_compiler(check)
-                self.assertFalse(cache.exists())
-                expected = env.sc2_compiler(repair)
-            self.assertEqual(expected["compiler"], "SC2Compiler")
-            self.assertEqual(expected["archive"], cache.relative_to(self.root).as_posix())
-            self.assertEqual(legacy.read_bytes(), source.read_bytes())
-            self.assertEqual(cache.read_bytes(), legacy.read_bytes())
-            self.assertEqual(env.sc2_compiler(check), expected)
-            (core / name).write_bytes(b"broken")
-            cache.write_bytes(b"corrupt")
-            with self.assertRaisesRegex(ValueError, "digest"):
-                env.sc2_compiler(check)
-            bad = self.root / "bad.zip"
-            bad.write_bytes(b"wrong")
-            with self.assertRaisesRegex(ValueError, "digest"):
-                env.sc2_compiler(env.options().parse_args(["--repair", "--compiler-archive", bad.name]))
-            self.assertEqual(cache.read_bytes(), b"corrupt")
-            self.assertEqual((core / name).read_bytes(), b"broken")
-            self.assertEqual(env.sc2_compiler(repair), expected)
-            self.assertEqual((core / name).read_bytes(), b"")
-            self.assertTrue(any(p.read_bytes() == b"corrupt" for p in
-                                (env.STATE / "recovery").glob("*/" + cache.name)))
-            source.unlink()
-            (core / compiler.PACKAGE / "__pycache__").mkdir()
-            with self.assertRaisesRegex(ValueError, "unexpected"):
-                env.sc2_compiler(check)
-            self.assertEqual(env.sc2_compiler(repair), expected)
-            self.assertEqual(env.sc2_compiler(check), expected)
+        expected = env.sc2_compiler(check)
+        self.assertEqual(expected["source"], compiler.CORE.as_posix())
+        self.assertFalse(env.STATE.exists())
+        git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=Test", "-c",
+               "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
+        for args in (["init", "-q"], ["add", "integrations"], ["commit", "-qm", "fixture"]):
+            subprocess.run([*git, *args], cwd=self.root, check=True, env=dict(os.environ))
+        source = core / compiler.PACKAGE / "compiler.py"
+        original = source.read_bytes()
+        source.write_bytes(b"local modification")
+        with self.assertRaisesRegex(ValueError, "modified"):
+            env.sc2_compiler(check)
+        self.assertEqual(source.read_bytes(), b"local modification")
+        self.assertEqual(env.sc2_compiler(repair), expected)
+        self.assertEqual(source.read_bytes(), original)
+        backup = list((env.STATE / "recovery").glob("*/core/*/compiler.py"))
+        self.assertEqual([p.read_bytes() for p in backup], [b"local modification"])
+        source.unlink()
+        self.assertEqual(env.sc2_compiler(repair), expected)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(env.sc2_compiler(check), expected)
