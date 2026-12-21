@@ -17,9 +17,9 @@
 
 ## 环境恢复
 
-Windows x64 使用 Python 3.12。按[编译器来源](integrations/galaxy-script-compiler/UPSTREAM.md)下载固定源码 ZIP，运行 `python tools/sc2-galaxy-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。全新安装需要可访问的包源。
+Windows x64 使用 Python 3.12。按[SC2Compiler 来源](integrations/sc2-compiler/UPSTREAM.md)下载固定源码 ZIP，运行 `python tools/sc2-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。全新安装需要可访问的包源。
 
-也可直接用 `python tools/sc2.py env --repair --compiler-archive "<本地 ZIP 路径>" --ui-language zh-CN` 一次恢复。自动启动时可设置 `SC2_AGENT_COMPILER_ARCHIVE`。相对路径从工作区根目录解析。迁移时携带原始 ZIP，工具不会联网下载编译器。自检同时核验 ZIP 和核心文件，修复时将损坏项保留在 `.runtime/recovery/`。
+使用 `python tools/sc2.py compiler --ui-language zh-CN` 只读检查 SC2Compiler，环境报告见 `checks.sc2compiler`。升级时运行 `env --repair` 或常规 `start`，自动校验并复用旧版 ZIP，原件保留。也可直接用 `python tools/sc2.py env --repair --compiler-archive "<本地 ZIP 路径>" --ui-language zh-CN` 一次恢复。自动启动时可设置 `SC2_AGENT_COMPILER_ARCHIVE`。相对路径从工作区根目录解析。迁移时携带原始 ZIP，工具不会联网下载编译器。自检同时核验 ZIP 和核心文件，修复时将损坏项保留在 `.runtime/recovery/`。
 
 先运行 `python tools/sc2.py env --json --ui-language zh-CN` 检查，再用 `python tools/sc2.py env --repair --ui-language zh-CN` 恢复。解释器未被发现时可指定 `--python`。系统 Python 缺少 lxml 时可直接用 `integrations/sc2-editor-mcp/.venv/Scripts/python.exe` 运行验证工具。
 

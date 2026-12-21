@@ -8,9 +8,9 @@
 
 ## Galaxy 统一检查
 
-CLI、MCP、打包和图谱共用固定版本的 Python GalaxyScriptCompiler。用 `sc2_galaxy_check` 的 `build_id` 检查当前 GUI 构建，或用 `entry` 检查指定源码。编译器沿当前入口检查循环 include，共享依赖只访问一次。图谱用同一词法器记录定义、调用、读取、写入和读写，按文件及局部作用域绑定，并保留 GUI 行号映射。图谱缓存随编译器和绑定器指纹更新。
+CLI、MCP、打包和图谱共用固定版本的 Python SC2Compiler。用 `sc2_galaxy_check` 的 `build_id` 检查当前 GUI 构建，或用 `entry` 检查指定源码。编译器沿当前入口检查循环 include，共享依赖只访问一次。图谱用同一词法器记录定义、调用、读取、写入和读写，按文件及局部作用域绑定，并保留 GUI 行号映射。图谱缓存随编译器和绑定器指纹更新。
 
-按[来源与固定版本](../../integrations/galaxy-script-compiler/UPSTREAM.md)准备本地源码 ZIP，运行 `python tools/sc2-galaxy-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。省略 `--archive` 可校验已安装核心。原始包与解出的 Python 文件只放在本机 `.runtime`。更换版本后重启常驻服务并重新生成构建。
+按[来源与固定版本](../../integrations/sc2-compiler/UPSTREAM.md)准备本地源码 ZIP，运行 `python tools/sc2-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。省略 `--archive` 可校验已安装核心。原始包与解出的 Python 文件只放在本机 `.runtime`。更换版本后重启常驻服务并重新生成构建。
 
 检查结果的 `validation.rules` 分别给出函数链接、跳转偏移和字节码容量的 `passed`、`failed` 或 `incomplete`。覆盖报告中对应字段为 `validation.galaxy.rules`。检查 `compiler.gaps` 和 `compiler.diagnostics`，区分依赖未齐和已定位的错误。仅在本机编辑器哈希及加载脚本与固定目录匹配时使用文档布局模型。其他情况单列脚本估算。引擎签名取自编译器，GUI 辅助原生声明不写入打包入口。
 
@@ -28,7 +28,7 @@ CLI、MCP、打包和图谱共用固定版本的 Python GalaxyScriptCompiler。�
 
 ### B98370 原生临界对照
 
-用独立图从 Triggers 引入可编辑的测试脚本，原生新建再撤销临时触发器，保存并核对入口和消息。所有填充均在未调用的函数中。对失败样本，保留编辑器错误，用对应成功样本的相同入口和失败样本的实际 include 内容复查。固定编译器版本见 [适配器](../../integrations/sc2-editor-mcp/src/sc2_mcp/galaxy_compiler_adapter.py)。
+用独立图从 Triggers 引入可编辑的测试脚本，原生新建再撤销临时触发器，保存并核对入口和消息。所有填充均在未调用的函数中。对失败样本，保留编辑器错误，用对应成功样本的相同入口和失败样本的实际 include 内容复查。固定编译器版本见 [适配器](../../integrations/sc2-editor-mcp/src/sc2_mcp/sc2_compiler_adapter.py)。
 
 | 检查 | 原生保存成功 | 原生拒绝 | 统一检查器 |
 |---|---:|---:|---|
@@ -50,7 +50,7 @@ CLI、MCP、打包和图谱共用固定版本的 Python GalaxyScriptCompiler。�
 | Swarm.SC2Mod | 404,859 | 32 个种族 AI 文件内容变化，增加 3,239 字节 |
 | SwarmStory.SC2Campaign | 407,905 | Swarm.SC2Campaign 覆盖 `TriggerLibs/Tactical/TactCampAI.galaxy`，增加 3,046 字节 |
 
-旧版先命中了 Core 和 Liberty 提供的脚本，导致 Swarm Story 的已加载路径集合相同，实际内容却有 33 项不同。修复后直接按有效脚本计算，无需库组指纹、补偿值或额外的容量拒绝区间。上述差值仅解释本组对照。旧报告的 `validation.capacity_calibration` 已停用，旧构建应重新生成。编辑器版本匹配、官方目录绑定、输入完整性和未完成时的受限测试规则仍然适用。参见[覆盖顺序和边界回归](../../integrations/sc2-editor-mcp/tests/test_galaxy_validation.py)。
+旧版先命中了 Core 和 Liberty 提供的脚本，导致 Swarm Story 的已加载路径集合相同，实际内容却有 33 项不同。修复后直接按有效脚本计算，无需库组指纹、补偿值或额外的容量拒绝区间。上述差值仅解释本组对照。旧报告的 `validation.capacity_calibration` 已停用，旧构建应重新生成。编辑器版本匹配、官方目录绑定、输入完整性和未完成时的受限测试规则仍然适用。参见[覆盖顺序和边界回归](../../integrations/sc2-editor-mcp/tests/test_sc2_compiler_validation.py)。
 
 ## 接口
 

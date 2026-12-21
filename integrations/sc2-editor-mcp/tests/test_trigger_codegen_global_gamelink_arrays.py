@@ -4,7 +4,7 @@ import pytest
 from sc2_mcp.errors import SC2Error
 from sc2_mcp.trigger_codegen import Generator
 from sc2_mcp.trigger_pipeline import target_for
-from sc2_mcp.galaxy_frontend import check_files
+from sc2_mcp.sc2_compiler import check_files
 from test_trigger_pipeline import gui_target
 
 LIB = 'A431EF10'

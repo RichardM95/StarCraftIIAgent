@@ -5,6 +5,8 @@ description: Choose and verify StarCraft II validation for an explicit component
 
 # SC2 Tools & Validation
 
+Check SC2Compiler with `python tools/sc2.py compiler --ui-language en`. For a missing or damaged installation, follow [workspace recovery](../../setup.en.md#environment-recovery) before retrying Galaxy validation.
+
 Preserve [restricted test evidence](../../wiki/guides/offline-testing.md) across retries and recovered sessions. A restricted package can provide observations only. Require a fresh validated package before recording full acceptance.
 
 Use `python tools/sc2.py rules --json` to discover checkers and required inputs, and run `check --rule ID` with the indicated inputs. Review results require interpretation and manual rules require external evidence. Language selection follows [AGENTS.md](../../AGENTS.md).

@@ -3,7 +3,7 @@ import hashlib
 import pytest
 from sc2_mcp.trigger_writer import plan_write
 from sc2_mcp.errors import SC2Error
-from sc2_mcp.galaxy_frontend import check_files
+from sc2_mcp.sc2_compiler import check_files
 from sc2_mcp.trigger_codegen import Generator
 from sc2_mcp.trigger_pipeline import target_for
 import os
@@ -548,7 +548,7 @@ void UnusedOfficialWrapper(unit u, string key, text tooltip) { UnitSetInfoButton
     assert not result['packaged_runtime_passed']
     # Recheck the same manifest with one promoted rule and no available
     # estimator. Only an isolated, explicitly partial artifact is permitted.
-    from sc2_mcp import galaxy_validation as validation
+    from sc2_mcp import sc2_compiler_validation as validation
     with monkeypatch.context() as policy:
         policy.setattr(validation, 'enforced_for', lambda document: {'capacity'})
         analyze = validation.compiler.analyze
@@ -666,10 +666,10 @@ def test_player_strings_and_unavailable_frontend(tmp_path,monkeypatch):
     with pytest.raises(SC2Error, match='different table'):
         plan_write(root,[{'type':'Category','id':'AA000001',
                           'strings':{'Button/Hotkey/ActivateStasisWard':'T'}}])
-    from sc2_mcp import galaxy_validation
-    monkeypatch.setattr(galaxy_validation, 'workspace', tmp_path)
+    from sc2_mcp import sc2_compiler_validation
+    monkeypatch.setattr(sc2_compiler_validation, 'workspace', tmp_path)
     with pytest.raises(SC2Error) as caught:check_files({'a.galaxy':'void F() {}'},'a.galaxy')
-    assert caught.value.code=='galaxy_frontend_unavailable'
+    assert caught.value.code=='sc2_compiler_unavailable'
 
 
 def test_saved_editor_event_shape(tmp_path):

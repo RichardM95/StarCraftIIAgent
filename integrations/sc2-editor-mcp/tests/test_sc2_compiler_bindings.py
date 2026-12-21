@@ -1,4 +1,4 @@
-from sc2_mcp.galaxy_validation import check_files
+from sc2_mcp.sc2_compiler import check_files
 
 
 def test_cycles_are_path_local_and_case_insensitive():

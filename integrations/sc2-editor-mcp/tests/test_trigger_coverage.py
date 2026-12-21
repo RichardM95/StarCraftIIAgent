@@ -66,7 +66,7 @@ def test_diagnostic_categories_and_readonly_compile(tmp_path, monkeypatch):
                 'trigger_native_signature': 'binding_evidence_missing',
                 'trigger_generation_unsupported': 'generation_unsupported',
                 'trigger_argument_missing': 'project_source_error',
-                'galaxy_frontend_unavailable': 'compile_environment_error'}
+                'sc2_compiler_unavailable': 'compile_environment_error'}
     for code, category in expected.items():
         assert classify_error({'code': code, 'message': ''}) == category
     root, mods = gui_target(tmp_path)

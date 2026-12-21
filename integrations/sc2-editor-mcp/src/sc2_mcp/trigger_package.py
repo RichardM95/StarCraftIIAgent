@@ -51,7 +51,7 @@ def _package(service, project_id, build_id, installation, product, record, root,
         raise SC2Error('offline_runtime_proof_required','generate with runtime_probe=true before packaging')
     if manifest.get('native_supplements') and not manifest.get('compile_only_files'):
         raise SC2Error('offline_legacy_native_context','regenerate: legacy build emits GUI-derived native declarations at runtime')
-    from .galaxy_validation import PASSED, RESTRICTED
+    from .sc2_compiler_validation import PASSED, RESTRICTED
     checked=_check_manifest(service, project_id, record, root, folder/'manifest.json',recover=True)
     validation=checked['validation']
     restricted=(checked['status']==RESTRICTED and validation['restricted']

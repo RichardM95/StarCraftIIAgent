@@ -1,15 +1,15 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 84a3ccca9fe72d8847c232c57c97d5f2bcd789d0d5da66628676a46b0a22b629 -->
+<!-- translation-source: setup.md; sha256: 59aea4e61d3bc72d093cdefdad1b4f7b21876bc769faf079fe18ad752af0c9bd -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
 ## Environment recovery
 
-Use Windows x64, Python 3.12. Obtain the [pinned source ZIP](integrations/galaxy-script-compiler/UPSTREAM.md) and run `python tools/sc2-galaxy-compiler.py --archive "<local ZIP>" --ui-language en`. The first install needs package sources.
+Use Windows x64, Python 3.12. Obtain the [pinned SC2Compiler source ZIP](integrations/sc2-compiler/UPSTREAM.md) and run `python tools/sc2-compiler.py --archive "<local ZIP>" --ui-language en`. The first install needs package sources.
 
-Alternatively, run `python tools/sc2.py env --repair --compiler-archive "<local ZIP>" --ui-language en` in one step. Set `SC2_AGENT_COMPILER_ARCHIVE` for automatic startup. Relative paths resolve from the workspace root. Bring the original ZIP when moving workspaces. The compiler is never downloaded automatically. Inspection verifies both the ZIP and core files. Repair preserves damaged items in `.runtime/recovery/`.
+Inspect SC2Compiler with `python tools/sc2.py compiler --ui-language en` or check `checks.sc2compiler` in the environment report. On upgrade, `env --repair` or normal `start` verifies and reuses the previous local ZIP while retaining the original. Alternatively, run `python tools/sc2.py env --repair --compiler-archive "<local ZIP>" --ui-language en` in one step. Set `SC2_AGENT_COMPILER_ARCHIVE` for automatic startup. Relative paths resolve from the workspace root. Bring the original ZIP when moving workspaces. The compiler is never downloaded automatically. Inspection verifies both the ZIP and core files. Repair preserves damaged items in `.runtime/recovery/`.
 
 Inspect with `python tools/sc2.py env --json --ui-language en` and restore with `python tools/sc2.py env --repair --ui-language en`. Override discovery with `--python`. If the host lacks lxml, run validation through `integrations/sc2-editor-mcp/.venv/Scripts/python.exe`.
 

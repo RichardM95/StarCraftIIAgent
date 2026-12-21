@@ -27,6 +27,7 @@ from sc2_route import RULES, RISKS, route as route_task
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 COMMANDS = {
+    "compiler": "sc2-compiler.py",
     "coverage": "sc2-trigger-coverage.py", "storage": "runtime-storage.py",
     "skill-check": "audit-skill-frontmatter.py", "translations": "audit-doc-translations.py",
     "trigger-ids": "repair_duplicate_trigger_ids.py",
