@@ -27,6 +27,53 @@ SPEC.loader.exec_module(QUERY)
 
 
 class CatalogFreshnessTests(unittest.TestCase):
+    def test_only_equivalent_edges_keep_the_previous_order(self):
+        from contextlib import closing
+        schema = ("CREATE TABLE edges(id INTEGER PRIMARY KEY, source TEXT, target TEXT, type TEXT,"
+                  " evidence TEXT, source_file TEXT, source_class TEXT)")
+        insert = "INSERT INTO edges VALUES (?, 'A', 'B', 'event', ?, 'unit.xml', 'local')"
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.sqlite"
+            with closing(sqlite3.connect(previous)) as old, old:
+                old.execute(schema)
+                old.executemany(insert, [(1, "Stop"), (3, "Start"), (4, "Start")])
+            for evidence, same in [(("Start", "Start", "Stop"), True),
+                                   (("Stop", "Start", "Stop"), False),
+                                   (("Start", "Stop"), False),
+                                   (("Start", "Changed", "Stop"), False)]:
+                with closing(sqlite3.connect(":memory:", uri=True)) as db, db:
+                    db.execute(schema)
+                    rows = list(enumerate(evidence, 1))
+                    db.executemany(insert, rows)
+                    self.assertEqual(QUERY.preserve_edge_order(db, previous), same)
+                    self.assertEqual(db.execute("SELECT id,evidence FROM edges ORDER BY id").fetchall(),
+                                     [(1, "Stop"), (3, "Start"), (4, "Start")] if same else rows)
+
+    def test_export_tree_and_parallel_localizations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            mods = [root / f"Test{i}.SC2Mod" for i in range(5)]
+            for mod in mods:
+                mod.mkdir()
+            exports = root / "DataEditorXML/SC2GameDataComponents"
+            nested = exports / "A/gAmEdAtA/sub/UnitData.XML"
+            nested.parent.mkdir(parents=True)
+            nested.touch()
+            (exports / "other.xml").touch()
+            (nested.parent / ".xml").touch()
+            self.assertEqual(catalog_xml_inputs(root, mods), [nested])
+            strings = mods[-1] / "enUS.SC2Data/LocalizedData/GameStrings.txt"
+            strings.parent.mkdir(parents=True)
+            strings.touch()
+            self.assertIn(strings, index_inputs(root, mods))
+            new = exports / "new/GameData/Effect.xml"
+            new.parent.mkdir(parents=True)
+            new.touch()
+            nested.unlink()
+            strings.unlink()
+            self.assertEqual(catalog_xml_inputs(root, mods), [new])
+            self.assertNotIn(strings, index_inputs(root, mods))
+
     def test_manifest_detects_added_and_removed_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

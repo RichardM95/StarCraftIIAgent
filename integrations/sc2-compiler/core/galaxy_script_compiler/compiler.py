@@ -1,5 +1,5 @@
 """
-Modified by StarCraftIIAgent: optional function syntax tree recording and replay.
+Modified by StarCraftIIAgent: optional function syntax replay, reduction dispatch and call conversion proofs.
 Standalone StarCraft II Galaxy Script compiler front-end:
 - LALR(1) parser state machine driven by tables.json
 - Contextual error diagnostics (all 105 compile-time error codes)
@@ -119,6 +119,16 @@ class GalaxyCompiler:
         from .backend import compile_unit
         self._check_limit()  # A reusable configuration may have changed.
         return compile_unit(self, filename, source)
+
+
+_PRIM_MAP = MappingProxyType({
+    17: "?", 18: "1", 19: "'", 20: "2", 21: "{", 22: "3", 23: "4", 24: "s",
+    26: "a", 27: "i", 28: "e", 29: "j", 30: "b", 31: "z", 32: "c", 33: "M",
+    34: "k", 35: "q", 36: "h", 37: "m", 38: "o", 39: "l", 40: "p", 41: "r",
+    42: "R", 43: "n", 44: "d", 45: "x", 46: "t", 47: "y", 48: "T", 49: "U",
+    50: "f", 51: "u", 52: "v", 53: "W", 54: "w", 55: "g", 64: "-",
+})
+_PASS_THROUGH = frozenset((12, 13, 14, 59, 60, 61, 62, 63, 122, 140, 146, 147, 163, 164, 165, 166, 187, 210, 211, 215, 251))
 
 
 class _Compilation:
@@ -1071,6 +1081,69 @@ class _Compilation:
         In C: `*v6` == `vs[-1]`, `*(v6 - k)` == `vs[-(k+1)]`, default `v31` == `vs[-n]` (or None if n==0).
         Returns (semantic_value, force_bison_error_recovery).
         """
+        if c in _PASS_THROUGH:
+            return vs[-1], False
+        if c in (221, 222):
+            # Global or local variable reference
+            sym = vs[-1]
+            if isinstance(sym, Symbol) and sym.gtype is not None:
+                value = sym.semantic_value()
+                integral = sym.gtype.kind == "any" or sym.gtype.strip_const().mangled in ("1", "'", "4")
+                obj = sym.gtype.kind == "const" and sym.has_const_object_slot()
+                is_ce = obj or sym.unresolved_constant or (value is not None and sym.gtype.is_const_compile_time_primitive())
+                expr = ExprNode(sym.gtype, is_lvalue=True, is_const_expr=is_ce, const_val=value,
+                                sym=sym, allows_array_dimension=integral, unresolved_constant=sym.unresolved_constant,
+                                object_slot=0 if obj else None)
+                if is_ce and not sym.unresolved_constant and self.current_func_sym:
+                    slot = self.symbols.emission_slot(sym)
+                    if slot is not None and slot != expr.evaluator_value():
+                        expr.parse_view = replace(expr)
+                        if obj:
+                            expr.object_slot = slot
+                        else:
+                            expr.const_val = slot
+                return expr, False
+            return ExprNode(self.ts.prim("4"), is_lvalue=True), False
+
+        if c == 223:
+            return ExprNode(self.ts.prim("4"), is_const_expr=True, const_val=int(vs[-1]), literal=True), False
+        if c == 224:
+            return ExprNode(self.ts.prim("'"), is_const_expr=True, const_val=int(vs[-1]),
+                            value_layout=emission.IMMEDIATE), False
+        if c == 225:
+            return ExprNode(self.ts.prim("3"), is_const_expr=True, const_val=int(vs[-1]),
+                            allows_array_dimension=False, value_layout=emission.IMMEDIATE), False
+        if c == 226:
+            return ExprNode(self.ts.prim("?"), is_const_expr=True, const_val=1, allows_array_dimension=False, literal=True), False
+        if c == 227:
+            return ExprNode(self.ts.prim("?"), is_const_expr=True, const_val=0, allows_array_dimension=False, literal=True), False
+        if c == 228:
+            return ExprNode(self.ts.prim("."), is_const_expr=True, const_val=0), False
+        if c == 229:
+            # 0xACCC4C and 0xACCC87 allocate a link record, then the payload
+            # and terminator. This runs before optimization, even in dead code.
+            token = vs[-1]
+            if isinstance(token, Token) and token.kind == TOK_STRING_LIT:
+                offset = None
+                if self._reserve_global(8, literal=token):
+                    # AC7AD0 returns the start of the second allocation.
+                    start = self.global_storage_bytes
+                    if self._reserve_global(token.string_bytes + 1, literal=token):
+                        offset = start
+                nonempty = bool(token.value) and not token.value.startswith("\0")
+                return ExprNode(self.ts.prim("s"), is_const_expr=True, string_nonempty=nonempty,
+                                string_value=token.value, string_offset=offset), False
+            return ExprNode(self.ts.prim("s"), is_const_expr=True), False
+        if c == 230:
+            # Function name expression (callee or funcref value)
+            sym = vs[-1]
+            if isinstance(sym, Symbol) and sym.gtype is not None:
+                if sym.kind == TOK_USER_FUNC and not sym.is_external and not sym.has_body:
+                    self._references.use(len(vs) - 1, sym, self.lexer.current_loc())
+                return ExprNode(sym.gtype, is_lvalue=False, sym=sym), False
+            return ExprNode(self.ts.prim("4")), False
+
+        # ---- Binary arithmetic / bitwise / shift / comparison / logical (cases 231..248) ----
         v31: object = vs[-n] if n > 0 else None
 
         # Helper to safely extract GType / ExprNode
@@ -1118,10 +1191,6 @@ class _Compilation:
             reset_err()
             return v31, False
 
-        # Pass-through rules (cases 12,13,14,59..63,122,140,146,147,163..166,187,210,211,215,251)
-        if c in (12, 13, 14, 59, 60, 61, 62, 63, 122, 140, 146, 147, 163, 164, 165, 166, 187, 210, 211, 215, 251):
-            return vs[-1], False
-
         # ---- Array type: type '[' expr ']' (case 15) ----
         if c == 15:
             dim = expressions.array_dimension(as_expr(vs[-2]), self._report_code)
@@ -1134,13 +1203,6 @@ class _Compilation:
             return self.ts.make_const(as_type(vs[-1])), False
 
         # ---- Primitive & handle type keywords (cases 17..55, 64) ----
-        _PRIM_MAP = {
-            17: "?", 18: "1", 19: "'", 20: "2", 21: "{", 22: "3", 23: "4", 24: "s",
-            26: "a", 27: "i", 28: "e", 29: "j", 30: "b", 31: "z", 32: "c", 33: "M",
-            34: "k", 35: "q", 36: "h", 37: "m", 38: "o", 39: "l", 40: "p", 41: "r",
-            42: "R", 43: "n", 44: "d", 45: "x", 46: "t", 47: "y", 48: "T", 49: "U",
-            50: "f", 51: "u", 52: "v", 53: "W", 54: "w", 55: "g", 64: "-",
-        }
         if c in _PRIM_MAP:
             return self.ts.prim(_PRIM_MAP[c]), False
 
@@ -1722,7 +1784,8 @@ class _Compilation:
                     "e_paramCountMismatch",
                     detail=f"{cname}: expected {len(expected_params)} arg(s), got {len(args)}",
                 )
-            else:
+            elif not (args and getattr(self, "_call_proof", None) and
+                      self._call_proof(self.current_func_sym, fn_t, args)):
                 for idx, (arg, ptype) in enumerate(zip(args, expected_params)):
                     if arg.gtype.mangled != ptype.mangled:
                         ok, _ = self.ts.check_assign_convert(arg.gtype, ptype)
@@ -1977,67 +2040,6 @@ class _Compilation:
         if 217 <= c <= 220:
             return expressions.unary(c, as_expr(vs[-1]), self._report_code), False
 
-        if c in (221, 222):
-            # Global or local variable reference
-            sym = vs[-1]
-            if isinstance(sym, Symbol) and sym.gtype is not None:
-                value = sym.semantic_value()
-                integral = sym.gtype.kind == "any" or sym.gtype.strip_const().mangled in ("1", "'", "4")
-                obj = sym.gtype.kind == "const" and sym.has_const_object_slot()
-                is_ce = obj or sym.unresolved_constant or (value is not None and sym.gtype.is_const_compile_time_primitive())
-                expr = ExprNode(sym.gtype, is_lvalue=True, is_const_expr=is_ce, const_val=value,
-                                sym=sym, allows_array_dimension=integral, unresolved_constant=sym.unresolved_constant,
-                                object_slot=0 if obj else None)
-                if is_ce and not sym.unresolved_constant and self.current_func_sym:
-                    slot = self.symbols.emission_slot(sym)
-                    if slot is not None and slot != expr.evaluator_value():
-                        expr.parse_view = replace(expr)
-                        if obj:
-                            expr.object_slot = slot
-                        else:
-                            expr.const_val = slot
-                return expr, False
-            return ExprNode(self.ts.prim("4"), is_lvalue=True), False
-
-        if c == 223:
-            return ExprNode(self.ts.prim("4"), is_const_expr=True, const_val=int(vs[-1]), literal=True), False
-        if c == 224:
-            return ExprNode(self.ts.prim("'"), is_const_expr=True, const_val=int(vs[-1]),
-                            value_layout=emission.IMMEDIATE), False
-        if c == 225:
-            return ExprNode(self.ts.prim("3"), is_const_expr=True, const_val=int(vs[-1]),
-                            allows_array_dimension=False, value_layout=emission.IMMEDIATE), False
-        if c == 226:
-            return ExprNode(self.ts.prim("?"), is_const_expr=True, const_val=1, allows_array_dimension=False, literal=True), False
-        if c == 227:
-            return ExprNode(self.ts.prim("?"), is_const_expr=True, const_val=0, allows_array_dimension=False, literal=True), False
-        if c == 228:
-            return ExprNode(self.ts.prim("."), is_const_expr=True, const_val=0), False
-        if c == 229:
-            # 0xACCC4C and 0xACCC87 allocate a link record, then the payload
-            # and terminator. This runs before optimization, even in dead code.
-            token = vs[-1]
-            if isinstance(token, Token) and token.kind == TOK_STRING_LIT:
-                offset = None
-                if self._reserve_global(8, literal=token):
-                    # AC7AD0 returns the start of the second allocation.
-                    start = self.global_storage_bytes
-                    if self._reserve_global(token.string_bytes + 1, literal=token):
-                        offset = start
-                nonempty = bool(token.value) and not token.value.startswith("\0")
-                return ExprNode(self.ts.prim("s"), is_const_expr=True, string_nonempty=nonempty,
-                                string_value=token.value, string_offset=offset), False
-            return ExprNode(self.ts.prim("s"), is_const_expr=True), False
-        if c == 230:
-            # Function name expression (callee or funcref value)
-            sym = vs[-1]
-            if isinstance(sym, Symbol) and sym.gtype is not None:
-                if sym.kind == TOK_USER_FUNC and not sym.is_external and not sym.has_body:
-                    self._references.use(len(vs) - 1, sym, self.lexer.current_loc())
-                return ExprNode(sym.gtype, is_lvalue=False, sym=sym), False
-            return ExprNode(self.ts.prim("4")), False
-
-        # ---- Binary arithmetic / bitwise / shift / comparison / logical (cases 231..248) ----
         if 231 <= c <= 248:
             return expressions.binary(c, as_expr(vs[-3]), as_expr(vs[-1]), self.ts,
                                       self._report_code, self.max_errors), False

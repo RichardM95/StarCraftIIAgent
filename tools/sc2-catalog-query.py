@@ -409,24 +409,25 @@ class SqliteCatalogStore(CatalogStore):
         }
 
     def stats(self) -> tuple[int, int, Counter, Counter, Counter]:
-        nodes = self.conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
         edges = self.conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
-        kinds = Counter(dict(self.conn.execute("SELECT kind, COUNT(*) FROM nodes GROUP BY kind").fetchall()))
-        families = Counter(
-            dict(
-                self.conn.execute(
-                    "SELECT catalog_family, COUNT(*) FROM nodes WHERE kind = 'catalog_object' GROUP BY catalog_family"
-                ).fetchall()
-            )
-        )
-        sources = Counter()
-        # Preserve first-seen order on tied counts while parsing each source
-        # combination just once, rather than decoding JSON for every node.
-        for row in self.conn.execute("SELECT source_classes, count(*) AS amount FROM nodes "
-                                     "GROUP BY source_classes ORDER BY min(rowid)"):
-            for source in json.loads(row["source_classes"] or "[]"):
-                sources[source] += row["amount"]
-        return nodes, edges, kinds, families, sources
+        # One table scan instead of three independent GROUP BY sorts. Count
+        # metadata combinations, retaining the first occurrence of each source.
+        cursor = self.conn.cursor()
+        cursor.row_factory = None
+        groups = Counter(cursor.execute("SELECT source_classes, kind, catalog_family FROM nodes ORDER BY rowid"))
+        kinds, families, sources = Counter(), Counter(), Counter()
+        for (raw, kind, family), count in groups.items():
+            kinds[kind] += count
+            if kind == "catalog_object":
+                families[family] += count
+            for source in json.loads(raw or "[]"):
+                sources[source] += count
+
+        def ordered(counts):
+            # Preserve SQLite GROUP BY tie order (NULL before text).
+            return Counter(dict(sorted(counts.items(), key=lambda item: (item[0] is not None, item[0]))))
+
+        return sum(kinds.values()), edges, ordered(kinds), ordered(families), sources
 
     def get_node(self, node_id: str) -> dict | None:
         row = self.conn.execute("SELECT data FROM nodes WHERE id = ?", (node_id,)).fetchone()

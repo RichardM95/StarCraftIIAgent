@@ -238,6 +238,7 @@ def test_function_proofs_restart_corrupt_and_change_types(tmp_path, monkeypatch)
     second, result = run('void h() { int i; i = 2; }')
     assert result['verified'] and second['disk_restored'] and second['reused'] >= 2
     assert second['frontend']['reused_checks'] > 0
+    assert second['frontend']['reused_calls'] > 0
     assert second['syntax']['reused'] == 2
     assert second['syntax']['reused_nodes'] > 0
     bad, result = run('void h() { int i; i = false; }')
@@ -290,6 +291,7 @@ def test_persistent_gui_index_exact_edit_invalid_and_corrupt(tmp_path, monkeypat
     ok, stats = restart()
     assert ok and stats['gui_check'] == 'incremental'
     assert stats['references']['changed'] == 1
+    assert stats['references']['deferred']
     valid = slots[key]
     source.write_text(original.replace('Id="10000003"/>', 'Id="99999999"/>'))
     ok, stats = restart()
@@ -328,6 +330,13 @@ def test_function_tree_rebinds_identifiers_and_preserves_diagnostics(monkeypatch
         assert not compare(source.replace('p;', 'p + ;'))
         assert compare(source)
         assert worker.stats['syntax']['reused'] == 1
+        call = 'void take(int i) {} void use() { take(1); }'
+        assert compare(call)
+        assert compare('\n' + call)
+        assert worker.stats['frontend']['reused_calls'] == 1
+        assert not compare(call.replace('int i', 'bool i'))
+        assert not compare(call.replace('int i', 'int i, int j'))
+        assert compare(call)
     finally:
         worker.close()
 
@@ -385,8 +394,14 @@ def test_cross_task_fragment_promotion_rebase_and_invalidation(tmp_path, monkeyp
     assert resident(root, context, live)['complete']
     assert live.stats['xml_index'] == 'promoted'
     resumed = CoverageSession()
-    assert resident(root, context, resumed)['complete']
+    short = compact(resident(root, context, resumed, compact_output=True))
     assert resumed.stats['xml_index'] == 'restored'
+    assert resumed.stats['mappings_deferred']
+    assert isinstance(resumed.snapshot[4]['used_mappings'], index.DeferredMappings)
+    full = resident(root, context, resumed)
+    assert full['complete'] and compact(full) == short
+    assert isinstance(full['used_mappings'], list)
+    assert full == resident(root, context, CoverageSession())
 
     def compare(text, session):
         source.write_text(text)
@@ -457,3 +472,116 @@ def test_composite_type_proofs_recheck_dimensions_and_incomplete_types():
         arr.array_len = length
         assert not again(arr, ref)[0]
     assert calls == [2, 3, None]
+
+
+def test_projection_requires_single_neutral_edit_and_preserves_order(tmp_path):
+    from sc2_mcp import trigger_node_index as nodes, trigger_projection as projection
+    from sc2_triggers import Document
+    root, _ = gui_target(tmp_path)
+    path = root / 'Triggers'
+    raw = (b'<?xml version="1.0" encoding="utf-8"?>\n<TriggerData><Library Id="ABCD">'
+           b'<Root/>' + b' ' * (1 << 20) +
+           b'<Element Type="Trigger" Id="AAA"><InitOff/><Action Type="FunctionCall" Id="BBB"/></Element>\n'
+           b'<Element Type="FunctionCall" Id="BBB"><ScriptCode>abc</ScriptCode></Element>\n'
+           b'<Element Type="Param" Id="CCC"><Value>123</Value></Element></Library></TriggerData>')
+    doc = Document(path, raw)
+    nodes.index(doc)
+    for before, after in ((b'<InitOff/>', b''), (b'abc', b'def')):
+        image = projection.snapshot(doc, raw)
+        read = projection.reader(doc.sha256, doc._coverage_index, image)
+        raw = raw.replace(before, after)
+        doc = Document(path, raw, _parsed=read)
+        full = Document(path, raw)
+        nodes.index(full)
+        assert doc._coverage_index == full._coverage_index
+        assert list(projection.features(doc)) == list(projection.features(full))
+        assert list(doc.elements) == list(full.elements)
+        for key, node in full.elements.items():
+            assert nodes._shape(doc.elements[key]) == nodes._shape(node)
+    read = projection.reader(doc.sha256, doc._coverage_index, projection.snapshot(doc, raw))
+    for changed in (raw.replace(b'123', b'456'), raw.replace(b'BBB', b'ZZZ', 1),
+                    raw.replace(b'def', b'xyz').replace(b'123', b'456'),
+                    raw.replace(b'def', b'<![CDATA[xyz]]>')):
+        assert not hasattr(Document(path, changed, _parsed=read), '_local_change')
+    from xml.etree.ElementTree import ParseError
+    with pytest.raises(ParseError):
+        Document(path, raw.replace(b'def', b'<broken>'), _parsed=read)
+
+
+def test_protected_blocks_reuse_and_corruption(tmp_path):
+    pytest.importorskip('win32crypt')
+    pytest.importorskip('cryptography')
+    import sqlite3
+    from contextlib import closing
+    from sc2_mcp import sc2_compiler_cache as cache
+    key = b'k' * 32
+    data = cache._FRAME.join([x * 160000 for x in (b'a', b'b', b'c')])
+    changed = data.replace(b'b', b'd')
+    assert cache._disk(tmp_path, key, data, functions=True) == (3, 0)
+    assert cache._disk(tmp_path, key, changed, functions=True) == (1, 2)
+    assert cache._disk(tmp_path, key, functions=True) == changed
+    path = cache._path(tmp_path, key, functions=True).with_suffix('.sqlite3')
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute('SELECT COUNT(*) FROM blocks').fetchone() == (3,)
+        db.execute('UPDATE blocks SET payload=zeroblob(50) WHERE rowid=(SELECT min(rowid) FROM blocks)')
+    assert cache._disk(tmp_path, key, functions=True) is None
+    assert cache._disk(tmp_path, key, changed, functions=True) == (1, 2)
+    assert cache._disk(tmp_path, key, functions=True) == changed
+
+
+def test_lazy_function_directory_only_decodes_requested_groups():
+    import base64
+    from sc2_mcp.sc2_compiler_functions import FunctionCompiler
+
+    compiler = FunctionCompiler()
+    names = [('a.galaxy', f'f{i}', '4') for i in range(260)]
+    compiler.proofs = {name: {('test',): 'ok'} for name in names}
+    payload = compiler.export()
+    restored = FunctionCompiler()
+    restored.restore(payload)
+    assert restored.proofs.loaded == 0
+    assert restored.proofs.get(('missing',)) is None
+    assert restored.proofs.get(names[129]) == compiler.proofs[names[129]]
+    assert restored.proofs.get(names[130]) == compiler.proofs[names[130]]
+    assert restored.proofs.loaded == 1 and len(restored.proofs.groups) == 132
+    raw = base64.b64decode(payload)
+    with pytest.raises(ValueError):
+        restored.restore(base64.b64encode(raw[:-1]))
+    restored.restore(base64.b64encode(raw[:-1] + bytes([raw[-1] ^ 1])))
+    assert restored.proofs.get(names[259]) is None
+    assert restored.proofs.failed == 1
+    assert restored.proofs.get(names[1]) == compiler.proofs[names[1]]
+
+
+def test_reference_frame_survives_neutral_edit_and_reopens_for_validation():
+    from sc2_mcp import trigger_node_index as index
+    data = ({}, {('doc', ('lib', 'FunctionCall', 'id')): (('doc', 'param'),)}, ())
+    packed = index.pack_fragments(data)
+    deferred = index.unpack_fragments(packed, defer_calls=True)
+    assert deferred[1][0] == 1
+    assert index._call_table(deferred[1]) == data[1]
+    assert index.unpack_fragments(index.pack_fragments(deferred)) == data
+
+
+def test_target_inventory_checks_every_file_and_rejects_concurrent_change(tmp_path, monkeypatch):
+    import sc2_triggers as triggers
+    paths = [tmp_path / str(i) for i in range(12)]
+    for path in paths:
+        path.write_bytes(b'first')
+    before = triggers.inventory(paths)
+    assert list(triggers._target_inventory(paths).items()) == list(before.items())
+    stamp = paths[0].stat().st_mtime_ns
+    paths[0].write_bytes(b'other')
+    os.utime(paths[0], ns=(stamp, stamp))
+    assert triggers._target_inventory(paths) != before
+    digest = triggers.file_digest
+
+    def changed(path):
+        result = digest(path)
+        if path == paths[3]:
+            path.write_bytes(b'longer')
+        return result
+
+    monkeypatch.setattr(triggers, 'file_digest', changed)
+    with pytest.raises(ValueError, match='changed while loading'):
+        triggers._target_inventory(paths)

@@ -113,7 +113,10 @@ class Document:
                       if names is None else names)
         # Only the private read-only coverage worker shares parsed XML. Rebind
         # provenance and localized names on every load, even for unchanged XML.
-        if _parsed is not None and _parsed.sha256 == self.sha256:
+        if callable(_parsed):
+            if _parsed(self, raw):
+                return
+        elif _parsed is not None and _parsed.sha256 == self.sha256:
             self.root, self.elements = _parsed.root, _parsed.elements
             self.duplicates, self.libraries = _parsed.duplicates, _parsed.libraries
             self.standard = _parsed.standard
@@ -222,6 +225,29 @@ class _NativeHeader:
         return self.native
 
 
+def _target_inventory(paths):
+    """Hash every leaf on each pass. Archive readers stay on the owner thread."""
+    if len(paths) < 8 or any(type(p) is not type(Path()) or archive_of(p) for p in paths):
+        return inventory(paths)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def entry(path):
+        stat = path.stat()
+        key = path.resolve(strict=False).as_posix()
+        digest = file_digest(path)
+        after = path.stat()
+        if ((stat.st_size, stat.st_mtime_ns, stat.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino)
+                or path.resolve(strict=False).as_posix() != key or archive_of(path)):
+            raise ValueError(f"Target source changed while loading: {path}")
+        return key, dict(size=stat.st_size, mtime_ns=stat.st_mtime_ns, sha256=digest)
+
+    verify_archives()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        result = dict(pool.map(entry, paths))
+    verify_archives()
+    return result
+
+
 class Target:
     def __init__(self, path: Path, mods: Path, campaigns: Path | None, *, official_cache: Path | None = None,
                  allow_partial_official_cache=False, installation: Path | None = None,
@@ -296,7 +322,7 @@ class Target:
             self.input_candidates.update((Path(official["manifest"]), Path(official["identity"]["install"]) / ".build.info"))
             if official.get('engine') and official['engine'].get('path'):
                 self.input_candidates.add(Path(official['engine']['path']))
-        self.inputs = inventory(sorted(p for p in self.input_candidates if p.is_file()))
+        self.inputs = _target_inventory(sorted(p for p in self.input_candidates if p.is_file()))
         for path, digest in deferred.items():
             if self.inputs.get(path.as_posix(), {}).get('sha256') != digest:
                 raise ValueError(f"Target source changed while loading: {path}")
@@ -306,7 +332,7 @@ class Target:
 
     def refresh(self):
         verify_archives()
-        current = inventory(sorted(p for p in self.input_candidates if p.is_file()))
+        current = _target_inventory(sorted(p for p in self.input_candidates if p.is_file()))
         if current != self.inputs and "Target inputs changed; rerun the query" not in self.problems:
             self.problems.append("Target inputs changed; rerun the query")
 
@@ -360,7 +386,7 @@ def preset_alias(value_key: tuple, group_key: tuple, d: Document, resolve) -> bo
                for r in group.findall('Item'))
 
 
-def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list[str]:
+def validate_call(element: ET.Element, key: tuple, d: Document, resolve, *, _facts=None) -> list[str]:
     problems = []
     definition_refs = element.findall("FunctionDef")
     if not definition_refs:
@@ -368,22 +394,29 @@ def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list
     if len(definition_refs) != 1:
         return [f"FunctionCall has {len(definition_refs)} FunctionDef bindings in {d.path}"]
     definition_ref = definition_refs[0]
-    fd, definition = resolve(ref_key(definition_ref, key), d)
+    definition_key = ref_key(definition_ref, key)
+    fd, definition = resolve(definition_key, d)
     # Editor definitions may place annotations beside their formal parameters.
     # They remain references to validate, but are not callable argument slots.
-    expected = [ref_key(e, ref_key(definition_ref, key)) for e in definition.findall("Parameter")
+    expected = [ref_key(e, definition_key) for e in definition.findall("Parameter")
                 if e.get("Type") != "Comment"]
     actual = []
     for p in element.findall("Parameter"):
-        pd, param = resolve(ref_key(p, key), d)
+        parameter_key = ref_key(p, key)
+        pd, param = resolve(parameter_key, d)
         binding = param.find("ParameterDef")
         if binding is None:
             problems.append(f"Param {p.get('Id')} has no ParameterDef")
         else:
-            bound_key = ref_key(binding, ref_key(p, key))
+            bound_key = ref_key(binding, parameter_key)
             actual.append(bound_key)
             bd, bound = resolve(bound_key, pd)
-            declared = bound.find("ParameterType/Type")
+            fields = _facts.get(bound) if _facts is not None else None
+            if fields is None:
+                fields = bound.find("ParameterType/Type"), bound.find("ParameterType/TypeElement")
+                if _facts is not None:
+                    _facts[bound] = fields
+            declared, preset_type = fields
             literal = param.find("ValueType")
             expected_type = declared.get("Value") if declared is not None else None
             if literal is not None and literal.get("Type") == "difficulty" and param.find("ValueId") is None:
@@ -399,12 +432,17 @@ def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list
                 expected_game = bound.find("ParameterType/GameType")
                 if game_type is None or not game_type.get('Type') or (expected_game is not None and game_type.get("Type") != expected_game.get("Value")):
                     problems.append(f"Param {p.get('Id')} missing/mismatched ValueGameType")
-            preset_type = bound.find("ParameterType/TypeElement")
             preset_value = param.find("Preset")
             if preset_type is not None and preset_value is not None and preset_type.get("Type") == "Preset":
-                sd, group = resolve(ref_key(preset_type, bound_key), bd)
-                allowed_values = [ref_key(r, ref_key(preset_type, bound_key)) for r in group.findall("Item")]
-                value_key = ref_key(preset_value, ref_key(p, key))
+                group_key = ref_key(preset_type, bound_key)
+                sd, group = resolve(group_key, bd)
+                cache_key = group, group_key
+                allowed_values = _facts.get(cache_key) if _facts is not None else None
+                if allowed_values is None:
+                    allowed_values = frozenset(ref_key(r, group_key) for r in group.findall("Item"))
+                    if _facts is not None:
+                        _facts[cache_key] = allowed_values
+                value_key = ref_key(preset_value, parameter_key)
                 if value_key not in allowed_values and not preset_alias(value_key, ref_key(preset_type, bound_key), pd, resolve):
                     problems.append(f"Param {p.get('Id')} preset is not in its declared preset type")
             # Explicit values still required even when ParamDef has a Default.
@@ -412,7 +450,7 @@ def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list
                 problems.append(f"Param {p.get('Id')} has no value")
     # GUI calls bind by ParameterDef, not XML sibling order. Official maps
     # routinely serialize these references in a different order than the signature.
-    if Counter(expected) != Counter(actual):
+    if expected != actual and Counter(expected) != Counter(actual):
         # Repeated parameters are explicitly flagged by their definition.
         counts = []
         for k in expected:
@@ -423,7 +461,7 @@ def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list
         elif (any(k not in expected for k in actual) or any(k not in actual for k in expected)
               or any(not multiple and actual.count(k) != expected.count(k) for k, multiple in zip(expected, counts))):
             problems.append(f"variadic parameter ownership: expected {expected}, got {actual}")
-    allowed = [ref_key(e, ref_key(definition_ref, key)) for e in definition.findall("SubFunctionType")]
+    allowed = [ref_key(e, definition_key) for e in definition.findall("SubFunctionType")]
     for c in element.findall("FunctionCall"):
         cd, child = resolve(ref_key(c, key), d)
         if c.get('Type') == 'Comment':
@@ -450,6 +488,9 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
     active_calls, inactive_calls = set(), {}
     resource_count, libraries, external_libraries = 0, set(), set()
     start_paths = {d.path for d, _ in start}
+    from functools import partial
+    # Projection facts are scoped to this walk. Always resolve every edge.
+    check_call = partial(validate_call, _facts={})
     resolve = lru_cache(maxsize=4096)(resolve)
     while pending:
         d, key, chain, mode = pending.popleft()
@@ -466,8 +507,8 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
             if validate and mode != "default" and key[1] == "FunctionCall":
                 call_key = (str(owner.path), key)
                 problems = []
-                issues = (_call_cache.validate(validate_call, element, key, owner, resolve)
-                          if _call_cache else validate_call(element, key, owner, resolve))
+                issues = (_call_cache.validate(check_call, element, key, owner, resolve)
+                          if _call_cache else check_call(element, key, owner, resolve))
                 for problem in issues:
                     message = describe(chain) + ": " + problem
                     if (problem.startswith(("FunctionCall has ", "child "))

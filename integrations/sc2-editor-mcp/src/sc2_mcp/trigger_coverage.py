@@ -152,9 +152,9 @@ class CoverageGenerator(Generator):
             return _SKIPPED
 
 
-def resident(path, context, session):
+def resident(path, context, session, *, compact_output=False):
     from .trigger_pipeline import controlled_files, target_for
-    from .trigger_node_index import disk_key, load, save
+    from .trigger_node_index import disk_key, load, save, materialize
     capability = capability_fingerprint()
     disk = disk_key(path, capability)
     nodes = None
@@ -163,6 +163,9 @@ def resident(path, context, session):
         key = session.identity(target, capability, fingerprint(target.inputs))
         if not target.problems:
             controlled = controlled_files(target, skip_generated=True)
+            if (key == session.key and session.snapshot and not compact_output
+                    and not materialize(session.snapshot[4])):
+                session.key = session.snapshot = session.assembly = None
             if (key == session.key and session.snapshot and session.assembly
                     and list(controlled[1].items()) == session.snapshot[0]):
                 result = analyze(target, True, session=session, _inventory=controlled)
@@ -180,7 +183,7 @@ def resident(path, context, session):
                     previous.published = True
                     session.stats['xml_index'] = 'promoted'
                 return result
-            hit = load(disk, key, controlled[1])
+            hit = load(disk, key, controlled[1], compact=compact_output)
             if hit and hit[0] == 'exact':
                 details, assembly, session.functions = hit[1]
                 # Only supply assembly on the exact inventory path. Verify all
@@ -191,11 +194,20 @@ def resident(path, context, session):
                                     {'resource_inputs': {}}, details)
                 result = analyze(target, True, session=session, _inventory=controlled)
                 session.stats['xml_index'] = 'restored'
+                session.stats['mappings_deferred'] = compact_output
                 return result
             if hit:
                 nodes = hit[1]
-    target = target_for(path, generation_context=context)
+    from .trigger_projection import reader
+    documents = {}
+    if session.fragments:
+        documents = {p: reader(d.sha256, d.index, d.image)
+                     for p, d in session.fragments.docs.items() if getattr(d, 'image', None)}
+    elif nodes:
+        documents = {p: reader(*entry) for p, entry in nodes[1].items() if entry[2]}
+    target = target_for(path, generation_context=context, _documents=documents)
     result = analyze(target, True, session=session, _nodes=nodes, _compact_xml=True, _persist=bool(disk))
+    session.stats['xml_local'] = sum(hasattr(d, '_local_change') for d in target.documents)
     if session.fragments and result['complete'] and session.stats.get('gui_generation') == 'fresh':
         if disk:
             save(disk, session)
@@ -215,6 +227,7 @@ def resident(path, context, session):
 def analyze(target, check_static=False, *, session=None, _inventory=None, _nodes=None, _compact_xml=False, _persist=False):
     from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated, compiler_libraries
     from sc2_triggers import check
+    from .trigger_projection import features
 
     report = {'schema': 2, 'scope': 'active_dependency_closure',
               'generation_context': getattr(target, 'generation_context', {}),
@@ -302,8 +315,7 @@ def analyze(target, check_static=False, *, session=None, _inventory=None, _nodes
                           definition_inventory=definition_inventory(target),
                           unresolved_native_definitions=bindings.unresolved,
                           used_mappings=generator.mapping().used,
-                          features=dict(Counter(child.tag for d in target.documents
-                                                for e in d.elements.values() for child in e)))
+                          features=dict(Counter(tag for d in target.documents for tag in features(d))))
     except SC2Error as exc:
         report['input_errors'] = [exc.as_dict()]
         report['diagnostics'] = [{'category': classify_error(exc.as_dict()), 'error': exc.as_dict()}]

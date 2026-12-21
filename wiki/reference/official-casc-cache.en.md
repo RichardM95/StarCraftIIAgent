@@ -1,7 +1,7 @@
 # Official CASC dependency cache
 
 [中文](official-casc-cache.md)
-<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: 74fb966318f0a261588765e0213db95df69392ac55d81791662ffb7d9e2f1a3b -->
+<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: ad02b1661a9fab479d91fa95988f43bd08ebc359b436cbee7a12334c05b1bf7e -->
 
 [sc2-official-cache.py](../../tools/sc2-official-cache.py) opens CASC only for explicit probe, extract or sync. Dependencies, GUI, Catalog and preflight consume published caches without loading CascLib, extracting or networking. Local MPQ components use StormLib; see [archives](../../tools/README.en.md#packed-components-and-conversion). No command implicitly rewrites project configuration, game or mod.
 
@@ -71,8 +71,8 @@ init-project, inspect-mod-dependencies, validate-agent-config, sc2-trigger-query
 python tools/inspect-mod-dependencies.py --ui-language en --official-cache "<cache-root>"
 python tools/sc2-trigger-query.py --ui-language en --official-cache "<cache-root>" libraries
 python tools/sc2-trigger-query.py --ui-language en --official-cache "<cache-root>" check
-python tools/build-sc2-catalog-graph.py --ui-language en --official-cache "<cache-root>" --locale zhCN --sqlite-only
-python tools/sc2-catalog-query.py --ui-language en --official-cache "<same-cache-root>" stats
+python tools/sc2.py graph index --ui-language en --official-cache "<cache-root>" --locale zhCN --sqlite-only
+python tools/sc2.py graph query --ui-language en --official-cache "<same-cache-root>" stats
 python tools/test-suite.py --ui-language en --scope mod --official-cache "<cache-root>"
 ```
 

@@ -19,8 +19,8 @@ python tools/agent-language.py
 python tools/agent-language.py --set en
 python tools/agent-language.py --set zh-CN
 python tools/agent-language.py --set auto
-python tools/sc2-catalog-query.py --ui-language en --no-auto-rebuild stats
-python tools/sc2-catalog-query.py --ui-language zh-CN --locale enUS --no-auto-rebuild stats
+python tools/sc2.py graph query --ui-language en --no-auto-rebuild stats
+python tools/sc2.py graph query --ui-language zh-CN --locale enUS --no-auto-rebuild stats
 ```
 
 无参数或 --json 只读显示有效语言、选择来源、保存的偏好及偏好路径，不创建文件。只有 --set 写入。默认位置为 `%LOCALAPPDATA%/StarCraftIIAgent/preferences.json`；非 Windows 无 LOCALAPPDATA 时使用 `~/.config/StarCraftIIAgent/preferences.json`。`SC2AGENT_PREFERENCES_FILE` 可指定独立文件，适合测试或便携环境。偏好属于个人，不写 agent-config.json，不提交到仓库。保存时保留其他有效 JSON 字段；损坏文件可用 --set 显式修复。

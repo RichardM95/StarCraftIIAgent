@@ -509,7 +509,7 @@ def build_graph() -> tuple[dict[str, dict], list[Edge], dict[tuple[str, str], li
         elif edge.target.startswith("loc:"):
             nodes.setdefault(edge.target, {"id": edge.target, "kind": "localization", "label": edge.target.removeprefix("loc:")})
 
-    return nodes, sorted(edges, key=lambda e: (e.source, e.type, e.target)), definitions
+    return nodes, sorted(edges, key=lambda e: (e.source, e.type, e.target, e.source_file, e.evidence, e.source_class)), definitions
 
 
 def outgoing(edges: Iterable[Edge]) -> dict[str, list[Edge]]:

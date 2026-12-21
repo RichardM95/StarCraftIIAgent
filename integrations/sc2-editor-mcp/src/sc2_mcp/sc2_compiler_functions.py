@@ -9,6 +9,11 @@ import struct
 from unittest.mock import patch
 
 
+# Same framing marker as the host. This module also runs standalone in
+# the isolated core process, with no package imports.
+_FRAME = b'\x00SC2\xab\xda\x07\x00'
+
+
 class _Templates(dict):
     """Inline expansion reads earlier bodies even when the caller text is identical."""
     reads = None
@@ -144,6 +149,8 @@ class SemanticProofs:
         self.previous = previous
         self.current = {}
         self.reused = set()
+        self.callers = set()
+        self.call_hits = 0
         self.hits = self.misses = self.local_hits = self.composite_hits = 0
         self.local = {}
         self.owner = None
@@ -172,10 +179,33 @@ class SemanticProofs:
 
     def attach(self, unit):
         unit._function_syntax = self.syntax
+        unit._call_proof = self._call_proof
         ts = unit.ts
         for name in self.checks:
             original = getattr(ts, name)
             setattr(ts, name, self._check(unit, original, name))
+
+    def _call_proof(self, sym, fn, args):
+        """Reuse a verified argument vector within its caller. The parser has
+        rebound the callee and checked arity. Layout and flow always run.
+        Only publish candidates if the entire translation unit succeeds.
+        """
+        if sym is None or sym.gtype is None:
+            return False
+        owner = (sym.defined_file, sym.name, sym.gtype.mangled)
+        types = []
+        for arg, param in zip(args, fn.params):
+            src = arg.gtype
+            if src.kind != 'prim' or param.kind != 'prim':
+                return False
+            types.append((src.mangled, src.size, param.mangled, param.size))
+        key = ('call', fn.kind, fn.mangled, *types)
+        self.current.setdefault(owner, {})[key] = 'ok'
+        if self.previous.get(owner, {}).get(key) == 'ok':
+            self.call_hits += 1
+            self.callers.add(owner)
+            return True
+        return False
 
     def _check(self, unit, original, name):
         def check(*args, **kwargs):
@@ -239,6 +269,48 @@ class SemanticProofs:
         return check
 
 
+class _FrameMap(dict):
+    """An authenticated directory is cheap to open. Inflate groups on demand."""
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+        self.groups = {}
+        self.verified = set()
+        self.loaded = self.failed = 0
+
+    def register(self, names, size, data):
+        keys = tuple(bytes.fromhex(k) if self.kind == 0 else tuple(k) for k in names)
+        group = keys, size, data
+        for key in keys:
+            if key in self.groups:
+                raise ValueError('duplicate function key')
+            self.groups[key] = group
+
+    def get(self, key, default=None):
+        group = self.groups.get(key)
+        if group is not None:
+            keys, size, data = group
+            for name in keys:
+                del self.groups[name]
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(data, size + 1)
+                if len(raw) != size or not decoder.eof or decoder.unused_data:
+                    raise ValueError('invalid function frame')
+                records = json.loads(raw)
+                if len(records) != len(keys):
+                    raise ValueError('invalid function count')
+                values = FunctionCompiler.decode(self.kind, records, self.verified)
+                if tuple(values) != keys:
+                    raise ValueError('function directory mismatch')
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError, zlib.error):
+                self.failed += 1
+            else:
+                self.update(values)
+                self.loaded += 1
+        return super().get(key, default)
+
+
 class FunctionCompiler:
     """Keep a single verified unit. Disk snapshots contain only versioned data."""
     def __init__(self):
@@ -258,26 +330,57 @@ class FunctionCompiler:
         proofs = [(owner, list(values.items())) for owner, values in self.proofs.items()]
         trees = [[owner, length, digest.hex(), base64.b64encode(nodes).decode()]
                  for owner, (length, digest, nodes) in self.trees.items()]
-        data = json.dumps([2, rows, proofs, trees], separators=(',', ':')).encode()
-        if len(data) <= 96 << 20:
-            packed = zlib.compress(data, 1)
-            if len(packed) < (12 << 20) - 32:
-                return base64.b64encode(packed).decode()
+        directory, frames = [], []
+        total = 0
+        for kind, records in enumerate((rows, proofs, trees)):
+            for pos in range(0, len(records), 128):
+                batch = records[pos:pos+128]
+                data = json.dumps(batch, separators=(',', ':')).encode()
+                total += len(data)
+                if total > 96 << 20:
+                    return
+                frame = zlib.compress(data, 1)
+                directory.append((kind, [row[0] for row in batch], len(data), len(frame)))
+                frames.append(_FRAME + frame)
+        header = json.dumps(directory, separators=(',', ':')).encode()
+        if len(header) > 4 << 20:
+            return
+        packed = struct.pack('<II', 4, len(header)) + header + b''.join(frames)
+        if frames and len(packed) < (12 << 20) - 32:
+            return base64.b64encode(packed).decode()
 
     def restore(self, payload):
+        data = base64.b64decode(payload, validate=True)
+        if not 8 <= len(data) < 12 << 20:
+            raise ValueError('invalid function cache length')
+        version, size = struct.unpack_from('<II', data)
+        if version != 4 or size > 4 << 20:
+            raise ValueError('unexpected function cache version')
+        pos = 8 + size
+        tables = [_FrameMap(i) for i in range(3)]
+        remaining = 96 << 20
+        for kind, names, raw, length in json.loads(data[8:pos]):
+            if (type(kind) is not int or kind not in (0, 1, 2) or not 0 < len(names) <= 128
+                    or type(raw) is not int or type(length) is not int or not 0 < raw <= remaining
+                    or length <= 0 or not data.startswith(_FRAME, pos)):
+                raise ValueError('invalid function directory')
+            remaining -= raw
+            pos += len(_FRAME)
+            tables[kind].register(names, raw, data[pos:pos+length])
+            pos += length
+        if pos != len(data):
+            raise ValueError('invalid function cache range')
+        self.blocks, self.proofs, self.trees = tables
+
+    @staticmethod
+    def decode(kind, records, verified):
         def freeze(value):
             return tuple(map(freeze, value)) if isinstance(value, list) else value
 
         def chain(items):
             return None if items is None else [freeze(x) for x in items]
 
-        decoder = zlib.decompressobj()
-        raw = decoder.decompress(base64.b64decode(payload, validate=True), 96 << 20)
-        if not decoder.eof or decoder.unused_data:
-            raise ValueError('invalid function record size')
-        version, rows, proofs, syntax = json.loads(raw)
-        if version != 2:
-            raise ValueError('unexpected function cache version')
+        rows, proofs, syntax = (records if kind == i else () for i in range(3))
         blocks = {}
         for hexkey, first, last, columns, meta, domains, reads, template, label, context in rows:
             block = Block.__new__(Block)
@@ -309,9 +412,11 @@ class FunctionCompiler:
                 raise ValueError('invalid grammar node range')
             actions.update(FunctionTrees.node.iter_unpack(nodes))
             trees[tuple(owner)] = length, bytes.fromhex(digest), nodes
-        if actions:
-            FunctionTrees.verify(actions)
-        self.blocks, self.proofs, self.trees = blocks, decisions, trees
+        novel = actions - verified
+        if novel:
+            FunctionTrees.verify(novel)
+            verified.update(novel)
+        return (blocks, decisions, trees)[kind]
 
     def compile(self, run):
         from galaxy_script_compiler import record_emit
@@ -349,6 +454,11 @@ class FunctionCompiler:
 
         with patch.object(record_emit._Emitter, 'function', function):
             report = run(semantic)
+        if isinstance(self.blocks, _FrameMap):
+            tables = (self.blocks, self.proofs, self.trees)
+            stats['frames'] = dict(decoded=sum(t.loaded for t in tables),
+                                   skipped_keys=sum(len(t.groups) for t in tables),
+                                   rejected=sum(t.failed for t in tables))
         if report['verified'] and report['compile_verified'] and report['_closure_complete'] and not report['gaps']:
             self.blocks = pending
             self.proofs = semantic.current
@@ -357,5 +467,6 @@ class FunctionCompiler:
                                reused_nodes=semantic.syntax.reductions)
         stats['frontend'] = dict(functions=len(semantic.current), reused_functions=len(semantic.reused),
                                  reused_checks=semantic.hits, evaluated_checks=semantic.misses,
+                                 reused_calls=semantic.call_hits, call_functions=len(semantic.callers),
                                  local_hits=semantic.local_hits, composite_hits=semantic.composite_hits)
         return report, stats

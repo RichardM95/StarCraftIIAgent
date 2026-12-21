@@ -1,14 +1,28 @@
 # Mirrors .cursorignore — context-efficiency exclusions for Codex/Claude/Antigravity agents.
 # See wiki/implementation/agent-context-efficiency.md
-# Intentionally NOT listed: DataEditorXML/, ../../Maps/Campaign/**/Triggers
+# Intentionally NOT listed: DataEditorXML/, ../../Maps/Campaign/**/Triggers, enUS/zhCN/zhTW LocalizedData
 
-# Generated / local-only
+# Generated, runtime, test, and local recovery artifacts
 publish/
 .git/
 __pycache__/
 *.pyc
 sc2-catalog-graph-out/
 bugreport.txt
+.runtime/
+.codegraph/
+.workspace-recovery/
+**/.pytest_cache/
+**/pytest-of-*/
+artifacts/
+backups/
+build/
+editor-tests/
+reports/
+temp/
+.SC2Mod/
+integrations/**/.venv/
+integrations/**/node_modules/
 
 # Map terrain/object binaries (opaque editor output)
 ../../Maps/Campaign/**/t3*
@@ -16,7 +30,7 @@ bugreport.txt
 ../../Maps/Campaign/**/MapScript.galaxy
 ../../Maps/Campaign/**/ai*.galaxy
 
-# Non-English map localization (English work uses enUS.SC2Data/)
+# Unused map localization locales (retain enUS, zhCN, zhTW)
 ../../Maps/Campaign/**/deDE.SC2Data/
 ../../Maps/Campaign/**/esES.SC2Data/
 ../../Maps/Campaign/**/esMX.SC2Data/
@@ -26,8 +40,6 @@ bugreport.txt
 ../../Maps/Campaign/**/plPL.SC2Data/
 ../../Maps/Campaign/**/ptBR.SC2Data/
 ../../Maps/Campaign/**/ruRU.SC2Data/
-../../Maps/Campaign/**/zhCN.SC2Data/
-../../Maps/Campaign/**/zhTW.SC2Data/
 
 # Compiled Galaxy library output (source: script block / Base.SC2Data/Scripts/)
 *.SC2Mod/Base.SC2Data/Lib*.galaxy

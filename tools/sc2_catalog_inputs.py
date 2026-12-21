@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 import hashlib
 import json
+import os
 import re
 import stat as filemode
 from pathlib import Path
@@ -50,11 +51,17 @@ def catalog_xml_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, offic
     # Component exports are reference evidence, never active dependencies.
     exports = root / "DataEditorXML" / "SC2GameDataComponents"
     if exports.is_dir():
-        files.extend(sorted(
-            path for path in exports.rglob("*")
-            if path.suffix.lower() == ".xml"
-            and "gamedata" in (part.lower() for part in path.relative_to(exports).parts[:-1])
-        ))
+        # Walk the whole export tree on every request, including new subtrees.
+        # Test the parent once per directory instead of splitting every path.
+        def fail(error):
+            raise error
+
+        exported = []
+        for directory, _, names in os.walk(exports, onerror=fail):
+            parent = Path(directory)
+            if "gamedata" in (part.lower() for part in parent.relative_to(exports).parts):
+                exported.extend(parent / name for name in names if Path(name).suffix.lower() == ".xml")
+        files.extend(sorted(exported))
     for mod in mods:
         manifest = cache_manifest(mod)
         if manifest and manifest not in manifests:
@@ -86,8 +93,21 @@ def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_re
     config = root / "agent-config.json"
     if config.is_file():
         files.append(config)
-    for mod in mods:
-        mod = component_path(mod)
+
+    def localized(mod):
+        return [path for language in ("enUS", "zhCN") for name in LOCALIZATION_NAMES
+                if (path := component_file(mod, language + ".SC2Data/LocalizedData/" + name)).is_file()]
+
+    # Packed components use thread-local native handles. Keep those lookups
+    # on the caller and parallelize only independent directory components.
+    components = list(map(component_path, mods))
+    native = type(Path())
+    if len(components) >= 4 and all(type(mod) is native for mod in components):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            strings = list(pool.map(localized, components))
+    else:
+        strings = list(map(localized, components))
+    for mod, localizations in zip(components, strings):
         for name in ("ComponentList.SC2Components", "DocumentInfo"):
             path = mod / name
             if path.is_file():
@@ -95,9 +115,7 @@ def index_inputs(root: Path, mods: tuple[Path, ...] | list[Path], *, official_re
         info, _errors = find_info_component(mod)
         if info is not None:
             files.append(info)
-        for language in ("enUS", "zhCN"):
-            files.extend(path for name in LOCALIZATION_NAMES
-                         if (path := component_file(mod, language + ".SC2Data/LocalizedData/" + name)).is_file())
+        files.extend(localizations)
         official = cache_manifest(mod)
         if official:
             manifests.add(official)

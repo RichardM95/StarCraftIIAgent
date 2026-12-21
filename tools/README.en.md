@@ -25,11 +25,11 @@ All public Python CLIs accept --ui-language auto|zh-CN|en. See [selection and pr
 | Offline GUI generation coverage | `python tools/sc2-trigger-coverage.py --ui-language en --target "<map-or-mod>"` | Repeat `--target` to scan multiple components for the first generation failure per declaration. Use `--check-static` to check the complete dependency closure in memory. [Coverage guide (Chinese)](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
 | CASC | `python tools/sc2-official-cache.py probe --ui-language en` | Bundled x64 CascLib for probe, single-file extract and sync. Sync previews until --apply |
 | Unit data-chain migration | `python tools/sc2-migrate.py plan --source "<Source.SC2Mod>" --target "<Target.SC2Mod>"` | [Analysis, selection, packages and transactional import](../wiki/guides/unit-migration.en.md); explicit --apply writes |
-| Catalog | `python tools/sc2-catalog-query.py <cmd>` | Bounded objects/references/chains |
+| Catalog | `python tools/sc2.py graph query <cmd>` | Bounded objects/references/chains; auto-reuses Windows read-only worker ([SC2Graph guide](SC2GRAPH.md)) |
 | Raw example | `python tools/sc2-reference-query.py object Unit:Marine --component liberty` | --max-chars bounds XML |
 | Sample search | `python tools/sc2-reference-query.py find <term> --family <Family> --component <name> --limit 20` | Reference only, not active loading |
 | Refresh samples | `python tools/refresh-sc2-reference.py --mods <directory> --campaigns <directory> --cm <directory>` | Verify only; --apply replaces verified snapshot with backup |
-| SQLite refresh | `python tools/build-sc2-catalog-graph.py --sqlite-only` | Omit flag for JSON/GraphML/reports |
+| SQLite refresh | `python tools/sc2.py graph index --sqlite-only` | Omit flag for JSON/GraphML/reports |
 | Deployment preview | `python tools/deploy-mod.py --dry-run` | Copy only after authorization/direction verification |
 | String anchors | `python tools/audit-gamestrings-anchors.py` | Read-only audit |
 | Restore string anchors | `python tools/audit-gamestrings-anchors.py --fill` | Separate write after Editor save, using actual data locale |
@@ -63,13 +63,15 @@ GUI uses tools/sc2-trigger-query.py build/libraries/find/show/examples/check. Bu
 Catalog examples:
 
 ```text
-python tools/sc2-catalog-query.py --ui-language en find <term> --source-class local_mod
-python tools/sc2-catalog-query.py --ui-language en unit-chain <Unit:Id>
-python tools/sc2-catalog-query.py --ui-language en production-chain <Unit:Id>
-python tools/sc2-catalog-query.py --ui-language en actor-chain <Actor:Id>
-python tools/sc2-catalog-query.py --ui-language en show <Family:Id> --limit 30 --depth 2
-python tools/sc2-catalog-query.py --ui-language en unresolved --contains <term>
+python tools/sc2.py graph query --ui-language en find <term> --source-class local_mod
+python tools/sc2.py graph query --ui-language en unit-chain <Unit:Id>
+python tools/sc2.py graph query --ui-language en production-chain <Unit:Id>
+python tools/sc2.py graph query --ui-language en actor-chain <Actor:Id>
+python tools/sc2.py graph query --ui-language en show <Family:Id> --limit 30 --depth 2
+python tools/sc2.py graph query --ui-language en unresolved --contains <term>
 ```
+
+On Windows, ordinary `graph query` calls reuse a read-only background worker (300s idle exit; inspect/stop via `python tools/sc2.py graph service status|stop`, bypass with `--no-service`). Use `python tools/sc2.py graph serve` for explicit JSON Lines batches; see [SC2Graph guide (Chinese)](SC2GRAPH.md).
 
 Defaults: project runtime/catalog/catalog.sqlite (or explicit graph). Inputs track additions/deletions, size/mtime; --verify-input-hashes detects restored timestamps. Original MPQ hash always participates, even unchanged size/mtime. Default selected-project SQLite queries refresh missing/stale/upgradable indexes once then retry. Valid indexes do not rebuild. Explicit --db/--graph, no-project reference indexes, --no-auto-rebuild and --allow-stale stay read-only. --allow-stale marks history and never grants independent partial-dependency/cache permission.
 
@@ -182,4 +184,4 @@ The rule registry supplies both the listing and the argument templates for `chec
 
 `wave-verify` checks the AeonOfIhanrii 75% ceiling transform on two Triggers files. The baseline is already wrapped and unscaled. The candidate must contain one scaling marker. The checker compares integer leaves, parameter bindings and unrelated content. Unsupported expressions and empty coverage fail. Use the wrapping script’s `--check` separately for newly wrapped quantities. Static results do not establish runtime behavior.
 
-<!-- translation-source: tools/README.md; sha256: 420acaf3123bbc9921ec3f173bcd678f1a6238af08d83b53e4fcfff257770019 -->
+<!-- translation-source: tools/README.md; sha256: 2f55359a5972d97b501689a586e6ddbebf43fdeab50341c33481fe8de6300e67 -->

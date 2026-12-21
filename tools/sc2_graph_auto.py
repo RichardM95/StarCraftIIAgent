@@ -218,7 +218,7 @@ class Handler:
             return None
         self.catalog.poll()
         known = self.catalog.prepare(SimpleNamespace(path=path), manifest, [], False)
-        change = changed_input(path, [Path(k) for k in manifest["files"]],
+        change = changed_input(path, [known.get(k) or Path(k) for k in manifest["files"]],
                                expected_manifest=manifest, known=known)
         if change or not self.catalog.poll():
             self.catalog.reset()

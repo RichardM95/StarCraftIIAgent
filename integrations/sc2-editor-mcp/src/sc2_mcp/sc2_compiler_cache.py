@@ -58,6 +58,96 @@ def _path(workspace, key, functions=False, xml=False):
     return path
 
 
+
+# Store changed blocks in one transaction, then atomically publish the manifest.
+# A race or interrupted publish is a miss. Callers check the whole digest.
+_FRAME = b'\x00SC2\xab\xda\x07\x00'
+
+
+def _blocks(path, key, data, limit, crypt, manifest=None):
+    import sqlite3
+    import os
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.exceptions import InvalidTag
+    from contextlib import closing
+
+    # DPAPI protects one random key and the ordered digest list together.
+    # A fresh nonce per write allows clean blocks to keep their ciphertext.
+    if data is not None:
+        import pywintypes
+        try:
+            with path.open('rb') as stream:
+                previous = crypt.CryptUnprotectData(stream.read(65536), key, None, None, 1)[1]
+            if previous.startswith(_FRAME):
+                manifest = previous[len(_FRAME):]
+        except (OSError, ValueError, pywintypes.error):
+            pass
+    if data is None and (not manifest or len(manifest) < 64):
+        return
+    secret = manifest[:32] if manifest else AESGCM.generate_key(bit_length=256)
+    cipher = AESGCM(secret)
+    path = path.with_suffix('.sqlite3')
+    if path.resolve() != path.absolute():
+        raise ValueError('redirected cache blocks')
+    if data is None and not path.is_file():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=1)) as db, db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, limit + 4096)
+        if data is None:
+            db.execute("BEGIN")
+            if not manifest or len(manifest) % 32:
+                return
+            result = bytearray()
+            for i in range(32, len(manifest), 32):
+                digest = manifest[i:i+32]
+                row = db.execute("SELECT payload FROM blocks WHERE digest=?", (digest,)).fetchone()
+                if not row or not isinstance(row[0], bytes):
+                    return
+                try:
+                    part = cipher.decrypt(row[0][:12], row[0][12:], digest)
+                except InvalidTag:
+                    return
+                if len(result) + len(part) > limit or hashlib.sha256(part).digest() != digest:
+                    return
+                result.extend(part)
+            return bytes(result)
+
+        # Bound physical block sizes even for a single large compressed section.
+        parts = {}
+        order = bytearray(secret)
+        for i, part in enumerate(data.split(_FRAME)):
+            if i:
+                part = _FRAME + part
+            for start in range(0, len(part), 512 << 10):
+                block = part[start:start + (512 << 10)]
+                digest = hashlib.sha256(block).digest()
+                parts[digest] = block
+                order.extend(digest)
+        if len(order) > 60000:
+            return
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS blocks(digest BLOB PRIMARY KEY, payload BLOB)")
+        old = set()
+        stale = []
+        for digest, payload in db.execute("SELECT digest,payload FROM blocks"):
+            if digest in parts:
+                try:
+                    if cipher.decrypt(payload[:12], payload[12:], digest) == parts[digest]:
+                        old.add(digest)
+                except (ValueError, TypeError, InvalidTag):
+                    pass
+            else:
+                stale.append((digest,))
+        db.executemany("DELETE FROM blocks WHERE digest=?", stale)
+        for digest in parts.keys() - old:
+            nonce = os.urandom(12)
+            blob = nonce + cipher.encrypt(nonce, parts[digest], digest)
+            db.execute("INSERT OR REPLACE INTO blocks VALUES(?,?)", (digest, blob))
+        return bytes(order), (len(parts) - len(old), len(old))
+
+
 def _disk(workspace, key, data=None, *, functions=False, xml=False):
     # Optional Windows user-bound integrity protection. No plaintext fallback.
     try:
@@ -65,17 +155,30 @@ def _disk(workspace, key, data=None, *, functions=False, xml=False):
         import pywintypes
     except ImportError:
         return None
+    import sqlite3
     try:
         path = _path(workspace, key, functions, xml)
         limit = (48 << 20) if xml else (12 << 20) if functions else _LIMIT
         if data is not None and len(data) > limit:
             return None
+        stats = None
         if data is None:
             with path.open("rb") as stream:
                 blob = stream.read(limit + 4097)
             if not blob or len(blob) > limit + 4096:
                 return None
-            return win32crypt.CryptUnprotectData(blob, key, None, None, 1)[1]
+            decoded = win32crypt.CryptUnprotectData(blob, key, None, None, 1)[1]
+            if (functions or xml) and decoded.startswith(_FRAME):
+                return _blocks(path, key, None, limit, win32crypt, decoded[len(_FRAME):])
+            return decoded
+        if (functions or xml) and len(data) >= 256 << 10:
+            try:
+                result = _blocks(path, key, data, limit, win32crypt)
+            except ImportError:
+                result = None
+            if result:
+                order, stats = result
+                data = _FRAME + order
         blob = win32crypt.CryptProtectData(data, "SC2Compiler", key, None, None, 1)
         path.parent.mkdir(parents=True, exist_ok=True)
         output = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
@@ -86,7 +189,8 @@ def _disk(workspace, key, data=None, *, functions=False, xml=False):
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
-    except (OSError, ValueError, RuntimeError, pywintypes.error):
+        return stats
+    except (ImportError, OSError, ValueError, TypeError, RuntimeError, pywintypes.error, sqlite3.Error):
         return None
 
 
@@ -136,8 +240,7 @@ def function_cache(workspace, identity, payload=None):
     """Separate DPAPI namespace for bounded function records. Never load Python objects."""
     key = hashlib.sha256(b'function-records-v1' + identity).digest()
     if payload is not None:
-        _disk(workspace, key, hashlib.sha256(key + payload).digest() + payload, functions=True)
-        return
+        return _disk(workspace, key, hashlib.sha256(key + payload).digest() + payload, functions=True)
     data = _disk(workspace, key, functions=True)
     if data and len(data) > 32 and hashlib.sha256(key + data[32:]).digest() == data[:32]:
         return data[32:]

@@ -28,5 +28,5 @@
 
 ## 查询、离线测试与验收
 - 离线优先地图冒烟测试：[离线测试指南](guides/offline-testing.md) · `sc2_validate_run_test` 无需编辑器直接构建脚本并收集本次运行结果
-- 工具与图谱：[工具指南](../tools/README.md)（未初始化时运行 `python tools/test-suite.py --scope tools` 与 `--scope docs`）· [SC2 CLI/MCP](guides/shared-tools.md)（[sc2-shared-tools](../skills/sc2-shared-tools/SKILL.md)）· [SC2Graph 资源与声明索引](guides/sc2graph.md)（[sc2-graph](../skills/sc2-graph/SKILL.md)）
+- 工具与图谱：[工具指南](../tools/README.md)（未初始化时运行 `python tools/test-suite.py --scope tools` 与 `--scope docs`）· [SC2 CLI/MCP](guides/shared-tools.md)（[sc2-shared-tools](../skills/sc2-shared-tools/SKILL.md)）· [SC2Graph 资源与声明索引](guides/sc2graph.md)（[sc2-graph](../skills/sc2-graph/SKILL.md) · [SC2Graph 迁移、路由与常驻查询](../tools/SC2GRAPH.md)）
 - 验收与排错：[反馈流程](implementation/testing-feedback-workflow.md) · [编辑器交接](guides/editor-handoff.md) · [运行时排错](implementation/runtime-diagnostics.md) · [归档复盘与取舍](../docs/agents/retrospective.md)

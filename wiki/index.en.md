@@ -1,7 +1,7 @@
 # Wiki task router
 
 [中文](index.md)
-<!-- translation-source: wiki/index.md; sha256: 7a419d4f3e2177f2f27490b1f3c6141bb6d911bdd0651fb9003a1eab40299b09 -->
+<!-- translation-source: wiki/index.md; sha256: 111922f4fa0693c48f2b255f5a09f1307de78b2d28c70f54929ce5e8af09b089 -->
 
 Read [workspace rules](../AGENTS.en.md). The local `agent-config.json` identifies the selected project. Initialize only on request with a primary Components path and `python tools/init-project.py "<path>"`.
 
@@ -29,5 +29,5 @@ Read [workspace rules](../AGENTS.en.md). The local `agent-config.json` identifie
 
 ## Queries, offline testing and acceptance
 - Offline-first map smoke tests: [offline testing guide](guides/offline-testing.en.md) · `sc2_validate_run_test` builds scripts and collects run-bound results without the Editor
-- Tools and graph: [tools guide](../tools/README.en.md) (without a project run `tools/test-suite.py --scope tools` and `--scope docs`) · [SC2 CLI/MCP](guides/shared-tools.en.md) ([sc2-shared-tools](../skills/sc2-shared-tools/SKILL.md)) · [SC2Graph asset and declaration indexes (Chinese)](guides/sc2graph.md) ([sc2-graph](../skills/sc2-graph/SKILL.md))
+- Tools and graph: [tools guide](../tools/README.en.md) (without a project run `tools/test-suite.py --scope tools` and `--scope docs`) · [SC2 CLI/MCP](guides/shared-tools.en.md) ([sc2-shared-tools](../skills/sc2-shared-tools/SKILL.md)) · [SC2Graph asset and declaration indexes (Chinese)](guides/sc2graph.md) ([sc2-graph](../skills/sc2-graph/SKILL.md) · [SC2Graph migration, routing and persistent queries (Chinese)](../tools/SC2GRAPH.md))
 - Acceptance and troubleshooting: [feedback workflow](implementation/testing-feedback-workflow.en.md) · [Editor handoff](guides/editor-handoff.en.md) · [runtime diagnosis](implementation/runtime-diagnostics.en.md) · [retrospective](../docs/agents/retrospective.en.md)

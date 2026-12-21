@@ -42,7 +42,7 @@ python tools/inspect-mod-dependencies.py --ui-language en --json
 python tools/test-suite.py --ui-language en --scope tools
 python tools/test-suite.py --ui-language en --scope docs
 python tools/test-suite.py --ui-language en --scope mod --primary-only
-python tools/build-sc2-catalog-graph.py --ui-language en --sqlite-only
+python tools/sc2.py graph index --ui-language en --sqlite-only
 ```
 
 Choose only relevant scopes; report actual target and dependency scan policy. --mods-dir/--campaigns-dir/--official-cache are explicit one-off overrides, not config changes. External targets do not inherit another project's exclusions or recursion-disabled setting.

@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 REVISION = "b8aa80080df844ef1330e45a4458ffcb8e78e298"
-CORE_HASH = "aac11686b14b3217c8a7e5fe7ccbddf281bbca55cffe034bdaf5d0b136c7cc90"
+CORE_HASH = "171b82cfffb6d499927ea8c307e8b4bcf0c1980b16e18719ab5825675af8532c"
 DISPLAY_NAME = "SC2Compiler"
 CORE = Path("integrations/sc2-compiler/core")
 PACKAGE = "galaxy_script_compiler"
@@ -398,7 +398,9 @@ def analyze(workspace, request, *, recover=False):
                     raise ValueError("compiler identity changed during verification")
                 cache.remember(workspace, key, request, report, persistent)
                 if worker and persistent and worker.snapshot:
-                    cache.function_cache(workspace, key, worker.snapshot)
+                    blocks = cache.function_cache(workspace, key, worker.snapshot)
+                    if blocks:
+                        worker.stats['blocks_written'], worker.stats['blocks_reused'] = blocks
                     worker.stats['disk_bytes'] = len(worker.snapshot)
                     worker.snapshot = None
             return report

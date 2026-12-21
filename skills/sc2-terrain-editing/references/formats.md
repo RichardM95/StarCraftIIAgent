@@ -35,4 +35,4 @@ The [water notes](https://github.com/sc2-arcade-watcher/sc2-file-format-docs/blo
 
 The [MapInfo research](https://github.com/sc2-arcade-watcher/sc2-file-format-docs/blob/main/mapinfo.md) supplies the dimensions/bounds integrity relation. Changing only bounds permits a delta update without guessing player/variant suffix fields.
 
-For terrain textures, terrain objects and other catalog assets, query the actual target graph using `sc2-catalog-query.py` and the bounded reference tool. Existence in the sample corpus or exported XML does not establish target availability.
+For terrain textures, terrain objects and other catalog assets, query the actual target graph using `python tools/sc2.py graph query` and the bounded reference tool. Existence in the sample corpus or exported XML does not establish target availability.

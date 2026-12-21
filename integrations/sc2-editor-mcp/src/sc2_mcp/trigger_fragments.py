@@ -1,6 +1,7 @@
 """Reuse independent GUI callbacks and definitions after the complete reference check."""
 from hashlib import sha256
 from types import SimpleNamespace
+from itertools import islice
 import marshal
 import zlib
 
@@ -20,6 +21,13 @@ def _changes(old, new, neutral):
         else:
             index(prior)
             previous = prior._coverage_index
+        if hasattr(doc, '_local_change'):
+            digest, item = doc._local_change
+            if digest != prior.sha256:
+                return None
+            changes.add((path, item))
+            neutral.add((path, item))
+            continue
         delta = index(doc, previous, path, neutral)
         if delta is None:
             return None
@@ -67,11 +75,12 @@ class Fragments:
             from .sc2_compiler_cache import _hash
             scope, docs, payload = restored
             if scope == _hash(self.scope).hex() and list(docs) == list(self.docs):
-                old = {p: SimpleNamespace(sha256=h, index=i) for p, (h, i) in docs.items()}
+                old = {p: SimpleNamespace(sha256=h, index=i) for p, (h, i, _) in docs.items()}
                 self.changed = _changes(old, self.docs, self.neutral)
                 if self.changed is not None:
                     from .trigger_node_index import unpack_fragments
-                    self.old, self.prior_calls, self.previous_globals = unpack_fragments(payload)
+                    self.old, self.prior_calls, self.previous_globals = unpack_fragments(
+                        payload, defer_calls=self.changed == self.neutral)
                     self.disk_reuse = self.previous_globals is not None
         if previous and previous.scope == self.scope:
             self.changed = _changes(previous.docs, self.docs, self.neutral)
@@ -111,14 +120,25 @@ class Fragments:
         if self.changed is not None and self.changed == self.neutral:
             target.refresh()
             self.calls = self.prior_calls
-            self.call_stats['reused'] = len(self.calls)
+            if isinstance(self.calls, tuple):
+                self.call_stats['reused'] = self.calls[0]
+                self.call_stats['deferred'] = True
+            else:
+                self.call_stats['reused'] = len(self.calls)
             return dict(errors=list(target.problems)), 'incremental'
+        if isinstance(self.prior_calls, tuple):
+            from .trigger_node_index import _call_table
+            try:
+                self.prior_calls = _call_table(self.prior_calls)
+            except (KeyError, TypeError, ValueError, RecursionError, zlib.error):
+                self.prior_calls = {}
         return full(target, node_limit=0, _call_cache=self), 'fresh'
 
     def release_xml(self, *, persist=False):
         """Keep the old comparison input without retaining millions of ET objects."""
         from .errors import SC2Error
         from .trigger_node_index import index
+        from .trigger_projection import snapshot
         compact = {}
         for path, doc in self.docs.items():
             raw = doc.path.read_bytes()
@@ -126,7 +146,7 @@ class Fragments:
                 raise SC2Error('trigger_inputs_changed', 'GUI document changed during snapshot')
             if not hasattr(doc, '_coverage_index'):
                 index(doc)
-            compact[path] = SimpleNamespace(sha256=doc.sha256, index=doc._coverage_index)
+            compact[path] = SimpleNamespace(sha256=doc.sha256, index=doc._coverage_index, image=snapshot(doc, raw))
         self.docs = compact
         values = (self.items, self.calls, self.globals)
         if persist:
@@ -205,7 +225,7 @@ class Fragments:
             gen.functions = functions
         if not gen.resource_inputs:
             # Generator only appends local names while lowering a body.
-            added = list(local.items())[local_count:] if len(local) > local_count else []
+            added = list(islice(reversed(local.items()), len(local)-local_count))[::-1] if len(local) > local_count else []
             self.locals.update(repr(added).encode())
             self.items[identity] = dict(
                 state=state, reads=reads, lines=gen.lines[start:],

@@ -128,6 +128,23 @@ class SessionTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "UnitData.xml"):
                 worker.handle(request)
 
+    def test_first_request_confirms_files_and_rejects_changes(self):
+        metrics = self.ask()["validation"]
+        self.assertEqual(metrics["mode"], "full")
+        self.assertGreater(metrics["reusable_paths"], 0)
+        self.session.reset()
+        self.unit.write_bytes(b"modified")
+        with self.assertRaisesRegex(SystemExit, "UnitData.xml"):
+            self.ask()
+
+    def test_first_request_falls_back_on_missing_directory_evidence(self):
+        from sc2_catalog_inputs import read_manifest
+        from types import SimpleNamespace
+        with patch("sc2_graph_session.os.scandir", side_effect=PermissionError):
+            known = self.session.prepare(SimpleNamespace(path=self.db), read_manifest(self.db), self.mods, False)
+        self.assertEqual(known, {})
+        self.assertEqual(self.ask(argv=self.argv, strict=True)["validation"]["reusable_paths"], 0)
+
     def test_batch_is_one_snapshot_and_closes(self):
         with patch.object(query, 'read_store', wraps=query.read_store) as read:
             result = self.ask(batch=[self.argv, ["find", "Marine"]])

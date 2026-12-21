@@ -72,8 +72,8 @@ Core 是 SC2 的隐式基础层，使用 `sc2_core_base` 规则登记在组件�
 python tools/inspect-mod-dependencies.py --official-cache "<缓存根>"
 python tools/sc2-trigger-query.py --official-cache "<缓存根>" libraries
 python tools/sc2-trigger-query.py --official-cache "<缓存根>" check
-python tools/build-sc2-catalog-graph.py --official-cache "<缓存根>" --locale zhCN --sqlite-only
-python tools/sc2-catalog-query.py --official-cache "<同一缓存根>" stats
+python tools/sc2.py graph index --official-cache "<缓存根>" --locale zhCN --sqlite-only
+python tools/sc2.py graph query --official-cache "<同一缓存根>" stats
 python tools/test-suite.py --scope mod --official-cache "<缓存根>"
 ```
 
@@ -85,8 +85,8 @@ GUI 保留库归属、参数、冲突和加载链检查，输出 `origin` / `cas
 python tools/sc2-official-cache.py --ui-language zh-CN sync --allow-partial --apply
 python tools/sc2-trigger-query.py find TriggerAddEvent --limit 5
 python tools/sc2-trigger-query.py show Ntve:FunctionDef:<ID>
-python tools/build-sc2-catalog-graph.py --official-research --out "<研究索引>" --sqlite-only
-python tools/sc2-catalog-query.py --db "<研究索引>/catalog.sqlite" stats
+python tools/sc2.py graph index --official-research --out "<研究索引>" --sqlite-only
+python tools/sc2.py graph query --db "<研究索引>/catalog.sqlite" stats
 ```
 
 按精确安装与构建优先定位完整缓存，其次定位同级部分缓存；完整缓存存在但损坏时停止，不回退遮盖。普通 Catalog 默认项目刷新传递 `--official-research`，GUI 的 `find/show/libraries/examples` 也开放已验证的官方研究来源。只有官方加载关系未确认时才开放研究输出；损坏文件、缺失自定义依赖、无法映射的网络引用和关闭递归仍受原有许可或硬错误边界约束。查询不提取、不联网。

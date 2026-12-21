@@ -207,7 +207,7 @@ def handle(message, session):
         enabled = gc.isenabled()
         gc.disable()
         try:
-            report = resident(path, message['context'], session)
+            report = resident(path, message['context'], session, compact_output=bool(message.get('compact')))
         finally:
             graph_summaries.reset(token)
             if enabled:

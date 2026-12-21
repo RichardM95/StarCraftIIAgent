@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: f5aa7c9beb194e172d32242b87a2cf13bf552024303292a3c8a8fea6807bd357 -->
+<!-- translation-source: setup.md; sha256: 3b36e1f9f37d6c078f27934dadaef2d6747bfbd07a0fd57afea5da30dc7f3cf9 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -112,7 +112,7 @@ For everyday requests, see [36 development scenarios](wiki/guides/development-co
 1. Existing Components: run `python tools/init-project.py "<primary.SC2Mod>"`; verify identity from Triggers/config. New mods: create in the Editor, select correct dependencies, save Components and provide path. Do not invent IDs/Bank names.
 2. Save mods as Components, preserving hand-written versus generated source. Map → Modules → Dependencies adds the intended mod. Never open Blizzard maps with project mod external override active.
 3. Save campaign maps as Components under the configured maps path. Terrain/regions/doodads/pathing/cinematics need Editor work. Packaged archives are directly readable; explicit tools/sc2-archive.py converts them separately, without automatic conversion by queries.
-4. Build `python tools/build-sc2-catalog-graph.py --ui-language en --sqlite-only` for query use; omit --sqlite-only only when full reports are needed. Project default query indexes refresh on demand; explicit indexes/--no-auto-rebuild remain read-only. --locale is data language; missing dependencies are not silently waived.
+4. Build `python tools/sc2.py graph index --ui-language en --sqlite-only` for query use; omit --sqlite-only only when full reports are needed. Project default query indexes refresh on demand; explicit indexes/--no-auto-rebuild remain read-only. --locale is data language; missing dependencies are not silently waived.
 5. Use tools/test-suite.py --scope tools and --scope docs for suite maintenance, --scope mod for relevant actual component validation. Actual dependency/source scans follow config/explicit overrides; report scope and blockers. A passing subset cannot certify a blocked full check.
 6. Follow [Editor handoff](wiki/guides/editor-handoff.en.md) and [feedback](wiki/implementation/testing-feedback-workflow.en.md). Close affected documents before external edits, compile/save dependencies before dependents, inspect generated calls read-only and separate fresh starts/old saves/transition tests. Static validation is at most static validation passed.
 

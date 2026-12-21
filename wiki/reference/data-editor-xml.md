@@ -19,7 +19,7 @@ You may add your own working-example `.txt` dumps (e.g. a proven upgrade pattern
 For graph-style lookup across reference exports, inactive sources, the current project, and resolved dependencies, run:
 
 ```powershell
-python tools/build-sc2-catalog-graph.py --sqlite-only
+python tools/sc2.py graph index --sqlite-only
 ```
 
 The command above refreshes `catalog.sqlite` only. Omit `--sqlite-only` when the complete `graph.json`, `graph.graphml`, duplicate/unresolved-reference audits, one-object Markdown summaries, and graphify ingest pages are needed.
@@ -27,16 +27,16 @@ The command above refreshes `catalog.sqlite` only. Omit `--sqlite-only` when the
 Use the local query tool for token-efficient agent lookup:
 
 ```powershell
-python tools/sc2-catalog-query.py stats
-python tools/sc2-catalog-query.py find Marine --source-class local_mod --limit 20
-python tools/sc2-catalog-query.py show Unit:Marine --limit 30 --depth 2
-python tools/sc2-catalog-query.py providers Button:Marine
-python tools/sc2-catalog-query.py unresolved --contains My --limit 40
-python tools/sc2-catalog-query.py path Abil:MyGatewayTrain Unit:MyCommando --max-depth 3
-python tools/sc2-catalog-query.py unit-chain Unit:Marine --source-class local_mod
-python tools/sc2-catalog-query.py ability-chain Abil:MyGatewayTrain --source-class local_mod
-python tools/sc2-catalog-query.py actor-chain Unit:Marine --source-class local_mod
-python tools/sc2-catalog-query.py production-chain Unit:MyCommando --source-class local_mod
+python tools/sc2.py graph query stats
+python tools/sc2.py graph query find Marine --source-class local_mod --limit 20
+python tools/sc2.py graph query show Unit:Marine --limit 30 --depth 2
+python tools/sc2.py graph query providers Button:Marine
+python tools/sc2.py graph query unresolved --contains My --limit 40
+python tools/sc2.py graph query path Abil:MyGatewayTrain Unit:MyCommando --max-depth 3
+python tools/sc2.py graph query unit-chain Unit:Marine --source-class local_mod
+python tools/sc2.py graph query ability-chain Abil:MyGatewayTrain --source-class local_mod
+python tools/sc2.py graph query actor-chain Unit:Marine --source-class local_mod
+python tools/sc2.py graph query production-chain Unit:MyCommando --source-class local_mod
 ```
 
 Prefer this deterministic query tool over loading raw XML dumps or graphify reports into the model context. It reads `catalog.sqlite` when available and falls back to `graph.json`, returning only the scoped node, edge, provider, or unresolved-reference information requested.

@@ -48,7 +48,7 @@ Windows x64 使用 Python 3.12。首次安装 Python 依赖需要可访问的包
 5. 将准备修改的 Blizzard 战役地图以 **Components** 格式保存到配置的 `paths.campaign_maps_dir` 目录。
 6. 选择项目后，将设计材料交给智能体：
    > “先定位当前项目资料目录，把设计中的持久事实写入项目 docs/design/，来源摘要写入 docs/sources.md；套件 wiki 只保存可复用规则。”
-7. 构建本地 catalog 查询索引：`python tools/build-sc2-catalog-graph.py`。
+7. 构建本地 catalog 查询索引：`python tools/sc2.py graph index --sqlite-only`。
 8. 提交修改或打开编辑器前运行快速预检：`python tools/test-suite.py`。
 9. 开发期间绝不编辑 `publish/`；它只用于最终发布包。
 
@@ -450,16 +450,16 @@ python tools/init-project.py "<主模组.SC2Mod 文件夹路径>"
 使用随仓库提供的 XML 导出、主模组及其递归组件依赖生成 SQLite 查询索引：
 
 ```powershell
-python tools/build-sc2-catalog-graph.py
+python tools/sc2.py graph index --sqlite-only
 ```
 
 构建完成后，你和 AI 智能体可以快速查询单位、技能、武器、Actor 与依赖关系，无需整篇读取大型 XML：
 
 ```powershell
-python tools/sc2-catalog-query.py find Marine
-python tools/sc2-catalog-query.py unit-chain Marine
-python tools/sc2-catalog-query.py production-chain Barracks
-python tools/sc2-catalog-query.py show CAbilTrain:BarracksTrain --limit 20
+python tools/sc2.py graph query find Marine
+python tools/sc2.py graph query unit-chain Marine
+python tools/sc2.py graph query production-chain Barracks
+python tools/sc2.py graph query show CAbilTrain:BarracksTrain --limit 20
 ```
 
 Catalog 索引是导航快照，不是运行时生效性的证明。修改重要数据前仍应核对当前 XML 和实际依赖声明。

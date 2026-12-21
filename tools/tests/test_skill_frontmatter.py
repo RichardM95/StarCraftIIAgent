@@ -1,5 +1,6 @@
 """Unit tests for tools/audit-skill-frontmatter.py (frontmatter, routing, and size checks)."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -78,6 +79,57 @@ class SkillFrontmatterTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("large-skill", failures[0])
         self.assertEqual(warnings, [])
+
+    def test_registry_consistency_checks_workflows_topics_routes_and_skill_merge(self):
+        skills = self.root / "skills"
+        integ = self.root / "integrations"
+        integ.mkdir(parents=True)
+        _write_skill(skills, "sc2-project-entry", "sc2-project-entry", "Entry.", body="Routes to `sc2-catalog-xml`.\n")
+        _write_skill(skills, "sc2-catalog-xml", "sc2-catalog-xml", "Catalog.", body="Links `sc2data-demo`.\n")
+        topic_idx = skills / "sc2data/sc2data-demo/index.md"
+        topic_idx.parent.mkdir(parents=True)
+        topic_idx.write_text("# Demo topic\n", encoding="utf-8")
+        topic_ref = skills / "sc2data/sc2data-demo/references/ref.md"
+        topic_ref.parent.mkdir(parents=True)
+        topic_ref.write_text("# Ref\n", encoding="utf-8")
+
+        cap = {
+            "workflows": {
+                "sc2-project-entry": "skills/sc2-project-entry/SKILL.md",
+                "sc2-catalog-xml": "skills/sc2-catalog-xml/SKILL.md",
+            },
+            "topics": {
+                "sc2data-demo": {
+                    "skill": "sc2-catalog-xml",
+                    "index": "skills/sc2data/sc2data-demo/index.md",
+                    "references": ["skills/sc2data/sc2data-demo/references/ref.md"],
+                }
+            },
+            "routes": [{"id": "demo", "skill": "sc2-catalog-xml", "rule": "catalog.id", "match": ["demo"]}],
+        }
+        (integ / "CAPABILITIES.json").write_text(json.dumps(cap), encoding="utf-8")
+        (integ / "SKILL-MERGE.json").write_text(
+            json.dumps({"merged": [{"source_skill": "demo", "canonical_skill": "skills/sc2data/sc2data-demo/index.md"}]}),
+            encoding="utf-8",
+        )
+        files = audit.find_skill_files(skills)
+        self.assertEqual(audit.check_registry_consistency(skills, files), [])
+
+        # Introduce missing workflow, broken topic reference, bad route skill, and stale SKILL-MERGE path
+        _write_skill(skills, "unregistered-skill", "unregistered-skill", "Extra.", body="Extra.\n")
+        cap["topics"]["sc2data-demo"]["references"].append("skills/sc2data/sc2data-demo/references/missing.md")
+        cap["routes"].append({"id": "bad", "skill": "ghost-skill", "rule": "x", "match": ["bad"]})
+        (integ / "CAPABILITIES.json").write_text(json.dumps(cap), encoding="utf-8")
+        (integ / "SKILL-MERGE.json").write_text(
+            json.dumps({"merged": [{"source_skill": "demo", "canonical_skill": "skills/sc2data/sc2data-demo/SKILL.md"}]}),
+            encoding="utf-8",
+        )
+        files = audit.find_skill_files(skills)
+        issues = audit.check_registry_consistency(skills, files)
+        self.assertTrue(any("unregistered-skill" in i for i in issues), issues)
+        self.assertTrue(any("missing reference" in i for i in issues), issues)
+        self.assertTrue(any("ghost-skill" in i for i in issues), issues)
+        self.assertTrue(any("SKILL-MERGE.json" in i for i in issues), issues)
 
 
 if __name__ == "__main__":

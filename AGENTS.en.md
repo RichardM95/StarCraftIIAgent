@@ -1,7 +1,7 @@
 # AGENTS.md — workspace entry
 
 [中文](AGENTS.md)
-<!-- translation-source: AGENTS.md; sha256: 1fc0ff3c2db892f62d8e462afe63dfb4f798444cfd79a6473b28e138ee010b51 -->
+<!-- translation-source: AGENTS.md; sha256: ec7df778eab73dfc29f537dcc40418bbf43f32d4f3c6ad49a778e76d1e4bc098 -->
 
 **Author: 扯蛋虾米.** Unified attribution: [AUTHORS](AUTHORS.en.md).
 
@@ -28,7 +28,7 @@ After cloning or moving, inspect with `python tools/sc2.py env --json --ui-langu
 
 - **Graph and domain tools:** For SC2 asset discovery, cross-file references, change impact, or Galaxy call chains, start with [sc2-graph](skills/sc2-graph/SKILL.md); keep simple edits and effective-value checks with domain tools; use CodeGraph for toolkit source code.
 - **Subagent delegation:** The primary agent handles tasks by default. Delegate to a native subagent, CLI, or MCP worker only with explicit user permission for the current task; permission applies only to that task.
-- **Unified skill library:** Located under `skills/` (router + sub-skill layout). SC2 mod/map implementation tasks load [sc2-project-entry](skills/sc2-project-entry/SKILL.md), then relevant specialists; documentation or tool maintenance reads only relevant rules and files. Local `AGENTS.md`, `agent-config.json`, `skills/`, and tool `--help`/source are the contract; global skills only locate this workspace.
+- **Unified skill library:** Located under `skills/` (router + topic-index `index.md` layout). SC2 mod/map implementation tasks load [sc2-project-entry](skills/sc2-project-entry/SKILL.md), then relevant specialists; documentation or tool maintenance reads only relevant rules and files. Local `AGENTS.md`, `agent-config.json`, `skills/`, and tool `--help`/source are the contract; global skills only locate this workspace.
 - **Issue tracking and campaign research:** Record issues in committed Markdown ledgers (see [issue-tracker.en.md](docs/agents/issue-tracker.en.md)). For campaign research, query with `tools/sc2.py graph query` first, and use `tools/sc2-reference-query.py` scoped by component, catalog family, and limit before opening matched snippets (see [research.en.md](docs/agents/research.en.md)). Bundled `DataEditorXML/` covers **WoL**, **HotS**, and **LotV** campaign/mod layers; for other bases (Nova, Co-op, custom extensions), request that export and update [data-editor-xml.md](wiki/reference/data-editor-xml.md).
 
 ## Rules before code changes

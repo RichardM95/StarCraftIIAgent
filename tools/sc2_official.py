@@ -58,12 +58,16 @@ def default_cache(install: Path) -> Path:
 
 
 def safe_path(root: Path, relative: str) -> Path:
+    return _confined_path(root, relative, root.resolve())
+
+
+def _confined_path(root: Path, relative: str, anchor: Path) -> Path:
     relative = relative.replace('\\', '/')
     parts = PurePosixPath(relative)
     if parts.is_absolute() or not parts.parts or any(p in {'.', '..'} or ':' in p for p in parts.parts):
         raise ValueError('Unsafe cache path: ' + relative)
     result = root.joinpath(*parts.parts).resolve()
-    if not result.is_relative_to(root.resolve()):
+    if not result.is_relative_to(anchor):
         raise ValueError('Cache path escapes its root: ' + relative)
     return result
 
@@ -320,9 +324,13 @@ def assess_component(files: dict[str, bytes], logical: str, parsed: dict, metada
 
 def _verified_files(root, files):
     """Keep verification independent of the XML summary store, in manifest order."""
+    # Pin containment to this inventory, including when a directory junction
+    # switches mid-read. Resolve each leaf before opening and recheck at EOF.
+    anchor = root.resolve(strict=True)
+
     def read(item):
         relative, entry = item
-        path = safe_path(root, relative)
+        path = _confined_path(root, relative, anchor)
         if not isinstance(entry, dict):
             raise ValueError('Invalid official file inventory entry: ' + relative)
         raw = path.read_bytes()
@@ -337,6 +345,8 @@ def _verified_files(root, files):
     else:
         with ThreadPoolExecutor(max_workers=8) as pool:
             yield from pool.map(read, files.items())
+    if root.resolve(strict=True) != anchor:
+        raise ValueError("Official cache root changed during validation")
 
 
 class OfficialCache:

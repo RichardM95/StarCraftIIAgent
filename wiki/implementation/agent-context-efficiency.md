@@ -15,14 +15,16 @@ Use this page when a task risks loading too much repo context. The goal is to ke
 2. For SC2 catalog questions, run deterministic catalog queries first:
 
 ```powershell
-python tools/sc2-catalog-query.py find <text> --source-class local_mod --limit 20
-python tools/sc2-catalog-query.py show <Family:Id> --limit 30 --depth 2
-python tools/sc2-catalog-query.py providers <Family:Id>
-python tools/sc2-catalog-query.py unresolved --contains <text> --limit 40
-python tools/sc2-catalog-query.py path <Family:Id> <Family:Id> --max-depth 4
-python tools/sc2-catalog-query.py unit-chain <Unit:Id> --source-class local_mod
-python tools/sc2-catalog-query.py production-chain <Unit-or-Abil:Id> --source-class local_mod
+python tools/sc2.py graph query find <text> --source-class local_mod --limit 20
+python tools/sc2.py graph query show <Family:Id> --limit 30 --depth 2
+python tools/sc2.py graph query providers <Family:Id>
+python tools/sc2.py graph query unresolved --contains <text> --limit 40
+python tools/sc2.py graph query path <Family:Id> <Family:Id> --max-depth 4
+python tools/sc2.py graph query unit-chain <Unit:Id> --source-class local_mod
+python tools/sc2.py graph query production-chain <Unit-or-Abil:Id> --source-class local_mod
 ```
+
+On Windows, ordinary `python tools/sc2.py graph query` calls automatically reuse a read-only background worker for the configured project (300s idle timeout; inspect/stop with `python tools/sc2.py graph service status|stop`, or bypass once with `--no-service`). For multi-query batches against one validated snapshot, use `python tools/sc2.py graph serve` JSON Lines; see [SC2Graph guide](../../tools/SC2GRAPH.md).
 
 3. When a catalog implementation needs a concrete official/partner precedent or English/Chinese string, run one bounded query against the component snapshot. Specify the catalog family and a likely component whenever known:
 
@@ -34,7 +36,7 @@ python tools/sc2-reference-query.py object Unit:Marine --component liberty --max
 ```
 
 Open only the returned file fragment. Record its component and line, then reuse it for the same task. The snapshot is a source of examples, not evidence of an active dependency or effective value. A refreshed snapshot does not require rebuilding the catalog graph.
-If the catalog query reports a stale index, run `python tools/build-sc2-catalog-graph.py --sqlite-only` once before using current project results. Only `--allow-stale` permits intentional inspection of old data.
+If the catalog query reports a stale index, run `python tools/sc2.py graph index --sqlite-only` once before using current project results. Only `--allow-stale` permits intentional inspection of old data.
 
 4. For historical implementation context, inspect Git history for the relevant path:
 
@@ -60,14 +62,14 @@ Local XML parsing does not catch Editor schema warnings, missing active rows, wr
 - Never edit auto-generated editor files (`MapScript.galaxy`, `Lib*.galaxy`, `ComponentList.xml`). Follow [implementation routing](../../skills/sc2-project-entry/SKILL.md#task-routing). Confirm the source entry before scripting an [isolated test map](../../skills/sc2-map-triggers/references/gui-first.md#test-maps).
 - Never paste or load whole raw XML dumps into the model context.
 - Validate XML and Galaxy syntax against engine rules before editor handoff: `python tools/test-suite.py`.
-- Avoid reading `sc2-catalog-graph-out/graph.json` or `catalog.sqlite` directly; use `tools/sc2-catalog-query.py`.
+- Avoid reading `sc2-catalog-graph-out/graph.json` or `catalog.sqlite` directly; use `python tools/sc2.py graph query`.
 - Query the component snapshot with `tools/sc2-reference-query.py`; do not run repeated whole-tree `rg` searches for each field.
 - When grepping generated/catalog folders, constrain the search with `--glob` and `--max-count` where possible.
 - Treat `wiki/log.md` as a short decision record, not as the current source of truth.
 
 ## Catalog Graph Tooling
 
-Refresh the query database with `python tools/build-sc2-catalog-graph.py --sqlite-only`. Omit that flag only when the complete JSON, GraphML, and object reports are needed. Query through `tools/sc2-catalog-query.py`.
+Refresh the query database with `python tools/sc2.py graph index --sqlite-only`. Omit that flag only when the complete JSON, GraphML, and object reports are needed. Query through `python tools/sc2.py graph query` (or `graph serve` for explicit batches; see [tools/SC2GRAPH.md](../../tools/SC2GRAPH.md)).
 
 ## Tool Failure Recovery
 

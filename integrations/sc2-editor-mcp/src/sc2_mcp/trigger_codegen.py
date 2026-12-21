@@ -326,9 +326,8 @@ class Generator:
             if any(c.tag not in {'ParameterDef','ValueType','ValuePreset','ValueElement','Comment'} for c in e):self.error('ambiguous preset flags',d,key)
             for v in variants:
                 vd,vk,ve=self.resolve(v,d,key)
-                groups=[(pk,p) for pk,p in vd.elements.items() if pk[0]==vk[0] and pk[1]=='Preset'
-                        and p.find('PresetAsBits') is not None and p.find("BaseType[@Value='int']") is not None
-                        and any(c.get('Id')==vk[2] and c.get('Type')=='PresetValue' for c in p.findall('Item'))]
+                groups=[(pk,p) for pk,p in self._preset_parents(vd,vk)
+                        if p.find('PresetAsBits') is not None and p.find("BaseType[@Value='int']") is not None]
                 value=ve.findtext('Value','')
                 if len(groups)!=1 or not re.fullmatch(r'[A-Za-z_]\w*|\d+',value):self.error('preset flags require one explicit integer bit group',vd,vk)
                 parents.append((str(vd.path),groups[0][0]));members.append(value)
@@ -460,8 +459,7 @@ class Generator:
                 # Named NativeLib integer presets are backed by the active generated
                 # header. Use that declaration, never infer their ordinal from labels.
                 name=el.findtext('Identifier','')
-                parents=[p for pk,p in dd.elements.items() if pk[0]==k[0] and pk[1]=='Preset'
-                         and any(c.get('Type')=='PresetValue' and c.get('Id')==k[2] for c in p.findall('Item'))]
+                parents=[p for pk,p in self._preset_parents(dd,k)]
                 if (k[0]=='Ntve' and len(parents)==1 and re.fullmatch(r'[A-Za-z_]\w*',name)
                         and parents[0].find('PresetInteger') is not None
                         and parents[0].find('BaseType') is not None and parents[0].find('BaseType').get('Value')=='int'
@@ -572,6 +570,22 @@ class Generator:
         from .trigger_compatibility import legacy_integer_preset
         return legacy_integer_preset(self,d,key)
 
+    def _preset_parents(self, document, key):
+        # Index candidates only. Each consumer still validates its own rules
+        # for Library, duplicate items, flags and declaration shape.
+        slot = id(document)
+        index = self.__dict__.setdefault('_preset_index', {})
+        if slot not in index:
+            groups = {}
+            for pk, parent in getattr(document, 'elements', {}).items():
+                if pk[1] != 'Preset' or parent is None:
+                    continue
+                ids = {r.get('Id') for r in parent.findall('Item') if r.get('Type') == 'PresetValue'}
+                for ident in ids:
+                    groups.setdefault((pk[0], ident), []).append((pk, parent))
+            index[slot] = groups
+        return index[slot].get((key[0], key[2]), ())
+
     def implicit_integer_preset(self,d,key,el):
         # Exact implicit PresetInteger group: a Value-less PresetValue whose single parent Preset in the
         # same document lists it by direct PresetValue refs (no Library for map-local references), the
@@ -583,15 +597,14 @@ class Generator:
         if not valid_labels(self,d,key,el):return None
         if {c.tag for c in el}-{'Identifier','DefinesDefault','Label'} or any(len(c) or c.attrib for c in el if c.tag!='Label'):return None
         if len(el.findall('Identifier'))>1:return None
-        elements=dict(getattr(d,'elements',{}))
+        elements=getattr(d,'elements',{})
         allowed={'Identifier','Label','PresetInteger','PresetGenConstVar','BaseType','Item'}
         attributes={'Type','Id','Library'} if key[0] else {'Type','Id'}
         def refs_ok(ref):
             return (set(ref.attrib)==attributes and ref.get('Type')=='PresetValue'
                     and ref.get('Library','')==key[0] and not len(ref) and bool((ref.get('Id') or '').strip()))
         parents=[]
-        for ek,ev in elements.items():
-            if ek[1]!='Preset' or ek[0]!=key[0] or ev is None:continue
+        for ek,ev in self._preset_parents(d,key):
             refs=ev.findall('Item')
             keys=[(ek[0],'PresetValue',r.get('Id')) for r in refs if refs_ok(r)]
             if key in keys:parents.append((ev,refs,keys))

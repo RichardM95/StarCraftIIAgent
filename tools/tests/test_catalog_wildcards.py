@@ -102,6 +102,20 @@ class CatalogWildcardTests(unittest.TestCase):
         s.conn.execute("UPDATE nodes SET source_classes=? WHERE id=?", (json.dumps(["base", "local"]), "a"))
         self.assertEqual(list(s.stats()[-1].items()), [("base", 2), ("local", 2), ("local_mod", 1)])
 
+    def test_stats_ties_preserve_sqlite_group_order(self):
+        s = self.store
+        s.conn.close()
+        s.conn = sqlite3.connect(s.path)
+        s.conn.execute("CREATE TABLE edges(id TEXT)")
+        s.conn.execute("DELETE FROM nodes")
+        for family in ("Z", None, "A"):
+            s.conn.execute("INSERT INTO nodes(kind, catalog_family, source_classes) VALUES(?,?,?)",
+                           ("catalog_object", family, json.dumps([str(family)])))
+        nodes, edges, kinds, families, sources = s.stats()
+        self.assertEqual((nodes, edges, kinds), (3, 0, {"catalog_object": 3}))
+        self.assertEqual(list(families), [None, "A", "Z"])
+        self.assertEqual(list(sources), ["Z", "None", "A"])
+
     def test_query_summary_scope(self):
         from types import SimpleNamespace
         from sc2_official import graph_summaries

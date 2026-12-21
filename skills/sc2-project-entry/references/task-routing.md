@@ -6,7 +6,7 @@ Select the matching row and load only the relevant specialist skill.
 
 | Domain / Task | Primary Skill | First Effective Action & Key Reference |
 |---|---|---|
-| Find assets, providers, cross-file declarations, impact, or Galaxy callers | [sc2-graph](../../sc2-graph/SKILL.md) | Run `search`/`resolve`, `references`/`explore`/`impact`, or `symbols`/`trace` on the explicit project. Skip for single effective values. |
+| Find assets, providers, cross-file declarations, impact, numeric/range solving, mixed-task routing, or Galaxy callers | [sc2-graph](../../sc2-graph/SKILL.md) | Use `sc2_graph_route` / `sc2_graph_prepare`, `search`/`resolve`, `references`/`explore`/`impact`, `solve`/`mechanism`, or `symbols`/`trace` on the explicit project ([SC2Graph guide](../../../tools/SC2GRAPH.md)). Skip setup for single effective values. |
 | Write or edit mod XML (units, abilities, behaviors, effects, weapons, upgrades, validators, footprints) | [sc2-catalog-xml](../../sc2-catalog-xml/SKILL.md) | Use `sc2_graph_explain` for effective fields and `sc2_graph_effective_references` for inherited references (`wiki/implementation/xml-patterns.md`, `catalog-rules.md`). |
 | Deep actor work (`CActorUnit`/Action/Model/Beam/Sound, VFX/audio, texture swaps, morph transitions, inactive extraction) | [sc2-actor-system](../../sc2-actor-system/SKILL.md) | Query active effective actor chain (`wiki/reference/actors.md`, `editor-roundtrip-and-actors.md`). |
 | Extract, validate, or publish custom unit data chains or merge mod layers | [sc2-unit-migration](../../sc2-unit-migration/SKILL.md) | Audit dependency conflicts and unit closure first (`wiki/guides/unit-migration.md`). |

@@ -27,7 +27,7 @@
 
 - **图谱与领域工具：** 查 SC2 素材来源、跨文件引用、修改影响或 Galaxy 调用链时，优先按 [sc2-graph](skills/sc2-graph/SKILL.md) 选操作；简单改值与有效值核对沿用领域工具；CodeGraph 用于套件源码。
 - **子代理委派：** 主智能体默认执行。当前任务须经用户明确允许使用子代理，才可委派给原生子代理、CLI 或 MCP 工作者，许可仅适用于该任务。
-- **统一技能库：** 位于 `skills/`（router + sub-skill 布局）。SC2 模组/地图实现加载 [sc2-project-entry](skills/sc2-project-entry/SKILL.md) 再按主题加载专用技能；普通文档或工具维护只读相关规则与文件。本工作区的 `AGENTS.md`、`agent-config.json`、`skills/` 与工具 `--help`/源码是当前契约，全局技能只负责入口定位。
+- **统一技能库：** 位于 `skills/`（router + 知识专题 `index.md` 布局）。SC2 模组/地图实现加载 [sc2-project-entry](skills/sc2-project-entry/SKILL.md) 再按主题加载专用技能；普通文档或工具维护只读相关规则与文件。本工作区的 `AGENTS.md`、`agent-config.json`、`skills/` 与工具 `--help`/源码是当前契约，全局技能只负责入口定位。
 - **问题追踪与战役研究：** 问题记在 Markdown 账本中（见 [issue-tracker.md](docs/agents/issue-tracker.md)）。战役研究先用 `tools/sc2.py graph query`，查官方案例用 `tools/sc2-reference-query.py` 限定组件、catalog 类型与结果数再读命中片段（见 [research.md](docs/agents/research.md)）。预包含的 `DataEditorXML/` 覆盖 **WoL**、**HotS**、**LotV** 战役/模组层；若项目使用不同基础（Nova、Co-op、自定义扩展），向用户索取该导出并更新 [data-editor-xml.md](wiki/reference/data-editor-xml.md)。
 
 ## 关键规则（任何代码变更前必须知道）

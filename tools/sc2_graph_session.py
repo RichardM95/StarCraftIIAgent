@@ -114,7 +114,7 @@ class Inputs:
                 item = Path(key)
                 if (item.is_absolute() and item.as_posix() == key and ".." not in item.parts
                         and item.suffix.casefold() not in SUFFIXES):
-                    groups[item.parent].append(item)
+                    groups[item.parent].append((key, item))
             self.groups = groups
             roots = set(mods)
             for directory in groups:
@@ -149,9 +149,10 @@ class Inputs:
                     return {}
                 with os.scandir(directory) as entries:
                     names = {e.name for e in entries
-                             if e.is_file(follow_symlinks=False) and not (getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)
+                             if e.is_file(follow_symlinks=False)
+                             and not (getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)
                                       & stat.FILE_ATTRIBUTE_REPARSE_POINT)}
-                return {p.as_posix(): p for p in items if p.name in names}
+                return {key: item for key, item in items if item.name in names}
             except (OSError, RuntimeError):
                 return {}
 

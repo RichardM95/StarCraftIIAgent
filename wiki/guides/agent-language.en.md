@@ -1,7 +1,7 @@
 # Interface language and personal preferences
 
 [中文](agent-language.md)
-<!-- translation-source: wiki/guides/agent-language.md; sha256: 5fc61cb5d06858b3e7fce4935452843cec8b5fec5b7d2f6ea9995391ab03ecdd -->
+<!-- translation-source: wiki/guides/agent-language.md; sha256: d0022a7dde8d1b1605d48dab517063cc29cee796c114abf49a4995a7ad1242e3 -->
 
 The usage layer supports Simplified Chinese and English, with separate linked pages. Deep API references, raw game data and third-party files retain their original language; the agent explains them in the chosen language and identifies the source language. Skills retain one name and authoritative rule source.
 
@@ -20,8 +20,8 @@ python tools/agent-language.py
 python tools/agent-language.py --set en
 python tools/agent-language.py --set zh-CN
 python tools/agent-language.py --set auto
-python tools/sc2-catalog-query.py --ui-language en --no-auto-rebuild stats
-python tools/sc2-catalog-query.py --ui-language zh-CN --locale enUS --no-auto-rebuild stats
+python tools/sc2.py graph query --ui-language en --no-auto-rebuild stats
+python tools/sc2.py graph query --ui-language zh-CN --locale enUS --no-auto-rebuild stats
 ```
 
 No arguments or --json only display language, source, saved preference and preference path; they create nothing. Only --set saves. Default: `%LOCALAPPDATA%/StarCraftIIAgent/preferences.json`; without LOCALAPPDATA on other systems: `~/.config/StarCraftIIAgent/preferences.json`. Override with `SC2AGENT_PREFERENCES_FILE` for isolated tests or portable use. Preferences are personal, outside project config and version control. Saving preserves unrelated valid JSON fields; --set explicitly repairs corrupt files.

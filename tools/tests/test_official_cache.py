@@ -27,6 +27,34 @@ from sc2_catalog_inputs import index_inputs, inventory, save_manifest, changed_i
 from sc2_triggers import Target, check
 
 
+class OfficialInventoryTests(unittest.TestCase):
+    def test_inventory_rechecks_root_and_confines_each_leaf(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            with patch.object(Path, "resolve", side_effect=[root, root / "replacement"]):
+                with self.assertRaisesRegex(ValueError, "root changed"):
+                    list(official._verified_files(root, {}))
+            # A redirected parent cannot authorize a leaf outside the original root.
+            with patch.object(Path, "resolve", return_value=root.parent / "outside.xml"):
+                with self.assertRaisesRegex(ValueError, "escapes"):
+                    official._confined_path(root, "folder/file.xml", root)
+
+    def test_each_inventory_reads_and_hashes_current_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            name = "mods/core.sc2mod/base.sc2data/gamedata/unitdata.xml"
+            path = root / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"<Catalog/>")
+            info = {name: dict(size=10, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), casc_path=name)}
+            self.assertEqual(len(list(official._verified_files(root, info))), 1)
+            previous = path.stat()
+            path.write_bytes(b"<Changed/>")
+            os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                list(official._verified_files(root, info))
+
+
 class LocalArchiveViewTests(unittest.TestCase):
     def setUp(self):
         self.key = bytes(range(16))

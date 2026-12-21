@@ -35,7 +35,13 @@ def _arguments(source, start):
     raise SC2Error('trigger_template_invalid', 'unterminated template macro', offset=start)
 
 
+_MACRO = re.compile(r'#([A-Z]+)\b')
+_SPECIAL = re.compile(r'["/#]')
+
+
 def expand(source, render):
+    if '#' not in source:
+        return source
     result = []
     position = 0
     while position < len(source):
@@ -44,16 +50,18 @@ def expand(source, render):
             result.append(literal.group())
             position = literal.end()
             continue
-        macro = re.match(r'#([A-Z]+)\b', source[position:])
+        macro = _MACRO.match(source, position)
         if macro:
-            position += macro.end()
+            position = macro.end()
             args = []
             if position < len(source) and source[position] == '(':
                 args, position = _arguments(source, position + 1)
             result.append(render(macro[1], args))
         else:
-            result.append(source[position])
-            position += 1
+            special = _SPECIAL.search(source, position + 1)
+            end = special.start() if special else len(source)
+            result.append(source[position:end])
+            position = end
     return ''.join(result)
 
 

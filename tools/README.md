@@ -24,11 +24,11 @@
 | **扫描离线 GUI 生成覆盖** | `python tools/sc2-trigger-coverage.py --ui-language zh-CN --target "<地图或模组>"` | 可重复传入目标，按声明定位首个生成失败；`--check-static` 对完整闭包增加内存静态检查。见[覆盖诊断](../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界) |
 | **诊断或同步官方 CASC 来源** | `python tools/sc2-official-cache.py probe --ui-language zh-CN` | [内置原生库探测、单文件提取与显式同步](../wiki/reference/official-casc-cache.md)；sync 默认预览，通过校验并加 --apply 才发布共用缓存 |
 | **迁移自定义单位数据链** | `python tools/sc2-migrate.py plan --source "<来源.SC2Mod>" --target "<目标.SC2Mod>"` | [分析、选择、包导出与事务导入](../wiki/guides/unit-migration.md)；真实写入需显式 --apply |
-| **查询单位、技能或数据链** | `python tools/sc2-catalog-query.py <cmd>` | 节省上下文的 catalog 查询：查找对象、解析引用并输出依赖链，无需载入大型 XML |
+| **查询单位、技能或数据链** | `python tools/sc2.py graph query <cmd>` | 节省上下文的 catalog 查询：查找对象、解析引用并输出依赖链；Windows 自动复用常驻只读查询服务（见 [SC2Graph 指南](SC2GRAPH.md)） |
 | **查询精确样例对象** | `python tools/sc2-reference-query.py object Unit:Marine --component liberty` | 返回组件中的完整 XML 对象；可用 `--max-chars` 限制输出 |
 | **核对或更新组件快照** | `python tools/refresh-sc2-reference.py --mods <目录> --campaigns <目录> --cm <目录>` | 默认只核对；确认差异后加 `--apply`，保留旧版备份 |
 | **查找官方/合作组件案例或本地化** | `python tools/sc2-reference-query.py find <term> --family <Family> --component <name> --limit 20` | 按组件、数据类型和语言限定只读样例搜索 |
-| **刷新 catalog 查询数据库** | `python tools/build-sc2-catalog-graph.py --sqlite-only` | 输入变化时只更新查询用 SQLite；完整图与报告去掉此参数 |
+| **刷新 catalog 查询数据库** | `python tools/sc2.py graph index --sqlite-only` | 输入变化时只更新查询用 SQLite；完整图与报告去掉此参数 |
 | **预览/部署模组到 SC2** | `python tools/deploy-mod.py --dry-run` | 只显示源与目标；核对后去掉 `--dry-run` 复制组件 |
 | **检查 GameStrings/本地化锚点** | `python tools/audit-gamestrings-anchors.py` | 只读检查 GameData XML 文本引用与缺失键 |
 | **Editor 保存后恢复字符串锚点** | `python tools/audit-gamestrings-anchors.py --fill` | 写入当前源，从 `ObjectStrings.txt` 恢复缺失键 |
@@ -68,15 +68,16 @@ GUI 触发器使用独立的 `sc2-trigger-query.py`：`build` 从明确指定的
 
 以下工具用于浏览 Blizzard 和自定义 catalog 数据，避免直接读取大型 XML 导出：
 
-- **`sc2-catalog-query.py`**——主要的节省上下文查询工具，使用 `<项目资料>/runtime/catalog/catalog.sqlite`（或 `graph.json`）：
-  - 查找对象：`python tools/sc2-catalog-query.py find <term> --source-class local_mod`
-  - 检查单位链：`python tools/sc2-catalog-query.py unit-chain <Unit:Id>`
-  - 检查生产链：`python tools/sc2-catalog-query.py production-chain <Unit:Id>`
-  - 检查 Actor 链：`python tools/sc2-catalog-query.py actor-chain <Actor:Id>`
-  - 跟踪依赖：`python tools/sc2-catalog-query.py show <Family:Id> --limit 30 --depth 2`
-  - 查找未解析引用：`python tools/sc2-catalog-query.py unresolved --contains <term>`
-- 默认索引用输入清单检查文件增删、大小与修改时间。已选择项目的默认 SQLite 缺失、过期或需要升级时，查询会先自动重建，再继续原命令；有效索引不重建。显式 `--db` / `--graph`、未选择项目的参考索引保持只读。严格只读查询加 `--no-auto-rebuild`；`--allow-stale` 关闭自动刷新并标记历史调查。项目配置失效、源缺失、身份冲突或清单损坏时停止并提示修复。怀疑同大小、同时间的内容替换时，加 `--verify-input-hashes`。手动刷新仍可运行 `python tools/build-sc2-catalog-graph.py --sqlite-only`；完整图与报告需去掉此参数。
-- **`build-sc2-catalog-graph.py`**——从顶层 TXT 参考导出、非活动导出、配置的主 Mod 与递归解析的本地组件依赖构建索引。日常刷新用 `--sqlite-only`，跳过大型 JSON、GraphML 和对象摘要；需要完整图报告时不加参数。主模组定义标记为 `local_mod`，依赖定义标记为 `active_component_dependency`。构建在创建输出目录前检查活动依赖；缺失或损坏默认停止。`--official-research` 仅开放经过校验、加载关系未确认的官方缓存来源，归入 `reference_export`；默认项目自动刷新使用此模式。
+- **`sc2.py graph query`**（底层脚本 `sc2-catalog-query.py`）——主要的节省上下文查询工具，使用 `<项目资料>/runtime/catalog/catalog.sqlite`（或 `graph.json`）：
+  - 查找对象：`python tools/sc2.py graph query find <term> --source-class local_mod`
+  - 检查单位链：`python tools/sc2.py graph query unit-chain <Unit:Id>`
+  - 检查生产链：`python tools/sc2.py graph query production-chain <Unit:Id>`
+  - 检查 Actor 链：`python tools/sc2.py graph query actor-chain <Actor:Id>`
+  - 跟踪依赖：`python tools/sc2.py graph query show <Family:Id> --limit 30 --depth 2`
+  - 查找未解析引用：`python tools/sc2.py graph query unresolved --contains <term>`
+  - 常驻服务与批量会话：Windows 下默认自动复用只读常驻进程（空闲 300s 退出）；用 `python tools/sc2.py graph service status|stop` 查看或停止、`--no-service` 单次直查、`python tools/sc2.py graph serve` 开启手动 JSON Lines 批量快照会话（详见 [SC2Graph 指南](SC2GRAPH.md)）。
+- 默认索引用输入清单检查文件增删、大小与修改时间。已选择项目的默认 SQLite 缺失、过期或需要升级时，查询会先自动重建，再继续原命令；有效索引不重建。显式 `--db` / `--graph`、未选择项目的参考索引保持只读。严格只读查询加 `--no-auto-rebuild`；`--allow-stale` 关闭自动刷新并标记历史调查。项目配置失效、源缺失、身份冲突或清单损坏时停止并提示修复。怀疑同大小、同时间的内容替换时，加 `--verify-input-hashes`。手动刷新仍可运行 `python tools/sc2.py graph index --sqlite-only`；完整图与报告需去掉此参数。
+- **`sc2.py graph index`**（底层脚本 `build-sc2-catalog-graph.py`）——从顶层 TXT 参考导出、非活动导出、配置的主 Mod 与递归解析的本地组件依赖构建索引。日常刷新用 `--sqlite-only`，跳过大型 JSON、GraphML 和对象摘要；需要完整图报告时不加参数。主模组定义标记为 `local_mod`，依赖定义标记为 `active_component_dependency`。构建在创建输出目录前检查活动依赖；缺失或损坏默认停止。`--official-research` 仅开放经过校验、加载关系未确认的官方缓存来源，归入 `reference_export`；默认项目自动刷新使用此模式。
 - 索引输入清单版本为8，包含实际 `Type="info"` 文件、关系与遍历记录、加载规则证据及依赖完整性状态。旧版索引需重建；可验证的默认项目索引自动升级，身份不明或清单损坏时需显式处理。清单不替代当前组件证据。缺失依赖问题逐项保留，不伪造补齐结果。`project.resolve_dependencies_recursive=false`也属于受限主组件调查：构建与查询必须显式允许部分调查，并标明递归被配置关闭。
 - 官方研究模式的默认定位、分项证据与严格验收边界见 [CASC 缓存](../wiki/reference/official-casc-cache.md#官方研究查询)。其他部分调查需要显式 `--allow-incomplete-dependencies`：构建保存 `partial` 和缺失/损坏清单；每次查询再次带该参数并显示部分调查警告。它只允许读取现有数据，不能据此确认完整有效值、写回或通过依赖验收；`--allow-stale` 仅允许历史快照，不能代替部分依赖权限。inspection工具的JSON也包含依赖状态。
 - 临时组件调查示例：`python tools/inspect-mod-dependencies.py --mod-dir "<组件>" --mods-dir "<Mods>" --json`；预检对应 `python tools/test-suite.py --mod-dir "<组件>" --mods-dir "<Mods>" --include-dependencies`。非标准布局必须给出依赖根，不猜父目录。

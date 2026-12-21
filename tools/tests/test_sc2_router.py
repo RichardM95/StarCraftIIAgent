@@ -55,6 +55,12 @@ class Reports(unittest.TestCase):
         self.assertEqual(sc2.suggested_checks("攻击波")[0]["rule"], "wave.scaling")
         self.assertEqual(sc2.suggested_checks("skill frontmatter")[0]["rule"], "skills.metadata")
         self.assertEqual(sc2.suggested_checks("文档链接")[0]["rule"], "docs.links")
+        self.assertEqual(sc2.suggested_checks("Actor 表现事件")[0]["skill"], "sc2-actor-system")
+        self.assertEqual(sc2.suggested_checks("Bank 跨关恢复")[0]["skill"], "sc2-bank-system")
+        self.assertEqual(sc2.suggested_checks("肉鸽商店刷新")[0]["skill"], "sc2-roguelike-mechanics")
+        self.assertEqual(sc2.suggested_checks("单位迁移")[0]["skill"], "sc2-unit-migration")
+        with self.assertRaises(SystemExit):
+            sc2.parser().parse_args(["start", "--risk", "invalid_risk"])
 
     def test_intent_composition(self):
         for query, rules in [
