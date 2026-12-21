@@ -1,6 +1,14 @@
 """SC2 command router. Existing commands retain their own argument parsers."""
 import sys
 
+# Preserve the coverage parser and exit status without booting another interpreter.
+if __name__ == "__main__" and sys.argv[1:2] == ["coverage"]:
+    import runpy
+    from pathlib import Path
+    del sys.argv[1]
+    runpy.run_path(str(Path(__file__).with_name("sc2-trigger-coverage.py")), run_name="__main__")
+    sys.exit(0)
+
 # Avoid loading the full router and Catalog stack twice on ordinary CLI reads.
 if __name__ == "__main__" and sys.argv[1:3] == ["graph", "query"] and sys.platform == "win32":
     from pathlib import Path

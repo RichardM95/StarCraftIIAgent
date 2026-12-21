@@ -48,15 +48,17 @@ def _proof(key, request, report, payload):
     return _hash([key.hex(), hashlib.sha256(payload).hexdigest(), evidence])
 
 
-def _path(workspace, key, functions=False):
+def _path(workspace, key, functions=False, xml=False):
     directory = workspace / ".runtime" / "sc2-compiler-cache"
     path = directory / (f"functions-{key[0] % 4}.bin" if functions else f"{key[0] % _SLOTS:02d}.bin")
+    if xml:
+        path = directory / f"xml-{key[0] % 4}.bin"
     if path.resolve() != path.absolute():
         raise ValueError("redirected cache path")
     return path
 
 
-def _disk(workspace, key, data=None, *, functions=False):
+def _disk(workspace, key, data=None, *, functions=False, xml=False):
     # Optional Windows user-bound integrity protection. No plaintext fallback.
     try:
         import win32crypt
@@ -64,8 +66,8 @@ def _disk(workspace, key, data=None, *, functions=False):
     except ImportError:
         return None
     try:
-        path = _path(workspace, key, functions)
-        limit = (12 << 20) if functions else _LIMIT
+        path = _path(workspace, key, functions, xml)
+        limit = (48 << 20) if xml else (12 << 20) if functions else _LIMIT
         if data is not None and len(data) > limit:
             return None
         if data is None:
@@ -93,6 +95,7 @@ def lookup(workspace, key, request, persistent):
         data = _memory.get(key)
         if data is not None:
             _memory.move_to_end(key)
+    promote = persistent and data is not None
     if data is None and persistent:
         data = _disk(workspace, key)
     if not data or not 32 < len(data) <= _LIMIT:
@@ -100,6 +103,8 @@ def lookup(workspace, key, request, persistent):
     try:
         report = json.loads(data[32:])
         if _proof(key, request, report, data[32:]) == data[:32]:
+            if promote and _disk(workspace, key) != data:
+                _disk(workspace, key, data)
             return report
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         pass

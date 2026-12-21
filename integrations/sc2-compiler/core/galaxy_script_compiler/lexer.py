@@ -1,9 +1,15 @@
-"""Streaming stack-based lexical analyzer for StarCraft II Galaxy scripts."""
+"""Streaming stack-based lexical analyzer for StarCraft II Galaxy scripts.
+
+Modified by StarCraftIIAgent to scan ASCII identifier runs in native code.
+"""
 from __future__ import annotations
+import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 from .source_text import scanner_text
+
+_IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 # Keyword -> parser token ID mapping for Galaxy
 KEYWORDS: dict[str, int] = {
@@ -447,9 +453,7 @@ class GalaxyLexer:
             # Leading '_' enters Flex state 41 -> rule 98 (single-char ASCII 95 -> yytranslate[95]=2 syntax error).
             # Trailing '_' enters non-accepting state 77 -> Flex rolls back before trailing '_' so '_' is emitted separately.
             if _is_ascii_alpha(ch):
-                end = pos + 1
-                while end < n and (_is_ascii_alnum(text[end]) or text[end] == "_"):
-                    end += 1
+                end = _IDENTIFIER.match(text, pos, n).end()
                 if end - pos >= SCANNER_CAPACITY:
                     return self._scanner_error(buf, "identifier")
                 scanned_end = end

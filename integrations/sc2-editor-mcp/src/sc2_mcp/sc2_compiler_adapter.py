@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 REVISION = "b8aa80080df844ef1330e45a4458ffcb8e78e298"
-CORE_HASH = "d0e68b29972e9ee89c8cd395fd6809d6a57e152be9bbd79d74b644d7f9e14eb1"
+CORE_HASH = "aac11686b14b3217c8a7e5fe7ccbddf281bbca55cffe034bdaf5d0b136c7cc90"
 DISPLAY_NAME = "SC2Compiler"
 CORE = Path("integrations/sc2-compiler/core")
 PACKAGE = "galaxy_script_compiler"
@@ -309,6 +309,7 @@ def _resident(workspace):
     sys.path[:0] = [str(root), str(Path(__file__).parent)]
     from galaxy_script_compiler import record_emit
     import gc
+    import zlib
     from sc2_compiler_functions import FunctionCompiler
     limits = record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT
     compiler = FunctionCompiler()
@@ -320,13 +321,17 @@ def _resident(workspace):
             try:
                 compiler.restore(envelope['snapshot'])
                 restored = True
-            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, zlib.error):
                 compiler = FunctionCompiler()
         record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT = limits
         paths = sys.path.copy()
+        # The isolated worker processes one unit at a time. Reclaim cycles
+        # between requests instead of repeatedly scanning live parser graphs.
+        gc.disable()
         try:
             report, stats = compiler.compile(lambda semantic: compile_request(root, request, semantic))
         finally:
+            gc.enable()
             sys.path[:] = paths
         result = dict(report=report, stats=stats)
         if envelope['persist']:

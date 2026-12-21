@@ -37,6 +37,20 @@ class FunctionIndex:
     def __init__(self):
         self.files = {}
 
+    def export(self):
+        return [[path, digest.hex(), [[name, body.hex(), sorted(calls)]
+                                     for (name, body), calls in rows.items()]]
+                for path, (digest, rows) in self.files.items()]
+
+    @classmethod
+    def restore(cls, data):
+        index = cls()
+        index.files = {path: (bytes.fromhex(digest),
+                              {(name, bytes.fromhex(body)): frozenset(calls)
+                               for name, body, calls in rows})
+                       for path, digest, rows in data}
+        return index
+
     def update(self, files):
         current, reverse, changed = {}, defaultdict(set), set()
         reused = scanned = 0

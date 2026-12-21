@@ -238,6 +238,8 @@ def test_function_proofs_restart_corrupt_and_change_types(tmp_path, monkeypatch)
     second, result = run('void h() { int i; i = 2; }')
     assert result['verified'] and second['disk_restored'] and second['reused'] >= 2
     assert second['frontend']['reused_checks'] > 0
+    assert second['syntax']['reused'] == 2
+    assert second['syntax']['reused_nodes'] > 0
     bad, result = run('void h() { int i; i = false; }')
     assert not result['ok'] and result['diagnostics']
     file, = (tmp_path / '.runtime/sc2-compiler-cache').glob('functions-*.bin')
@@ -245,3 +247,213 @@ def test_function_proofs_restart_corrupt_and_change_types(tmp_path, monkeypatch)
     file.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
     cold, result = run('void h() { int i; i = 3; }')
     assert result['verified'] and not cold['disk_restored'] and cold['reused'] == 0
+
+
+def test_persistent_gui_index_exact_edit_invalid_and_corrupt(tmp_path, monkeypatch):
+    from sc2_mcp import trigger_node_index as index
+    from sc2_mcp.trigger_coverage import resident
+
+    target, mods = gui_target(tmp_path)
+    context = dict(mods_dir=str(mods))
+    source = target / 'Triggers'
+    original = source.read_text()
+    slots = {}
+
+    def disk(root, key, data=None, *, xml):
+        assert xml
+        if data is not None:
+            slots[key] = data
+        return slots.get(key)
+
+    monkeypatch.setattr(index, '_disk', disk)
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'disk')
+
+    def restart():
+        session = CoverageSession()
+        output = resident(target, context, session)
+        with monkeypatch.context() as fresh:
+            fresh.setenv('SC2_COMPILER_CACHE', 'off')
+            expected = analyze(target_for(target, str(mods)), True)
+        assert json.dumps(output, ensure_ascii=False) == json.dumps(expected, ensure_ascii=False)
+        return output['complete'], session.stats
+
+    assert restart()[0]
+    key, = slots
+    initial = slots[key]
+    ok, stats = restart()
+    assert ok and stats['xml_index'] == 'restored'
+    assert stats['functions']['scanned'] == 0
+    slots[key] = initial[:-1] + bytes([initial[-1] ^ 1])
+    ok, stats = restart()
+    assert ok and stats['gui_check'] == 'fresh'
+    source.write_text(original.replace('// test', '// edit'))
+    ok, stats = restart()
+    assert ok and stats['gui_check'] == 'incremental'
+    assert stats['references']['changed'] == 1
+    valid = slots[key]
+    source.write_text(original.replace('Id="10000003"/>', 'Id="99999999"/>'))
+    ok, stats = restart()
+    assert not ok and stats['gui_check'] == 'fresh'
+    source.write_text(original.replace('// test', 'bad !!!'))
+    assert not restart()[0]
+    assert slots[key] == valid
+    source.write_text(original.replace('// test', '// edit'))
+    # The file's mtime changed, so first recheck the node index.
+    assert restart()[0]
+    assert restart()[1]['xml_index'] == 'restored'
+
+
+def test_function_tree_rebinds_identifiers_and_preserves_diagnostics(monkeypatch):
+    from sc2_mcp import sc2_compiler_adapter as adapter
+    from sc2_mcp.agent_bridge import root
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'off')
+    worker = adapter.ResidentWorker()
+
+    def compare(text):
+        request = dict(entry='a.galaxy', files={'a.galaxy': text})
+        result = worker.run(root, request)
+        fresh = adapter.analyze(root, request)
+        fresh.pop('recovery')
+        result.pop('_closure_complete')
+        assert result == fresh
+        return result['ok']
+
+    source = 'int value = 1;\nint f(int p) { return value + p; }\n'
+    try:
+        assert compare(source)
+        assert compare('\n\n' + source.replace('= 1', '= 2'))
+        assert worker.stats['syntax']['reused'] == 1
+        assert not compare(source.replace('value =', 'other ='))
+        assert not compare(source.replace('int value = 1', 'bool value = true'))
+        assert not compare(source.replace('p;', 'p + ;'))
+        assert compare(source)
+        assert worker.stats['syntax']['reused'] == 1
+    finally:
+        worker.close()
+
+
+def test_xml_index_preserves_layout_and_ignores_only_flag_indentation():
+    from types import SimpleNamespace
+    from xml.etree import ElementTree as ET
+    from sc2_mcp.trigger_node_index import index
+
+    key = ('', 'Trigger', 'a')
+    xml = '<TriggerData><Element Type="Trigger" Id="a"><Identifier>T</Identifier>\n <InitOff/>\n <Event Id="b"/></Element></TriggerData>'
+
+    def document(text):
+        root = ET.fromstring(text)
+        return SimpleNamespace(root=root, elements={key: root[0]})
+
+    original = document(xml)
+    index(original)
+    prior = original._coverage_index
+    neutral = set()
+    assert index(document(xml.replace('<InitOff/>', '')), prior, 'file', neutral) == {('file', key)}
+    assert neutral == {('file', key)}
+    neutral.clear()
+    assert index(document(xml.replace('"b"', '"c"')), prior, 'file', neutral) == {('file', key)}
+    assert not neutral
+    assert index(document(xml.replace('<TriggerData>', '<TriggerData><Root/>')), prior, 'file', neutral) is None
+
+
+def test_cross_task_fragment_promotion_rebase_and_invalidation(tmp_path, monkeypatch):
+    from sc2_mcp import trigger_node_index as index
+    from sc2_mcp.trigger_coverage import resident
+    root, mods = gui_target(tmp_path)
+    context = dict(mods_dir=str(mods))
+    source = root / 'Triggers'
+    xml = source.read_text().replace('</Root>', '<Item Type="Trigger" Id="20000001"/></Root>')
+    xml = xml.replace('</TriggerData>', """
+      <Element Type="Trigger" Id="20000001"><Identifier>End</Identifier>
+        <Action Type="FunctionCall" Id="20000003"/></Element>
+      <Element Type="FunctionCall" Id="20000003"><FunctionDef Type="FunctionDef" Library="Ntve" Id="00000123"/>
+        <ScriptCode>// unaffected</ScriptCode></Element></TriggerData>""")
+    slots = {}
+
+    def disk(workspace, key, data=None, *, xml):
+        assert xml
+        if data is not None:
+            slots[key] = data
+        return slots.get(key)
+
+    monkeypatch.setattr(index, '_disk', disk)
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'memory')
+    source.write_text(xml)
+    live = CoverageSession()
+    assert resident(root, context, live)['complete'] and not slots
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'disk')
+    assert resident(root, context, live)['complete']
+    assert live.stats['xml_index'] == 'promoted'
+    resumed = CoverageSession()
+    assert resident(root, context, resumed)['complete']
+    assert resumed.stats['xml_index'] == 'restored'
+
+    def compare(text, session):
+        source.write_text(text)
+        actual = resident(root, context, session)
+        with monkeypatch.context() as m:
+            m.setenv('SC2_COMPILER_CACHE', 'off')
+            expected = analyze(target_for(root, str(mods)), True)
+        assert json.dumps(actual, ensure_ascii=False) == json.dumps(expected, ensure_ascii=False)
+        return actual['complete']
+
+    assert compare(xml.replace('// test', '// longer\n// text'), resumed)
+    assert resumed.stats['disk_fragments']
+    assert resumed.stats['triggers'] == {'generated': 1, 'reused': 1}
+    before = slots.copy()
+    assert not compare(xml.replace('// test', 'oops !!!'), CoverageSession())
+    assert not compare(xml.replace('Id="10000003"/>', 'Id="99999999"/>'), CoverageSession())
+    assert slots == before
+    state = CoverageSession()
+    assert compare(xml.replace('10000001"/><Item Type="Trigger" Id="20000001"',
+                               '20000001"/><Item Type="Trigger" Id="10000001"'), state)
+    assert state.stats['triggers']['reused'] == 0
+
+
+def test_fragment_data_codec_fails_closed():
+    from sc2_mcp.trigger_node_index import pack_fragments, unpack_fragments
+    data = ({('lib', ('a', 'b')): {'state': (b'abc', frozenset({'x'})), 'reads': {1, 2}}},
+            {1: ('file', 'id')}, ({'$': 'key'}, {}))
+    payload = pack_fragments(data)
+    assert unpack_fragments(payload) == data
+    for invalid in (b'', b'wrong', payload[:-3], payload + b'extra'):
+        assert unpack_fragments(invalid) == ({}, {}, None)
+
+
+def test_formatted_report_preserves_bytes_and_escaping():
+    from sc2_compiler_service import _formatted_json
+    report = {'path': 'C:\\folder\\中文\n\t"✓"', 'items': [True, False, None, -1, 2.5, {}, []],
+              'keys': [('a', 'b', 'x' * 1200)] * 120, 'large': [{'number': i} for i in range(8000)]}
+    for sample in (report, {1: 'integer key'}, {'nested': [report, report]}):
+        assert _formatted_json(sample) == json.dumps(sample, ensure_ascii=False, indent=2).encode()
+
+
+def test_composite_type_proofs_recheck_dimensions_and_incomplete_types():
+    from types import SimpleNamespace as Row
+    from sc2_mcp.sc2_compiler_functions import SemanticProofs
+
+    def shape(kind, name, inner=None, count=0):
+        t = Row(kind=kind, mangled=name, inner=inner, size=4, array_len=count)
+        t.strip_const = lambda: t
+        return t
+
+    base = shape('prim', '4')
+    arr = shape('array', 'A', base, 2)
+    ref = shape('arrayref', 'R', arr)
+    unit = Row(current_func_sym=Row(defined_file='test', name='f', gtype=Row(mangled='f')))
+    calls = []
+
+    def convert(src, dst):
+        calls.append(src.array_len)
+        return (True, None) if src.array_len == 2 else (False, 'bad')
+
+    proof = SemanticProofs({}, {})
+    first = proof._check(unit, convert, 'check_assign_convert')
+    assert first(arr, ref)[0] and first(arr, ref)[0] and proof.local_hits == 1
+    next_proof = SemanticProofs(proof.current, {})
+    again = next_proof._check(unit, convert, 'check_assign_convert')
+    assert again(arr, ref)[0] and next_proof.composite_hits == 1
+    for length in (3, None):
+        arr.array_len = length
+        assert not again(arr, ref)[0]
+    assert calls == [2, 3, None]

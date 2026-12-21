@@ -5,99 +5,25 @@ import marshal
 import zlib
 
 
-def _same(left, right):
-    pending = [(left, right)]
-    while pending:
-        a, b = pending.pop()
-        if (a.tag != b.tag or a.attrib != b.attrib or a.text != b.text or a.tail != b.tail
-                or len(a) != len(b)):
-            return False
-        pending.extend(zip(a, b))
-    return True
-
-
-def _reference_neutral(left, right, kind):
-    """Only ignore edits invisible to walk(), validate_call and ownership checks."""
-    def children(e):
-        return [n for n in e if not (kind == 'Trigger' and n.tag in ('InitOff', 'FlagInitiallyOff')
-                                     and not n.attrib and not len(n))]
-    a, b = children(left), children(right)
-    return (left.attrib == right.attrib and len(a) == len(b)
-            and all((x.tag == y.tag and x.attrib == y.attrib and x.text == y.text
-                     and len(x) == len(y) and all(_same(u, v) for u, v in zip(x, y)))
-                    or (kind == 'FunctionCall' and x.tag == y.tag == 'ScriptCode'
-                                   and x.attrib == y.attrib and not len(x) and not len(y))
-                    for x, y in zip(a, b)))
-
-
-def _stream_pairs(data, root):
-    """Compare a prior XML image one declaration at a time, in registration order."""
-    import io
-    from xml.etree import ElementTree as ET
-
-    stack = []
-    depth = 0
-    ready = None
-    stream = ET.iterparse(io.BytesIO(zlib.decompress(data)), events=('start', 'end'))
-    for event, element in stream:
-        # The following event makes the previous element's tail available even
-        # when the closing tag fell exactly at the parser's buffer boundary.
-        if ready is not None:
-            yield ready
-            stack[-1][0].remove(ready[0])
-            ready = None
-        if event == 'start':
-            if depth == 0 or (depth == 1 and element.tag == 'Library'):
-                expected = root if not stack else next(stack[-1][2], None)
-                if expected is None or element.tag != expected.tag or element.attrib != expected.attrib:
-                    yield None, None
-                    return
-                stack.append((element, expected, iter(expected)))
-            depth += 1
-        else:
-            depth -= 1
-            if depth == len(stack):
-                ready = (element, next(stack[-1][2], None))
-            elif depth < len(stack):
-                _, expected, remaining = stack.pop()
-                if next(remaining, None) is not None or element.text != expected.text:
-                    yield None, None
-                    return
-                if stack:
-                    stack[-1][0].remove(element)
-
-
 def _changes(old, new, neutral):
     """Only executable nodes can change. Reject registration, layout and symbol edits."""
+    from .trigger_node_index import index
     changes = set()
     for path, doc in new.items():
         prior = old[path]
         if prior.sha256 == doc.sha256:
+            if hasattr(prior, 'index'):
+                doc._coverage_index = prior.index
             continue
-        editable = {node: key for key, node in doc.elements.items()
-                    if key[1] in ('Trigger', 'FunctionCall', 'Param')}
-        if hasattr(prior, 'compressed'):
-            pairs = _stream_pairs(prior.compressed, doc.root)
+        if hasattr(prior, 'index'):
+            previous = prior.index
         else:
-            if prior.elements.keys() != doc.elements.keys() or prior.standard != doc.standard:
-                return None
-            pairs = [(prior.root, doc.root)]
-        for pair in pairs:
-            pending = [pair]
-            while pending:
-                left, right = pending.pop()
-                if left is None or right is None or left.tag != right.tag or left.attrib != right.attrib:
-                    return None
-                key = editable.get(right)
-                if key is not None:
-                    if not _same(left, right):
-                        changes.add((path, key))
-                        if _reference_neutral(left, right, key[1]):
-                            neutral.add((path, key))
-                    continue
-                if left.text != right.text or left.tail != right.tail or len(left) != len(right):
-                    return None
-                pending.extend(zip(left, right))
+            index(prior)
+            previous = prior._coverage_index
+        delta = index(doc, previous, path, neutral)
+        if delta is None:
+            return None
+        changes.update(delta)
     return changes
 
 
@@ -115,8 +41,11 @@ def _mapping(row, docs):
 
 class Fragments:
     """Private per-generation transaction. Publish only after input verification."""
-    def __init__(self, target, sources, capability, previous=None):
+    def __init__(self, target, sources, capability, previous=None, restored=None):
         self.packed = None
+        self.portable = b''
+        self.published = False
+        self.disk_reuse = False
         self.docs = {str(d.path): d for d in target.documents}
         paths = {d.path.as_posix() for d in target.documents}
         self.scope = (str(target.path), target.context_fingerprint, capability,
@@ -134,6 +63,16 @@ class Fragments:
         self.locals = sha256()
         self.globals = None
         self.previous_globals = None
+        if restored and (not previous or previous.scope != self.scope):
+            from .sc2_compiler_cache import _hash
+            scope, docs, payload = restored
+            if scope == _hash(self.scope).hex() and list(docs) == list(self.docs):
+                old = {p: SimpleNamespace(sha256=h, index=i) for p, (h, i) in docs.items()}
+                self.changed = _changes(old, self.docs, self.neutral)
+                if self.changed is not None:
+                    from .trigger_node_index import unpack_fragments
+                    self.old, self.prior_calls, self.previous_globals = unpack_fragments(payload)
+                    self.disk_reuse = self.previous_globals is not None
         if previous and previous.scope == self.scope:
             self.changed = _changes(previous.docs, self.docs, self.neutral)
             if self.changed is not None:
@@ -176,17 +115,24 @@ class Fragments:
             return dict(errors=list(target.problems)), 'incremental'
         return full(target, node_limit=0, _call_cache=self), 'fresh'
 
-    def release_xml(self):
+    def release_xml(self, *, persist=False):
         """Keep the old comparison input without retaining millions of ET objects."""
         from .errors import SC2Error
+        from .trigger_node_index import index
         compact = {}
         for path, doc in self.docs.items():
             raw = doc.path.read_bytes()
             if sha256(raw).hexdigest() != doc.sha256:
                 raise SC2Error('trigger_inputs_changed', 'GUI document changed during snapshot')
-            compact[path] = SimpleNamespace(sha256=doc.sha256, compressed=zlib.compress(raw, 1))
+            if not hasattr(doc, '_coverage_index'):
+                index(doc)
+            compact[path] = SimpleNamespace(sha256=doc.sha256, index=doc._coverage_index)
         self.docs = compact
-        self.packed = zlib.compress(marshal.dumps((self.items, self.calls, self.globals)), 1)
+        values = (self.items, self.calls, self.globals)
+        if persist:
+            from .trigger_node_index import pack_fragments
+            self.portable = pack_fragments(values)
+        self.packed = zlib.compress(marshal.dumps(values), 1)
         self.items = self.calls = self.globals = None
 
     def finish(self):
