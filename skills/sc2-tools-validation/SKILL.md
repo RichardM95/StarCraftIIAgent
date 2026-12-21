@@ -36,7 +36,7 @@ Compare Components or MPQ files with `diff-dep --semantic --baseline A --current
 | **Diagnose / preview unpack a packed component** | `python tools/sc2-archive.py probe "<packed>"` · `unpack "<src>" --output "<new>"` |
 | **Check / restore GameStrings anchors** | `python tools/audit-gamestrings-anchors.py` (add `--fill` only after read-only confirmation) |
 | **Check terrain operation coverage** | `python tools/sc2-terrain.py --ui-language <language> capabilities` |
-| **Check offline GUI generation coverage** | `sc2_trigger_coverage` or `python tools/sc2-trigger-coverage.py --ui-language <language> --target "<map-or-mod>"` ([coverage guide](../../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界)) |
+| **Check offline GUI generation coverage** | `sc2_trigger_coverage` with `check_static=true` or `python tools/sc2.py coverage --ui-language <language> --target "<map-or-mod>" --check-static --compact`. Static checks use the resident service automatically on Windows. Use `--stats` to inspect reuse and `--no-cache` for an independent rebuild ([coverage guide](../../wiki/guides/trigger-pipeline.md#b98370-覆盖诊断与扩展边界)) |
 | **Audit command cards** | `python tools/audit-actor-and-card-integrity.py` |
 | **Extract playtest errors & logs** | `python tools/extract-playtest-bugreport.py` |
 | **Check documentation links** | `python tools/check-doc-links.py` |

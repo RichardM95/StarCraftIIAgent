@@ -15,13 +15,13 @@ from .generation_context import resolve_context, fingerprint as context_fingerpr
 
 
 def target_for(root, mods_dir=None, *, record=None, generation_context=None, _native_only=False,
-               _native_inputs_only=False, _documents=None):
+               _native_inputs_only=False, _documents=None, _inventory_only=False):
     from sc2_triggers import Target
     resolved=resolve_context(root,mods_dir,record=record,overrides=generation_context)
     target=Target(root,Path(resolved['mods_dir']),Path(resolved['campaigns_dir']) if resolved.get('campaigns_dir') else None,
                   official_cache=Path(resolved['official_cache']) if resolved.get('official_cache') else None,
                   installation=Path(resolved['installation']) if resolved.get('installation') else None,
-                  _native_only=_native_only, _native_inputs_only=_native_inputs_only, _documents=_documents)
+                  _native_only=_native_only, _native_inputs_only=_native_inputs_only, _documents=_documents, _inventory_only=_inventory_only)
     target.generation_context=resolved
     target.context_fingerprint=context_fingerprint(resolved)
     return target
@@ -321,8 +321,18 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     files,sources,external,headers,official_init,bindings=generation_context(target,catalog_only=catalog_only)
     proof_token=uuid.uuid4().hex[:12] if runtime_probe else None
     entry='agentgenerated.galaxy'
-    generated=Generator(target,external,bindings,catalog_only=catalog_only).generate(proof_token=proof_token, sample_seconds=sample_seconds,
-                                                            runtime_smoke=runtime_smoke, gameplay_probe=gameplay_probe)
+    generator = Generator(target, external, bindings, catalog_only=catalog_only)
+    # Keep executable generation local to the owning service. Always reconstruct
+    # the registration schedule, declarations, runtime probes and manifest.
+    import os
+    fragments = None
+    if (not catalog_only and hasattr(service, '__dict__')
+            and os.getenv('SC2_COMPILER_CACHE') != 'off' and os.getenv('SC2_COMPILER_SERVICE') != '0'):
+        from .trigger_fragments import Fragments
+        fragments = Fragments(target, sources, capability, getattr(service, '_trigger_fragments', None))
+        generator.fragments = fragments
+    generated = generator.generate(proof_token=proof_token, sample_seconds=sample_seconds,
+                                   runtime_smoke=runtime_smoke, gameplay_probe=gameplay_probe)
     evidence=assemble_generated(target,generated,files,headers,official_init)
     external_evidence=[]
     if catalog_only:
@@ -370,6 +380,8 @@ def generate(service,project_id,mods_dir=None,runtime_probe=False, sample_second
     result={'build_id':folder.name,'manifest':str(folder/'manifest.json'),'complete':True,
             'generation_context':target.generation_context,'context_fingerprint':target.context_fingerprint,'capability_fingerprint':capability,
             'status':manifest['status'],'runtime_marker':manifest['runtime_marker']}
+    if fragments and not generator.resource_inputs:
+        service._trigger_fragments = fragments.finish()
     if catalog_only:
         result['script_scope']='catalog_only'
     return result
@@ -437,7 +449,7 @@ def _check_manifest(service, project_id, record, root, p,*,graph_symbols=False,r
         raise SC2Error('galaxy_build_stale','dependency or script inventory changed')
     libraries = compiler_libraries(root, sources, current.graph)
     result=check_files(manifest['files'],manifest['entry'],manifest['source_map'],
-                       declarations=manifest.get('compile_only_files',()),symbols=graph_symbols,recover=recover,
+                       declarations=manifest.get('compile_only_files',()),symbols=graph_symbols,recover=recover,resident=True,
                        context=(current.context_fingerprint,current.generation_context,libraries)
                        if manifest.get('generation_scope')=='active_dependency_closure' else None)
     result.update(generation_context=current.generation_context,context_fingerprint=current.context_fingerprint,
@@ -473,7 +485,7 @@ def check_source(service,project_id,entry,mods_dir=None):
             or (root.suffix.lower() == '.sc2mod' and path.parent == root / 'Base.SC2Data'
                 and re.fullmatch(r'lib[0-9a-f]{8}\.galaxy', virtual))):
         context = (target.context_fingerprint, target.generation_context, compiler_libraries(root,sources,target.graph))
-    result=check_files(files,virtual,context=context)
+    result=check_files(files,virtual,context=context,resident=True)
     target.refresh()
     _,after=controlled_files(target)
     if target.problems or sources!=after:raise SC2Error('galaxy_build_stale','input changed during check')

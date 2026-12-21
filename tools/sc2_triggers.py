@@ -225,7 +225,7 @@ class _NativeHeader:
 class Target:
     def __init__(self, path: Path, mods: Path, campaigns: Path | None, *, official_cache: Path | None = None,
                  allow_partial_official_cache=False, installation: Path | None = None,
-                 _native_only=False, _native_inputs_only=False, _documents=None):
+                 _native_only=False, _native_inputs_only=False, _documents=None, _inventory_only=False):
         self.path = path.resolve()
         if not component_exists(self.path):
             raise ValueError(f"Not a Components target: {path}")
@@ -237,6 +237,7 @@ class Target:
         self.official_research = official_research_allowed(dependency_state(self.graph))
         self.documents = []
         self.native_inputs = []
+        self.registered = []
         deferred = {}
         self.providers = defaultdict(list)
         self.routes = {str(self.path).casefold(): [str(self.path)]}
@@ -255,6 +256,9 @@ class Target:
                 files, errors = registered_files(component, official_absence=absence.get('status') == 'absent')
                 self.problems.extend(errors)
                 for p in files:
+                    self.registered.append(p.resolve())
+                    if _inventory_only:
+                        continue
                     if _native_only:
                         self.native_inputs.append(p.resolve())
                         if _native_inputs_only:
@@ -280,7 +284,7 @@ class Target:
         for key, providers in self.providers.items():
             if len(providers) > 1:
                 self.problems.append(f"Ambiguous definition {key}: " + ", ".join(str(d.path) for d, _ in providers))
-        self.input_candidates = {d.path for d in self.documents} | set(deferred) | set(self.native_inputs)
+        self.input_candidates = set(self.registered) | set(deferred) | set(self.native_inputs)
         for node in self.source_nodes.values():
             component = component_path(node["path"])
             for relative in ("ComponentList.SC2Components", node.get("info_component") or "DocumentInfo",
@@ -431,9 +435,17 @@ def validate_call(element: ET.Element, key: tuple, d: Document, resolve) -> list
 
 
 def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
-         node_limit: int | None = None) -> dict:
+         node_limit: int | None = None, _call_cache=None) -> dict:
     """Follow referenced GUI bodies, parameter defaults and variables with cycle protection."""
-    pending = deque((d, k, [f"{d.path.name}:{':'.join(k)}"], "active") for d, k in start)
+    # Keep parent links instead of copying and formatting every path eagerly.
+    def describe(chain):
+        parts = []
+        while isinstance(chain, tuple):
+            chain, ref = chain
+            parts.append(": ".join(ref))
+        return " -> ".join([chain, *reversed(parts)])
+
+    pending = deque((d, k, f"{d.path.name}:{':'.join(k)}", "active") for d, k in start)
     seen, recorded, errors, nodes, resources = set(), set(), [], [], []
     active_calls, inactive_calls = set(), {}
     resource_count, libraries, external_libraries = 0, set(), set()
@@ -450,12 +462,14 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
             if mode == "active" and element.find("Disabled") is not None:
                 mode = "inactive"
             if validate and key[1] == "Trigger" and element.find("Event") is not None and element.find("Action") is None:
-                errors.append(" -> ".join(chain) + ": event trigger has no action")
+                errors.append(describe(chain) + ": event trigger has no action")
             if validate and mode != "default" and key[1] == "FunctionCall":
                 call_key = (str(owner.path), key)
                 problems = []
-                for problem in validate_call(element, key, owner, resolve):
-                    message = " -> ".join(chain) + ": " + problem
+                issues = (_call_cache.validate(validate_call, element, key, owner, resolve)
+                          if _call_cache else validate_call(element, key, owner, resolve))
+                for problem in issues:
+                    message = describe(chain) + ": " + problem
                     if (problem.startswith(("FunctionCall has ", "child "))
                             or problem.endswith("has no ParameterDef")):
                         errors.append(message)  # Malformed GUI structure stays fatal, even in drafts.
@@ -467,7 +481,7 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
                 else:
                     inactive_calls.setdefault(call_key, problems)
         except ValueError as exc:
-            errors.append(" -> ".join(chain) + ": " + str(exc))
+            errors.append(describe(chain) + ": " + str(exc))
             continue
         unique = (str(owner.path), key)
         if unique not in recorded:
@@ -494,7 +508,7 @@ def walk(start: list[tuple[Document, tuple]], resolve, *, validate: bool = True,
                 continue
             # Defaults are definition metadata, not implicitly executed GUI calls.
             # Resolve their references, but lint the caller's explicit argument tree.
-            pending.append((owner, r, chain + [": ".join(r)], "default" if ref.tag == "Default" else mode))
+            pending.append((owner, r, (chain, r), "default" if ref.tag == "Default" else mode))
     inactive = [p for key, problems in inactive_calls.items() if key not in active_calls for p in problems]
     return {"errors": list(dict.fromkeys(errors)), "inactive_diagnostics": list(dict.fromkeys(inactive)),
             "nodes": nodes, "resources": resources,
@@ -542,7 +556,7 @@ def editable_structure_errors(d: Document) -> list[str]:
     return errors
 
 
-def check(target: Target, *, node_limit: int | None = None) -> dict:
+def check(target: Target, *, node_limit: int | None = None, _call_cache=None) -> dict:
     """Always walk every reference. node_limit bounds only returned detail rows."""
     target.refresh()
     starts = []
@@ -564,7 +578,7 @@ def check(target: Target, *, node_limit: int | None = None) -> dict:
                     continue
                 reached.add(k)
                 pending.extend(references(d.elements[k], k))
-    result = walk(starts, target.resolve, node_limit=node_limit)
+    result = walk(starts, target.resolve, node_limit=node_limit, _call_cache=_call_cache)
     target.refresh()
     structure_errors = [error for d in target.documents if d.component == target.path
                         for error in editable_structure_errors(d)]

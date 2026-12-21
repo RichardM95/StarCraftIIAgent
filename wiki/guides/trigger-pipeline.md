@@ -14,22 +14,23 @@ SC2Compiler 选择性吸收[上游部分编译模块](../../integrations/sc2-com
 
 ### 增量验证
 
-常驻进程默认在内存中复用已验证的编译结果。跨 CLI 进程复用时，使用工作区 Windows Python 环境，显式指定项目和 `--incremental`。
+Windows 上，日常静态检查默认按需启动工作区常驻服务。CLI 的 `coverage --check-static` 和 MCP 或本地共享操作 `sc2_trigger_coverage(check_static=true)` 使用同一条覆盖检查路径。已有构建或源码的 `sc2_galaxy_check` 在本地核验输入后将编译请求交给服务，最终诊断、来源映射和验收判定仍在调用端完成。只看 GUI 声明、图谱符号提取及显式强制重编不启动服务。
 
 ```powershell
-integrations/sc2-editor-mcp/.venv/Scripts/python.exe tools/sc2.py coverage --target "<Components 目录>" --mods-dir "<Mods 目录>" --installation "<游戏目录>" --check-static --incremental --ui-language zh-CN
+integrations/sc2-editor-mcp/.venv/Scripts/python.exe tools/sc2.py coverage --target "<Components 目录>" --mods-dir "<Mods 目录>" --installation "<游戏目录>" --check-static --compact --stats --ui-language zh-CN
 ```
 
-将 `--incremental` 换成 `--no-cache` 可强制重编。也可用环境变量 `SC2_COMPILER_CACHE` 选择 `memory`（默认）、`disk` 或 `off`。磁盘复用依赖 Windows DPAPI 和 pywin32，保存到工作区 `.runtime/sc2-compiler-cache/`，最多 16 个槽位，每份结果上限 2 MiB。不可用、损坏或校验未通过时重新编译。迁移无需携带缓存。
+服务使用当前用户 DPAPI 保护的命名管道凭证，同一工作区和运行环境下串行复用。默认空闲 300 秒退出，`SC2_COMPILER_IDLE_SECONDS` 可设为 1 至 3600 秒。用相同 Python 和环境运行 `python tools/sc2.py compiler --status --ui-language zh-CN` 查看进程及调用次数，将 `--status` 改为 `--stop` 可停止当前实例。服务不可用时回退本地验证，后台编译进程失效时回退单次隔离编译。
 
-Windows 下，`--check-static --incremental` 按需启动当前工作区的常驻编译服务，使用当前用户 DPAPI 保护的命名管道凭证。相同运行环境串行复用，空闲 300 秒自动退出。`SC2_COMPILER_IDLE_SECONDS` 可设为 1 至 3600 秒。用相同 Python 和环境执行 `python tools/sc2.py compiler --status --ui-language zh-CN` 查看进程和调用次数，将 `--status` 改成 `--stop` 可停止当前实例。服务不可用时回退本地验证。`--no-service` 或 `SC2_COMPILER_SERVICE=0` 仅禁用常驻服务，仍允许指定的磁盘缓存。
+- 默认仅使用内存。`--incremental` 或 `SC2_COMPILER_CACHE=disk` 允许跨服务重启复用已验证的完整编译结果，以及常驻后端生成的函数记录和前端类型检查证据。磁盘缓存依赖 Windows DPAPI 和 pywin32，位于 `.runtime/sc2-compiler-cache/`，完整报告最多 16 个槽位，每份上限 2 MiB。函数记录另有 4 个槽位，单份压缩后上限 12 MiB。按用户、工作区、解释器、编译器、选项和脚本命名空间隔离。损坏、超限或上下文不匹配时回退重算。迁移无需携带缓存。
+- `--no-service` 或 `SC2_COMPILER_SERVICE=0` 关闭常驻服务。`--no-cache` 或 `SC2_COMPILER_CACHE=off` 可强制重编。验收对照使用完整报告，省略 `--compact`。
+- `--compact` 用数量代替输入、脚本清单及调用映射，保留诊断、未解析定义、缺口、指纹和验证规则。`--stats` 在标准错误中显示进程、文档和分阶段计数。`triggers` 与 `definitions` 统计实际生成和复用的 GUI 片段，`functions` 统计词法调用关系提示，`compiler` 统计完整编译命中或后端函数指令记录的生成和复用。三者计数范围不同。`compiler.frontend` 记录命中过至少一项类型检查的函数数和复用检查次数，`compiler.disk_restored` 表示恢复过磁盘函数记录，实际复用看 `compiler.reused`。
 
-默认输出完整报告。`--compact` 用数量代替输入、脚本清单及调用映射，保留诊断、未解析定义、缺口、指纹和验证规则。`--stats` 在标准错误中显示进程、文档、GUI 和函数复用情况。函数索引按原文识别变化并沿新旧调用关系估算影响，样本最多 20 个名称。词法分析无法覆盖全部动态引用，不能据此跳过编译。
+每轮重新解析依赖和脚本来源、读取文件内容并在交付前复核输入。目标、上下文、工具、依赖图、文档顺序和输入指纹一致时可沿用成功的 GUI 引用检查。脚本也相同时可整体复用生成结果。仅修改初始启用标记或不改变引用的脚本正文时，沿用已通过的引用和所有权检查，但仍重新生成受影响的代码。其他节点变化重新遍历引用，按调用实际读取的定义和参数复用成功检查，失败诊断重新计算。生成阶段按各回调和 GUI 函数实际读取的节点、全局声明和生成状态判断是否重用，重新计算行号和来源摘要。注册顺序、依赖、脚本或结构变化时保守重建。外部资源参与生成时不保留生成快照。正式构建在所属服务进程中复用片段，照常组装初始化顺序、运行探针和清单。
 
-每轮重建依赖图，重新读取输入字节、注册信息、本地化和脚本。服务按内容复用已解析的 GUI 文档。只有目标、上下文、工具、依赖图、文档顺序和输入指纹均匹配时，才可沿用上次成功的 GUI 引用检查。脚本来源和内容也相同时才复用生成结果。涉及外部资源的生成结果不进入快照。GUI 输入变化时重新遍历和生成，结束前复核输入。
+完整编译结果仅在成功、证据完整、无缺口且词法与实际加载集合一致时可复用。逐一验证已加载脚本的内容和绑定证据。加载链变化后重新解析源码，重新解析名称、作用域和调用目标。按函数来源、签名、操作和当前操作数类型复用基础类型的赋值、参数、返回值、运算和条件检查。复杂类型、失败结果和缺失的证据重新分析。隔离进程按已定型的函数体、符号、位置、内联依赖等复用优化前的指令记录，重定位记录后重新执行全局布局、链接、跳转及容量检查。词法影响提示不决定验证范围。遇声明错误时回放逐项诊断，避免输出部分构建。
 
-只有编译成功、输入完整、无缺口且词法遍历与实际加载集合一致的结果可复用。核对编译器、入口、选项、脚本命名空间、编辑器和项目上下文后，逐一验证已加载脚本的内容和绑定证据。仅未加载脚本内容变化时可复用，加载链变化时重编整个入口。GUI 行号映射与验收结论每次重新生成。覆盖检查遇到声明错误时回放逐项诊断，避免输出部分构建。
-
+常驻服务在成功生成后释放解析树，保留压缩的 GUI 比较输入和必要的生成证据。热验证先核对注册顺序、依赖图和物理内容摘要，命中后直接复核当前脚本及编译证据。缓存不替代编辑器或游戏内验收。
 
 检查结果的 `validation.rules` 分别给出函数链接、跳转偏移和字节码容量的 `passed`、`failed` 或 `incomplete`。覆盖报告中对应字段为 `validation.galaxy.rules`。检查 `compiler.gaps` 和 `compiler.diagnostics`，区分依赖未齐和已定位的错误。仅在本机编辑器哈希及加载脚本与固定目录匹配时使用文档布局模型。其他情况单列脚本估算。引擎签名取自编译器，GUI 辅助原生声明不写入打包入口。
 

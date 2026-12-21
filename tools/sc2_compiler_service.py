@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 
 from sc2_graph_auto import _credential, _running
 from sc2_integration_runtime import process_lock
@@ -52,7 +53,7 @@ def exchange(folder, message):
     endpoint = folder / 'endpoint.json'
     with process_lock(folder / 'start.lock', timeout=6):
         if not _running(folder):
-            if message['op'] != 'coverage':
+            if message['op'] not in ('coverage', 'compile'):
                 return {'running': False}
             endpoint.unlink(missing_ok=True)
             subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), folder.name],
@@ -67,8 +68,25 @@ def exchange(folder, message):
         info = json.loads(endpoint.read_bytes())
         key = _credential(bytes.fromhex(info['protected']), decrypt=True)
     with Client(PIPE + bytes.fromhex(info['name']).hex(), family='AF_PIPE', authkey=key) as conn:
-        conn.send_bytes(json.dumps(message).encode())
-        return json.loads(conn.recv_bytes(LIMIT))
+        conn.send_bytes(json.dumps(message, ensure_ascii=False).encode())
+        payload = conn.recv_bytes(LIMIT)
+        if message.get('formatted') and payload.startswith(b'CLI2 '):
+            metadata, rendered = payload.split(b'\n', 1)
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(rendered, LIMIT)
+            if not decoder.eof or decoder.unused_data:
+                return None
+            return dict(json.loads(metadata[5:]), rendered=raw.decode('utf-8'))
+        reply = json.loads(payload)
+    if message['op'] == 'stop' and reply and not reply.get('running'):
+        # The acknowledgement precedes child shutdown and owner.lock release.
+        # Do not let a subsequent auto-start contact the retiring listener.
+        deadline = time.monotonic() + 5
+        while _running(folder):
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(.025)
+    return reply
 
 
 def request(message):
@@ -80,29 +98,63 @@ def request(message):
             scope = settings()
             reply = exchange(scope[0], message) if scope else None
             result.put(reply if scope and settings() == scope else None)
-        except (EOFError, OSError, AuthenticationError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        except (EOFError, OSError, zlib.error, AuthenticationError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
             result.put(None)
 
     threading.Thread(target=run, daemon=True).start()
     try:
-        return result.get(timeout=600 if message['op'] == 'coverage' else 6)
+        return result.get(timeout=600 if message['op'] in ('coverage', 'compile') else 6)
     except queue.Empty:
         return None
 
 
 def handle(message, session):
     from sc2_components import close_components
-    from sc2_mcp.trigger_pipeline import target_for
-    from sc2_mcp.trigger_coverage import analyze, compact
+    from sc2_mcp.trigger_coverage import resident, compact
+    from sc2_mcp import sc2_compiler_adapter as adapter
+    # Requests are serialized. Explicit disk reuse never leaks to a memory-only job.
+    os.environ['SC2_COMPILER_CACHE'] = 'disk' if message.get('disk') else 'memory'
+    adapter.worker.stats = {}
+    if message['op'] == 'compile':
+        req = message['request']
+        if (set(req) - {'entry', 'files', 'document', 'explicit_natives'}
+                or not isinstance(req['files'], dict) or req['entry'] not in req['files']):
+            return None
+        result = adapter.analyze(ROOT, req)
+        if result['status'] == 'unavailable':
+            return None
+        return dict(report=result, stats=dict(pid=os.getpid(), compiler=adapter.worker.stats))
     path = Path(message['path'])
     if not path.is_absolute():
         raise ValueError('absolute target required')
     session.stats = {}
     try:
-        target = target_for(path, generation_context=message['context'], _documents=session.documents)
-        report = analyze(target, check_static=True, session=session)
-        return dict(report=compact(report) if message.get('compact') else report,
-                    stats=dict(pid=os.getpid(), **session.stats))
+        # Only this serial server suspends cycle scans during the large XML
+        # allocation burst. Never change the calling MCP process's GC policy.
+        import gc
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            report = resident(path, message['context'], session)
+        finally:
+            if enabled:
+                gc.enable()
+            if session.stats.get('gui_generation') != 'reused':
+                session.rendered = (None, None)
+                gc.collect()
+        stats = dict(pid=os.getpid(), compiler=adapter.worker.stats, **session.stats)
+        if message.get('formatted') and report['complete'] and not message.get('compact'):
+            # Only presentation is cached. Always compare the newly verified report.
+            result = dict(schema=1, read_only=True, targets=[dict(target=str(path), report=report)], complete=True)
+            previous, payload = getattr(session, 'rendered', (None, None))
+            if previous != result:
+                encoded = json.dumps(result, ensure_ascii=False, indent=2).encode()
+                if len(encoded) > LIMIT:
+                    return None
+                payload = zlib.compress(encoded, level=1)
+                session.rendered = result, payload
+            return b'CLI2 ' + json.dumps(dict(stats=stats)).encode() + b'\n' + payload
+        return dict(report=compact(report) if message.get('compact') else report, stats=stats)
     finally:
         close_components()
 
@@ -110,6 +162,8 @@ def handle(message, session):
 def serve(folder, idle):
     sys.path.insert(0, str(SRC))
     from sc2_mcp.trigger_incremental import CoverageSession
+    from sc2_mcp import sc2_compiler_adapter as adapter
+    adapter.worker = adapter.ResidentWorker()
     session = CoverageSession()
     endpoint = folder / 'endpoint.json'
     name, key = secrets.token_hex(20), secrets.token_bytes(32)
@@ -140,11 +194,11 @@ def serve(folder, idle):
                     try:
                         if not conn.poll(3):
                             continue
-                        message = json.loads(conn.recv_bytes(1 << 20))
+                        message = json.loads(conn.recv_bytes(LIMIT))
                         op = message['op']
                         if op in ('status', 'stop'):
                             reply = dict(running=op != 'stop', pid=os.getpid(), calls=calls, idle_seconds=idle)
-                        elif op == 'coverage':
+                        elif op in ('coverage', 'compile'):
                             if settings() != (folder, idle):
                                 return
                             calls += 1
@@ -158,13 +212,15 @@ def serve(folder, idle):
                             deadline = time.monotonic() + idle
                         else:
                             continue
-                        data = json.dumps(reply, ensure_ascii=False, separators=(',', ':')).encode()
+                        data = (reply if isinstance(reply, bytes) else
+                                json.dumps(reply, ensure_ascii=False, separators=(',', ':')).encode())
                         conn.send_bytes(data if len(data) <= LIMIT else b'null')
                         if op == 'stop':
                             break
                     except (EOFError, OSError, KeyError, TypeError, ValueError):
                         continue
         finally:
+            adapter.worker.close()
             endpoint.unlink(missing_ok=True)
 
 

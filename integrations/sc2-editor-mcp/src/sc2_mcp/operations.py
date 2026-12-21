@@ -423,6 +423,16 @@ def create_operations(service):
         from .trigger_coverage import analyze
         from .trigger_pipeline import target_for
         record,root=service.record(project_id)
+        if check_static:
+            import os
+            from sc2_compiler_service import request
+            from .generation_context import resolve_context
+            mode = os.environ.get('SC2_COMPILER_CACHE', 'memory')
+            if mode in ('disk', 'memory'):
+                context = resolve_context(root, mods_dir, record=record)
+                reply = request(dict(op='coverage', path=str(root), context=context, disk=mode == 'disk'))
+                if reply is not None:
+                    return reply['report']
         return analyze(target_for(root,mods_dir,record=record),check_static=check_static)
 
     @register(False)

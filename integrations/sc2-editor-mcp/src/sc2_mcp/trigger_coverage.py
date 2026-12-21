@@ -152,7 +152,30 @@ class CoverageGenerator(Generator):
             return _SKIPPED
 
 
-def analyze(target, check_static=False, *, session=None):
+def resident(path, context, session):
+    from .trigger_pipeline import controlled_files, target_for
+    if session.snapshot and session.assembly:
+        target = target_for(path, generation_context=context, _inventory_only=True)
+        key = session.identity(target, capability_fingerprint(), fingerprint(target.inputs))
+        if not target.problems and key == session.key:
+            controlled = controlled_files(target, skip_generated=True)
+            if list(controlled[1].items()) == session.snapshot[0]:
+                return analyze(target, True, session=session, _inventory=controlled)
+    target = target_for(path, generation_context=context)
+    result = analyze(target, True, session=session)
+    if session.fragments and result['complete'] and session.stats.get('gui_generation') == 'fresh':
+        if session.fragments.docs and all(hasattr(d, 'root') for d in session.fragments.docs.values()):
+            session.fragments.release_xml()
+            # ET strings shared with the emitted evidence keep whole Python
+            # allocator arenas live. Detach just this in-process value graph.
+            import marshal
+            session.snapshot, session.assembly, result = marshal.loads(
+                marshal.dumps((session.snapshot, session.assembly, result)))
+    session.documents = {}
+    return result
+
+
+def analyze(target, check_static=False, *, session=None, _inventory=None):
     from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated, compiler_libraries
     from sc2_triggers import check
 
@@ -178,10 +201,25 @@ def analyze(target, check_static=False, *, session=None):
         return report
     key = session.begin(target, report) if session and check_static else None
     previous = session.snapshot if key and key == session.key else None
+    if _inventory and not previous:
+        raise SC2Error('galaxy_build_stale', 'coverage evidence changed while loading')
+    controlled = _inventory
+    fragments = None
+    if key and not _inventory:
+        from .trigger_pipeline import controlled_files
+        from .trigger_fragments import Fragments
+        controlled = controlled_files(target, skip_generated=True)
+        fragments = Fragments(target, controlled[1], report['capability_fingerprint'], session.fragments)
     if previous:
         target.refresh()
         validation = {'errors': target.problems}
         session.stats['gui_check'] = 'reused'
+        if _inventory:
+            session.stats['documents_reused'] = len(target.registered)
+    elif fragments:
+        validation, session.stats['gui_check'] = fragments.check(target, check)
+        session.stats['references'] = dict(**fragments.call_stats, neutral=len(fragments.neutral),
+                                            changed=len(fragments.changed) if fragments.changed is not None else None)
     else:
         validation = check(target, node_limit=0)
     if validation['errors']:
@@ -191,10 +229,8 @@ def analyze(target, check_static=False, *, session=None):
     try:
         # Galaxy constants and include precedence can affect GUI emission even
         # when the callable signatures are identical. Compare every script.
-        controlled = None
-        if previous:
-            from .trigger_pipeline import controlled_files
-            controlled = files, sources = controlled_files(target, skip_generated=True)
+        if controlled:
+            files, sources = controlled
         if previous and list(sources.items()) == previous[0]:
             _, headers, initializers, generated, details = previous
             session.stats['gui_generation'] = 'reused'
@@ -203,6 +239,10 @@ def analyze(target, check_static=False, *, session=None):
                 target, _controlled=controlled)
             generator = CoverageGenerator(target, external, bindings)
             generator.validated = validation
+            if key:
+                generator.fragments = fragments
+                session.stats['triggers'] = generator.fragments.stats
+                session.stats['definitions'] = generator.fragments.definitions
             # Successful declarations never need rollback. Only a failed attempt
             # requires the original per-declaration snapshots and gap collector.
             generator.optimistic = True
@@ -237,8 +277,14 @@ def analyze(target, check_static=False, *, session=None):
         from .sc2_compiler import check_files
         try:
             # Assembly adds offsets in place. Preserve relative locations for subsequent hits.
-            source = dict(generated, source_map=[dict(row) for row in generated['source_map']])
-            evidence = assemble_generated(target, source, files, headers, initializers)
+            if _inventory:
+                source, evidence, assembled = session.assembly
+                files.update(assembled)
+            else:
+                source = dict(generated, source_map=[dict(row) for row in generated['source_map']])
+                evidence = assemble_generated(target, source, files, headers, initializers)
+                assembled = {k: files[k] for k in ('agentgenerated.galaxy', 'agent_native_supplement.galaxy')
+                             if k in files}
             if key:
                 session.stats['functions'] = session.functions.update(files)
             checked = check_files(files, 'agentgenerated.galaxy', source['source_map'],
@@ -258,6 +304,9 @@ def analyze(target, check_static=False, *, session=None):
     if report['capability_fingerprint'] != capability_fingerprint():
         raise SC2Error('galaxy_build_stale', 'generator capability changed during coverage; retry')
     if key and report['complete'] and not generated['resource_inputs']:
+        if session.stats['gui_generation'] == 'fresh':
+            session.fragments = generator.fragments.finish()
+        session.assembly = source, evidence, assembled
         session.key, session.snapshot = key, (list(sources.items()), headers, initializers, generated, details)
     return report
 
