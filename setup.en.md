@@ -1,19 +1,19 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 59aea4e61d3bc72d093cdefdad1b4f7b21876bc769faf079fe18ad752af0c9bd -->
+<!-- translation-source: setup.md; sha256: f5aa7c9beb194e172d32242b87a2cf13bf552024303292a3c8a8fea6807bd357 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
 ## Environment recovery
 
-Use Windows x64, Python 3.12. Obtain the [pinned SC2Compiler source ZIP](integrations/sc2-compiler/UPSTREAM.md) and run `python tools/sc2-compiler.py --archive "<local ZIP>" --ui-language en`. The first install needs package sources.
+Use Windows x64 and Python 3.12. The first Python installation needs a package source or offline wheels. StarCraftIIAgent maintains SC2Compiler, combining [selected GalaxyScriptCompiler sources](integrations/sc2-compiler/UPSTREAM.md) with local dependency resolution, GUI diagnostics and graph analysis. The compiler ships with the repository.
 
-Inspect SC2Compiler with `python tools/sc2.py compiler --ui-language en` or check `checks.sc2compiler` in the environment report. On upgrade, `env --repair` or normal `start` verifies and reuses the previous local ZIP while retaining the original. Alternatively, run `python tools/sc2.py env --repair --compiler-archive "<local ZIP>" --ui-language en` in one step. Set `SC2_AGENT_COMPILER_ARCHIVE` for automatic startup. Relative paths resolve from the workspace root. Bring the original ZIP when moving workspaces. The compiler is never downloaded automatically. Inspection verifies both the ZIP and core files. Repair preserves damaged items in `.runtime/recovery/`.
+Inspect the core with `python tools/sc2.py compiler --ui-language en` or check `checks.sc2compiler` in the environment report. Keep `integrations/sc2-compiler/` when moving the workspace. Run `python tools/sc2.py compiler --repair --ui-language en` to restore missing or changed files from local Git HEAD. Repair validates the candidate, backs up the original directory under `.runtime/recovery/` and rolls back if verification fails. Complete copies run without Git history. For a damaged copy without Git, restore the core from the same release. Old compiler caches remain untouched and unused.
 
 Inspect with `python tools/sc2.py env --json --ui-language en` and restore with `python tools/sc2.py env --repair --ui-language en`. Override discovery with `--python`. If the host lacks lxml, run validation through `integrations/sc2-editor-mcp/.venv/Scripts/python.exe`.
 
-Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and restore the compiler from the local ZIP as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels and the pinned compiler ZIP. Supply interpreters and package managers locally.
+Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and restore the compiler from local Git as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels. Supply interpreters and package managers locally.
 
 Configured projects use the matching local game build. Without a selection pass `--target "<primary mod>" --mods-dir "<Mods directory>"`. Inspection verifies the existing snapshot. Repair builds missing snapshots from local CASC under the sibling `<workspace>-data/reference/casc/` directory. Damaged existing snapshots are preserved and reported.
 

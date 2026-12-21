@@ -7,9 +7,7 @@ import pytest
 from sc2_mcp import sc2_compiler_adapter as adapter
 from sc2_mcp.agent_bridge import root
 
-runtime = root / ".runtime"
-core = runtime / adapter.NAME
-installed = pytest.mark.skipif(not core.is_dir(), reason="optional pinned Galaxy compiler not installed")
+core = root / adapter.CORE
 
 
 @pytest.mark.parametrize("failure", ["timeout", "broken", "wrong-version"])
@@ -26,15 +24,15 @@ def test_bounded_local_recovery(monkeypatch, tmp_path, failure):
     assert calls == ["check", "restore"]
 
 
-def test_invalid_archive_never_installed(tmp_path):
-    archive = tmp_path / "compiler.zip"
-    archive.write_bytes(b"not a pinned archive")
-    with pytest.raises(ValueError, match="digest"):
-        adapter.unpack(archive, tmp_path / "core")
-    assert not (tmp_path / "core").exists()
+def test_changed_binding_proofs_fail_closed(tmp_path):
+    import shutil
+    candidate = tmp_path / "core"
+    shutil.copytree(core, candidate)
+    (candidate / adapter.PACKAGE / "bindings.sha256").write_text("unknown", encoding="ascii")
+    with pytest.raises(ValueError, match="modified"):
+        adapter.verify(candidate)
 
 
-@installed
 def test_dead_code_uses_statement_locations_and_keeps_editor_prediction():
     source = """void live(bool b) { int i; if (b) { return; } i = 0; }
 void loop(bool b) {
@@ -53,7 +51,7 @@ void dead(bool b) {
     i = 4;
 }
 """
-    report = adapter.analyze(runtime, dict(entry='m.galaxy', files={
+    report = adapter.analyze(root, dict(entry='m.galaxy', files={
         'm.galaxy': 'include "dep"\nvoid tail() { int j; return; j = 0; }',
         'dep.galaxy': source.replace('\n', '\r\n')}))
     assert report['ok']
@@ -67,26 +65,39 @@ void dead(bool b) {
     assert (tail['file'], tail['line'], tail['column']) == ('m.galaxy', 2, 30)
 
 
-@installed
 def test_pinned_compiler_include_link_and_unrelated_script():
     request = dict(entry="main.galaxy", files={
         "main.galaxy": 'include "Utils"\nint G(){return F();}',
         "utils.galaxy": "int F(){return 1;}",
         "mapscript.galaxy": "invalid unrelated file!",
     })
-    result = adapter.analyze(runtime, request)
+    result = adapter.analyze(root, request)
     assert result["compile_verified"], result
     assert list(result["loaded"]) == ["main.galaxy", "utils.galaxy"]
     request["files"]["utils.galaxy"] = "int F();"
-    result = adapter.analyze(runtime, request)
+    result = adapter.analyze(root, request)
     assert result["diagnostics"][0]["code"] == "e_undefFunction"
     del request["files"]["utils.galaxy"]
-    result = adapter.analyze(runtime, request)
+    result = adapter.analyze(root, request)
     assert not result["dependencies_complete"]
     assert not result["compile_verified"]
 
 
-@installed
+def test_binding_requires_matching_editor_name_and_content(monkeypatch):
+    adapter.verify(core)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.syspath_prepend(str(core))
+    from galaxy_script_compiler.official import EDITOR_SHA256
+
+    name = "triggerlibs/swarmcampaignlib.galaxy"
+    digest = "bb700b03e6470dc2f29c76fea6088f6c2b8465b260b34559907ca78d96a09134"
+    doc = dict(context="fixture", hashes={}, editor_sha256=EDITOR_SHA256, libraries={name: digest})
+    assert adapter.BoundLibraries.bind(doc, core) is not None
+    assert adapter.BoundLibraries.bind(dict(doc, editor_sha256="other"), core) is None
+    for libs in ({}, {"other.galaxy": digest}, {name: "0" * 64}, {name: digest, "extra": digest}):
+        assert adapter.BoundLibraries.bind(dict(doc, libraries=libs), core) is None
+
+
 def test_editor_binding_requires_real_catalog_evidence():
     from sc2_mcp.sc2_compiler import check_files
     files = {"main.galaxy": 'include "dep"\nint a;', "dep.galaxy": "int b;"}
@@ -95,7 +106,6 @@ def test_editor_binding_requires_real_catalog_evidence():
     assert not result["validation"]["compiler"]["catalog_bound"]
 
 
-@installed
 def test_migration_preserves_cycle_rejection_and_graph_binding():
     from sc2_mcp.sc2_compiler import check_files
     cycle = {"a.galaxy": 'include "b"', "b.galaxy": 'include "a"'}
@@ -107,14 +117,13 @@ def test_migration_preserves_cycle_rejection_and_graph_binding():
     assert any(s["name"] == "A" and s["role"] == "call" and s["bound"] for s in symbols["symbols"])
 
 
-@installed
 def test_catalog_binding_ignores_only_unreachable_companions(monkeypatch, tmp_path):
     import hashlib
     from sc2_mcp import sc2_compiler_adapter as compiler
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.syspath_prepend(str(core))
     seen = []
-    def bind(document, archive):
+    def bind(document, core):
         seen.append(set(document["libraries"]))
     monkeypatch.setattr(compiler.BoundLibraries, "bind", staticmethod(bind))
     for use_ai in (False, True):
@@ -122,11 +131,10 @@ def test_catalog_binding_ignores_only_unreachable_companions(monkeypatch, tmp_pa
                  "ai.galaxy": "int companion;\n", "lib.galaxy": "int x;\n"}
         hashes = {k: hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()}
         doc = dict(context="fixture", hashes=hashes, libraries={"lib.galaxy":"known","ai.galaxy":"unknown"})
-        compiler.compile_request(core, dict(files=files, entry="main.galaxy", document=doc), tmp_path)
+        compiler.compile_request(core, dict(files=files, entry="main.galaxy", document=doc))
     assert seen == [{"lib.galaxy"}, {"lib.galaxy", "ai.galaxy"}]
 
 
-@installed
 @pytest.mark.parametrize("offset,condition,tail", [
     (32767, "if (flag)", "g=g;g=-g;g=-g;"),
     (32768, "if (flag)", "g=-g;g=-g;g=-g;"),
@@ -135,7 +143,7 @@ def test_catalog_binding_ignores_only_unreachable_companions(monkeypatch, tmp_pa
 ])
 def test_signed_branch_real_source(offset, condition, tail):
     code = "int g; void Probe(bool flag) {" + condition + "{" + "g=g+1;"*2728 + tail + "}}"
-    result = adapter.analyze(runtime, {"entry": "x.galaxy", "files": {"x.galaxy": code}})
+    result = adapter.analyze(root, {"entry": "x.galaxy", "files": {"x.galaxy": code}})
     if -32768 <= offset <= 32767:
         assert result["compile_verified"]
     else:
@@ -143,7 +151,6 @@ def test_signed_branch_real_source(offset, condition, tail):
         assert f"offset {offset:+d} bytes" in result["diagnostics"][0]["detail"]
 
 
-@installed
 def test_pinned_boundary_models(monkeypatch):
     adapter.verify(core)
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
@@ -158,13 +165,14 @@ def test_pinned_boundary_models(monkeypatch):
         assert image.exceeds_limit() == (offset >= 8388608)
 
 
-@installed
-def test_archive_recovery_when_core_missing(tmp_path):
+def test_workspace_copy_without_git_or_archive(tmp_path):
     import shutil
-    archive = runtime / (adapter.NAME + ".zip")
-    if not archive.is_file():
-        pytest.skip("no local recovery archive")
-    shutil.copyfile(archive, tmp_path / archive.name)
-    report = adapter.analyze(tmp_path, dict(entry="a.galaxy", files={"a.galaxy":"int a;"}), recover=True)
-    assert report["compile_verified"] and len(report["recovery"]) == 1
-    assert list(tmp_path.iterdir()) == [tmp_path / archive.name]
+    repo = tmp_path / "moved workspace"
+    request = dict(entry="a.galaxy", files={"a.galaxy": "int a;"})
+    shutil.copytree(core, repo / adapter.CORE)
+    report = adapter.analyze(repo, request, recover=True)
+    assert report["compile_verified"] and not report["recovery"]
+    (repo / adapter.CORE / adapter.PACKAGE / "lexer.py").unlink()
+    failed = adapter.analyze(repo, request, recover=True)
+    assert failed["status"] == "unavailable" and len(failed["recovery"]) == 2
+    assert not (repo / ".runtime").exists()

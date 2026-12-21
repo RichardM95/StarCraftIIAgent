@@ -71,7 +71,7 @@
 
 可以直接说：“用 `<地图路径>` 的独立副本测试本次修改，优先跳过编辑器，报告检查范围和实际结果。”支持范围、较长场景、后台任务和证据要求见[离线测试指南](wiki/guides/offline-testing.md)。
 
-离线编译使用独立静态前端，并非暴雪编译器。冒烟通过只证明本次脚本执行与短时间游戏推进；任务条件、视觉表现和存档兼容需分别验证。离线路线可以达到 `packaged runtime passed`，不会因此授予 `Editor accepted`。
+智能体维护的 SC2Compiler 选择性吸收了 [GalaxyScriptCompiler 的部分源码](integrations/sc2-compiler/UPSTREAM.md)，结合本地项目依赖解析、GUI 诊断映射和 SC2Graph 符号分析。编译核心已随仓库提供，离线静态检查不能替代原生编辑器验收。冒烟通过只证明本次脚本执行与短时间游戏推进；任务条件、视觉表现和存档兼容需分别验证。离线路线可以达到 `packaged runtime passed`，不会因此授予 `Editor accepted`。
 
 ## 功能概览
 

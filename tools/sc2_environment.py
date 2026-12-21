@@ -215,66 +215,28 @@ def sc2_compiler(args):
         from sc2_mcp import sc2_compiler_adapter as compiler
     finally:
         sys.path.pop(0)
-    core = local(STATE / compiler.NAME)
-    archive = local(core.with_suffix(".zip"))
-
+    core = local(ROOT / compiler.CORE)
     detail = dict(compiler=compiler.DISPLAY_NAME, revision=compiler.REVISION,
-                  archive=archive.relative_to(ROOT).as_posix())
-
-    supplied = args.compiler_archive
-    try:
-        compiler.verify_archive(archive)
-        archive_ok = True
-    except (FileNotFoundError, ValueError) as exc:
-        if args.repair and not supplied:
-            supplied = os.getenv("SC2_AGENT_COMPILER_ARCHIVE")
-            if not supplied:
-                legacy = local(STATE / compiler.LEGACY_ARCHIVE)
-                if legacy.is_file():
-                    supplied = legacy
-        if not args.repair or not supplied:
-            raise ValueError(f"{exc}. Supply the pinned ZIP with env --repair --compiler-archive <ZIP> "
-                             "or SC2_AGENT_COMPILER_ARCHIVE.") from exc
-        archive_ok = False
-
-    source = archive
-    if args.repair and supplied:
-        source = Path(supplied)
-        if not source.is_absolute():
-            source = ROOT / source
-        if source != archive:
-            compiler.verify_archive(source)
+                  source=compiler.CORE.as_posix(), sha256=compiler.CORE_HASH)
     try:
         compiler.verify(core)
-        core_ok = True
-    except ValueError:
+    except (FileNotFoundError, ValueError):
         if not args.repair:
             raise
-        core_ok = False
-    if archive_ok and core_ok:
-        return detail
+        # This is tracked source. Keep the previous tree, including local edits,
+        # until the pinned replacement has been checked in its final location.
+        local(STATE).mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=STATE) as folder:
+            candidate = Path(folder) / "core"
+            compiler.restore(ROOT, candidate)
 
-    STATE.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=STATE) as folder:
-        paths = []
-        if not archive_ok:
-            staged = Path(folder) / archive.name
-            shutil.copyfile(source, staged)
-            compiler.verify_archive(staged)
-            source = staged
-            paths.append(archive)
-        if not core_ok:
-            compiler.unpack(source, Path(folder) / core.name)
-            paths.append(core)
+            def install():
+                core.parent.mkdir(parents=True, exist_ok=True)
+                candidate.rename(core)
+                compiler.verify(core)
 
-        def install():
-            for path in paths:
-                (Path(folder) / path.name).rename(path)
-            compiler.verify_archive(archive)
-            compiler.verify(core)
-            return detail
-
-        return replace_generated(paths, install)
+            replace_generated([core], install)
+    return detail
 
 
 def native(path, expected, repair):
@@ -332,8 +294,6 @@ def options():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--repair", action="store_true", help="Restore workspace-local generated dependencies")
     cli.add_argument("--offline", action="store_true", default=os.getenv("SC2_AGENT_OFFLINE") == "1")
-    cli.add_argument("--compiler-archive",
-                     help="Pinned local SC2Compiler ZIP for repair (workspace-relative or absolute)")
     cli.add_argument("--wheelhouse", default=os.getenv("SC2_AGENT_WHEELHOUSE"))
     cli.add_argument("--python", default=os.getenv("SC2_AGENT_PYTHON"))
     cli.add_argument("--target", help="Verify or restore the official snapshot for this Components directory")

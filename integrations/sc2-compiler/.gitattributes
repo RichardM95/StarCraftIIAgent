@@ -1,0 +1,4 @@
+# Preserve upstream byte identity across Windows and Unix checkouts.
+core/** -text -eol whitespace=cr-at-eol
+LICENSE -text -eol
+NOTICE -text -eol
