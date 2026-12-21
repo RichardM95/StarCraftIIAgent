@@ -1,6 +1,7 @@
 """Pinned offline Galaxy analysis. The worker runs in isolated Python without site packages."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -102,7 +103,7 @@ class BoundLibraries:
         return None
 
 
-def _compile_with_locations(config, entry, files):
+def _compile_with_locations(config, entry, files, semantic=None):
     """Observe the pinned parser's sequence reductions in the isolated worker.
 
     The core emits one warning at function completion. Keep its decision and
@@ -115,6 +116,11 @@ def _compile_with_locations(config, entry, files):
     anchors = {}
 
     class LocatedCompilation(compiler._Compilation):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if semantic is not None:
+                semantic.attach(self)
+
         def _seq_stmt(self, left, right):
             node = super()._seq_stmt(left, right)
             if not node.terminates or self.current_func_sym is None:
@@ -168,7 +174,7 @@ def _compile_with_locations(config, entry, files):
     return result, sites
 
 
-def compile_request(root, request):
+def compile_request(root, request, semantic=None):
     verify(root)
     sys.path.insert(0, str(root))
     from galaxy_script_compiler.compiler import GalaxyCompiler
@@ -205,7 +211,7 @@ def compile_request(root, request):
                               allow_unknown_externs=False, include_digests=True)
     if request.get("explicit_natives"):
         compiler.load_builtin_natives = False
-    result, sites = _compile_with_locations(compiler, loaded[0], files)
+    result, sites = _compile_with_locations(compiler, loaded[0], files, semantic)
     if libraries and not set(loaded).issubset(reachable):
         raise ValueError("compiler loaded a script outside the indexed include closure")
     diagnostics = [
@@ -239,12 +245,110 @@ def compile_request(root, request):
                 context=document["context"] if document else None, catalog_bound=libraries is not None)
 
 
+class ResidentWorker:
+    """One isolated child per serial coverage server. Always bound waits and retry locally."""
+    def __init__(self):
+        self.process = None
+        self.loaded_key = None
+        self.snapshot = None
+        self.stats = {}
+
+    def close(self):
+        if self.process:
+            child, self.process = self.process, None
+            self.loaded_key = None
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+            child.stdin.close()
+            child.stdout.close()
+
+    def run(self, workspace, request, disk_key=None):
+        import threading
+        if self.process is None:
+            self.process = subprocess.Popen(
+                [sys.executable, '-I', '-B', '-S', str(Path(__file__).resolve()), str(workspace), 'resident'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.snapshot = None
+        envelope = dict(request=request, persist=disk_key is not None)
+        if disk_key is not None and self.loaded_key != disk_key:
+            from .sc2_compiler_cache import function_cache
+            data = function_cache(workspace, disk_key)
+            if data:
+                envelope['snapshot'] = base64.b64encode(data).decode()
+        child = self.process
+        timer = threading.Timer(360 if _large_unit(request) else 120, child.kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            child.stdin.write(json.dumps(envelope, ensure_ascii=False).encode() + b'\n')
+            child.stdin.flush()
+            reply = json.loads(child.stdout.readline(192 << 20))
+            self.stats = reply['stats']
+            if reply.get('snapshot'):
+                self.snapshot = base64.b64decode(reply['snapshot'], validate=True)
+                self.loaded_key = disk_key
+            else:
+                self.loaded_key = None
+            return reply['report']
+        except (OSError, ValueError, TypeError, KeyError):
+            self.close()
+            self.stats = {'fallback': True}
+            return None
+        finally:
+            timer.cancel()
+
+
+# Assigned only by the single-threaded authenticated service, never by callers.
+worker = None
+
+
+def _resident(workspace):
+    root = workspace / CORE
+    verify(root)
+    sys.path[:0] = [str(root), str(Path(__file__).parent)]
+    from galaxy_script_compiler import record_emit
+    import gc
+    from sc2_compiler_functions import FunctionCompiler
+    limits = record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT
+    compiler = FunctionCompiler()
+    for raw in sys.stdin.buffer:
+        envelope = json.loads(raw)
+        request = envelope['request']
+        restored = False
+        if envelope.get('snapshot'):
+            try:
+                compiler.restore(envelope['snapshot'])
+                restored = True
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+                compiler = FunctionCompiler()
+        record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT = limits
+        paths = sys.path.copy()
+        try:
+            report, stats = compiler.compile(lambda semantic: compile_request(root, request, semantic))
+        finally:
+            sys.path[:] = paths
+        result = dict(report=report, stats=stats)
+        if envelope['persist']:
+            stats['disk_restored'] = restored
+            if (report['ok'] and report['verified'] and report['compile_verified']
+                    and report['_closure_complete'] and report['dependencies_complete']
+                    and report['coverage'].get('input_integrity') and not report['gaps']):
+                result['snapshot'] = compiler.export()
+        sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode() + b'\n')
+        sys.stdout.buffer.flush()
+        del request, raw, envelope, result, report, paths
+        gc.collect()
+
+
 def analyze(workspace, request, *, recover=False):
     """One bounded retry from local Git HEAD, without changing the checkout."""
     from . import sc2_compiler_cache as cache
 
     mode = os.environ.get("SC2_COMPILER_CACHE", "memory")
     persistent = mode == "disk"
+    if worker:
+        worker.stats = {'unit_hit': True}
     key = None
     if mode in ("memory", "disk") and request.get("files"):
         try:
@@ -263,13 +367,15 @@ def analyze(workspace, request, *, recover=False):
     attempts = []
     for retry in range(2 if recover else 1):
         try:
-            proc = subprocess.run([sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
-                                   str(workspace), "restore" if retry else "check"],
-                                  input=json.dumps(request, ensure_ascii=False).encode(),
-                                  capture_output=True, timeout=360 if _large_unit(request) else 120)
-            if proc.returncode:
-                raise ValueError(proc.stderr.decode("utf-8", "replace")[-500:])
-            report = json.loads(proc.stdout)
+            report = worker.run(workspace, request, key if persistent else None) if worker and key and not retry else None
+            if report is None:
+                proc = subprocess.run([sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
+                                       str(workspace), "restore" if retry else "check"],
+                                      input=json.dumps(request, ensure_ascii=False).encode(),
+                                      capture_output=True, timeout=360 if _large_unit(request) else 120)
+                if proc.returncode:
+                    raise ValueError(proc.stderr.decode("utf-8", "replace")[-500:])
+                report = json.loads(proc.stdout)
             if (not isinstance(report, dict) or report.get("revision") != REVISION
                     or not all(isinstance(report.get(k), dict) for k in ("coverage", "loaded", "stages"))
                     or not all(type(report.get(k)) is bool for k in
@@ -286,6 +392,10 @@ def analyze(workspace, request, *, recover=False):
                 if key != cache.identity(workspace, request, CORE_HASH, _large_unit(request)):
                     raise ValueError("compiler identity changed during verification")
                 cache.remember(workspace, key, request, report, persistent)
+                if worker and persistent and worker.snapshot:
+                    cache.function_cache(workspace, key, worker.snapshot)
+                    worker.stats['disk_bytes'] = len(worker.snapshot)
+                    worker.snapshot = None
             return report
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             attempts.append(str(exc)[:500])
@@ -294,6 +404,9 @@ def analyze(workspace, request, *, recover=False):
 
 if __name__ == "__main__":
     workspace = Path(sys.argv[1]).resolve()
+    if sys.argv[2] == 'resident':
+        _resident(workspace)
+        sys.exit(0)
     request = json.load(sys.stdin.buffer)
     if sys.argv[2] == "restore":
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,7 +24,7 @@ def identity(workspace, request, core_hash, large):
     """Bind search order, flags, context and implementation before looking up an entry."""
     module = Path(__file__).resolve().parent
     sources = [hashlib.sha256((module / name).read_bytes()).hexdigest() for name in
-               ("sc2_compiler_adapter.py", "sc2_compiler_bindings.py", "sc2_compiler_cache.py")]
+               ("sc2_compiler_adapter.py", "sc2_compiler_bindings.py", "sc2_compiler_cache.py", "sc2_compiler_functions.py")]
     doc = request.get("document")
     context = None if doc is None else {k: v for k, v in doc.items() if k not in ("hashes", "libraries")}
     flags = {k: v for k, v in request.items() if k not in ("files", "document")}
@@ -48,15 +48,15 @@ def _proof(key, request, report, payload):
     return _hash([key.hex(), hashlib.sha256(payload).hexdigest(), evidence])
 
 
-def _path(workspace, key):
+def _path(workspace, key, functions=False):
     directory = workspace / ".runtime" / "sc2-compiler-cache"
-    path = directory / f"{key[0] % _SLOTS:02d}.bin"
+    path = directory / (f"functions-{key[0] % 4}.bin" if functions else f"{key[0] % _SLOTS:02d}.bin")
     if path.resolve() != path.absolute():
         raise ValueError("redirected cache path")
     return path
 
 
-def _disk(workspace, key, data=None):
+def _disk(workspace, key, data=None, *, functions=False):
     # Optional Windows user-bound integrity protection. No plaintext fallback.
     try:
         import win32crypt
@@ -64,11 +64,14 @@ def _disk(workspace, key, data=None):
     except ImportError:
         return None
     try:
-        path = _path(workspace, key)
+        path = _path(workspace, key, functions)
+        limit = (12 << 20) if functions else _LIMIT
+        if data is not None and len(data) > limit:
+            return None
         if data is None:
             with path.open("rb") as stream:
-                blob = stream.read(_LIMIT + 4097)
-            if not blob or len(blob) > _LIMIT + 4096:
+                blob = stream.read(limit + 4097)
+            if not blob or len(blob) > limit + 4096:
                 return None
             return win32crypt.CryptUnprotectData(blob, key, None, None, 1)[1]
         blob = win32crypt.CryptProtectData(data, "SC2Compiler", key, None, None, 1)
@@ -122,3 +125,14 @@ def remember(workspace, key, request, report, persistent):
             _memory.popitem(last=False)
     if persistent:
         _disk(workspace, key, data)
+
+
+def function_cache(workspace, identity, payload=None):
+    """Separate DPAPI namespace for bounded function records. Never load Python objects."""
+    key = hashlib.sha256(b'function-records-v1' + identity).digest()
+    if payload is not None:
+        _disk(workspace, key, hashlib.sha256(key + payload).digest() + payload, functions=True)
+        return
+    data = _disk(workspace, key, functions=True)
+    if data and len(data) > 32 and hashlib.sha256(key + data[32:]).digest() == data[:32]:
+        return data[32:]

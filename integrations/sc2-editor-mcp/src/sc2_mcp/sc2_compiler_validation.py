@@ -101,7 +101,7 @@ def document_evidence(fingerprint, generation_context, scripts):
 
 
 def check_files(files, entry, source_map=None, declarations=(), *, symbols=False,
-                symbol_rows=False, recover=False, context=None):
+                symbol_rows=False, recover=False, context=None, resident=False):
     from .errors import SC2Error
     if entry not in files:
         raise SC2Error("galaxy_entry_missing", "entry is not in controlled file set")
@@ -130,7 +130,17 @@ def check_files(files, entry, source_map=None, declarations=(), *, symbols=False
         document = document_evidence(*context)
         document["hashes"] = {k: inputs[k] for k in actual}
         request["document"] = document
-    report = compiler.analyze(workspace, request, recover=recover)
+    report = None
+    if resident and not symbols:
+        import os
+        from sc2_compiler_service import request as dispatch
+        mode = os.environ.get('SC2_COMPILER_CACHE', 'memory')
+        if mode in ('disk', 'memory'):
+            reply = dispatch(dict(op='compile', request=request, disk=mode == 'disk'))
+            if reply is not None:
+                report = reply['report']
+    if report is None:
+        report = compiler.analyze(workspace, request, recover=recover)
     if report.get("status") == "unavailable":
         raise SC2Error("sc2_compiler_unavailable", "SC2Compiler unavailable", attempts=report["recovery"])
     rows = report.pop("rows", [])

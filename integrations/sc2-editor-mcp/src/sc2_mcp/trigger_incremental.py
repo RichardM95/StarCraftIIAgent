@@ -85,6 +85,8 @@ class CoverageSession:
     """One successful GUI snapshot. Diagnostic reports never serve as verdicts."""
     def __init__(self):
         self.key = self.snapshot = None
+        self.fragments = None
+        self.assembly = None
         self.documents = {}
         self.functions = FunctionIndex()
         self.stats = {}
@@ -94,7 +96,11 @@ class CoverageSession:
             str(d.path) in self.documents and d.root is self.documents[str(d.path)].root for d in target.documents),
                           gui_check='fresh', gui_generation='fresh')
         self.documents = {str(d.path): d for d in target.documents}
+        return self.identity(target, report['capability_fingerprint'], report['input_fingerprint'])
+
+    @staticmethod
+    def identity(target, capability, inputs):
         # Include provider order (even where the graph is represented by a dict).
-        return (str(target.path), report['capability_fingerprint'], report['context_fingerprint'],
-                report['input_fingerprint'], tuple(str(d.path) for d in target.documents),
+        return (str(target.path), capability, target.context_fingerprint,
+                inputs, tuple(map(str, target.registered)),
                 tuple(target.graph['nodes']), target.graph)

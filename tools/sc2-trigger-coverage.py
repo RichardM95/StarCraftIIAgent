@@ -58,13 +58,19 @@ def collect(args):
                ('mods_dir', 'campaigns_dir', 'official_cache', 'installation') if getattr(args, key) is not None}
     reports = []
     for path in args.target:
-        if args.incremental and not args.no_service:
+        if (args.check_static and not args.no_service and not args.no_cache
+                and os.environ.get('SC2_COMPILER_CACHE') != 'off'):
             from sc2_compiler_service import request
-            reply = request(dict(op='coverage', path=str(path.resolve()), context=context, compact=args.compact))
+            reply = request(dict(op='coverage', path=str(path.resolve()), context=context, compact=args.compact,
+                                 formatted=len(args.target) == 1 and not args.compact,
+                                 disk=os.environ.get('SC2_COMPILER_CACHE') == 'disk'))
             if reply is not None:
-                reports.append({'target': str(path.resolve()), 'report': reply['report']})
                 if args.stats:
                     print(json.dumps(reply['stats']), file=sys.stderr)
+                if 'rendered' in reply:
+                    print(reply['rendered'])
+                    return 0
+                reports.append({'target': str(path.resolve()), 'report': reply['report']})
                 continue
         if args.stats:
             print(json.dumps({'service': False}), file=sys.stderr)

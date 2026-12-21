@@ -1564,6 +1564,8 @@ class Generator:
 
     def _coverage_check(self):
         from sc2_triggers import check
+        if getattr(self, 'fragments', None) is not None:
+            return check(self.target, node_limit=0, _call_cache=self.fragments)
         return check(self.target, node_limit=0)
 
     def generate(self,proof_token=None, sample_seconds=5, runtime_smoke=False, gameplay_probe=None):
@@ -1692,7 +1694,11 @@ class Generator:
                 for ref in e.findall('Event'):
                     cd,ck,c=self.resolve(ref,d,k);init.append(self.call(cd,ck,c,event_trigger=name))
                 if e.find('FlagRunOnMapInit') is not None:self.error('RunOnMapInit scheduling requires official evidence',d,k)
-            if self.attempt(d,k,emit_trigger) is not _SKIPPED:compiled.append((d,k,e))
+            if getattr(self, 'fragments', None) is not None:
+                emit = lambda: self.fragments.emit(self, d, k, emit_trigger)
+            else:
+                emit = emit_trigger
+            if self.attempt(d,k,emit) is not _SKIPPED:compiled.append((d,k,e))
         done=set()
         while set(self.functions)-done:
             identity=next(x for x in self.functions if x not in done); done.add(identity)
@@ -1707,7 +1713,10 @@ class Generator:
                     self.emit_thread_function(d,k,e,params)
                 else:
                     self.emit(self.typ(e,d,k,'ReturnType')+' '+self.symbol(d,k)+'('+', '.join(params)+') {\n'+self.body(d,k,e)+'\n}',d,k)
-            self.attempt(d,k,emit_function)
+            if getattr(self, 'fragments', None) is not None:
+                self.attempt(d, k, lambda: self.fragments.emit(self, d, k, emit_function))
+            else:
+                self.attempt(d,k,emit_function)
         # Same single string for the emitted (blanked) global and the prelude entry, so a const
         # can never leave a second non-const declaration behind.
         declared=[]

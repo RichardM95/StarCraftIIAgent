@@ -87,7 +87,7 @@ def capability_fingerprint():
     files = set(module.glob('trigger_*.py'))
     files.update(module/name for name in ('generation_context.py', 'sc2_compiler.py',
                                          'sc2_compiler_validation.py', 'sc2_compiler_adapter.py',
-                                         'sc2_compiler_cache.py'))
+                                         'sc2_compiler_cache.py', 'sc2_compiler_functions.py'))
     files.update(workspace/'tools'/name for name in
                  ('sc2_triggers.py', 'sc2_dependencies.py', 'sc2_official.py', 'sc2_components.py', 'sc2_engine_dependencies.py'))
     files.add(module / 'sc2_compiler_bindings.py')
