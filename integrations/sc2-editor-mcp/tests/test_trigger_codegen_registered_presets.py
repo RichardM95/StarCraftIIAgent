@@ -48,7 +48,7 @@ def _generate(t):
 def test_registered_preset_declaration_is_not_executable(place, monkeypatch):
     import sc2_triggers
     from sc2_mcp import trigger_writer
-    monkeypatch.setattr(sc2_triggers, 'check', lambda target: {'errors': []})
+    monkeypatch.setattr(sc2_triggers, 'check', lambda target, **kwargs: {'errors': []})
     monkeypatch.setattr(trigger_writer, 'validate_editor_library_layout', lambda root: None)
     t = PresetTree()
     _register(t, place)

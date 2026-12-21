@@ -227,7 +227,7 @@ def compile_request(root, request):
             if len(locations) > 1:
                 item['additional_locations'] = locations[1:]
     verification = result.verification
-    return dict(revision=REVISION, ok=result.ok and not cycles, verified=result.verified and not cycles,
+    return dict(_closure_complete=reachable == set(loaded), revision=REVISION, ok=result.ok and not cycles, verified=result.verified and not cycles,
                 status="failed" if cycles else result.status, rows=rows,
                 compile_verified=result.compile_verified and not cycles, coverage=result.coverage,
                 dependencies_complete=result.dependencies["complete"], diagnostics=cycles + diagnostics,
@@ -241,6 +241,25 @@ def compile_request(root, request):
 
 def analyze(workspace, request, *, recover=False):
     """One bounded retry from local Git HEAD, without changing the checkout."""
+    from . import sc2_compiler_cache as cache
+
+    mode = os.environ.get("SC2_COMPILER_CACHE", "memory")
+    persistent = mode == "disk"
+    key = None
+    if mode in ("memory", "disk") and request.get("files"):
+        try:
+            verify(workspace / CORE)
+            key = cache.identity(workspace, request, CORE_HASH, _large_unit(request))
+            hit = cache.lookup(workspace, key, request, persistent)
+            if hit is not None:
+                verify(workspace / CORE)
+                if key == cache.identity(workspace, request, CORE_HASH, _large_unit(request)):
+                    return hit
+                key = None
+        except (OSError, ValueError, RuntimeError):
+            # A missing or changed core must go through the normal worker
+            # check and, only when requested, its isolated Git retry.
+            key = None
     attempts = []
     for retry in range(2 if recover else 1):
         try:
@@ -261,6 +280,12 @@ def analyze(workspace, request, *, recover=False):
                                for d in report["diagnostics"])):
                 raise ValueError("invalid compiler response")
             report["recovery"] = attempts
+            exact = report.pop("_closure_complete", False)
+            if exact and key is not None and not retry:
+                verify(workspace / CORE)
+                if key != cache.identity(workspace, request, CORE_HASH, _large_unit(request)):
+                    raise ValueError("compiler identity changed during verification")
+                cache.remember(workspace, key, request, report, persistent)
             return report
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             attempts.append(str(exc)[:500])

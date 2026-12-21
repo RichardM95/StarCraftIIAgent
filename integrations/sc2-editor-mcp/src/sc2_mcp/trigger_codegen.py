@@ -1562,14 +1562,17 @@ class Generator:
             self.campaign_ai.add(name)
         return bool(declared)
 
+    def _coverage_check(self):
+        from sc2_triggers import check
+        return check(self.target, node_limit=0)
+
     def generate(self,proof_token=None, sample_seconds=5, runtime_smoke=False, gameplay_probe=None):
         if proof_token is not None and not re.fullmatch(r'[A-Za-z0-9_]{1,64}',proof_token):
             raise SC2Error('invalid_runtime_proof','invalid runtime proof token')
-        from sc2_triggers import check
         from .trigger_writer import validate_editor_library_layout
         for document in self.target.documents:
             validate_editor_library_layout(document.root)
-        report=check(self.target)
+        report = self._coverage_check()
         if report['errors']:raise SC2Error('trigger_validation_failed','GUI dependency/structure validation failed',diagnostics=report['errors'])
         triggers=[]; globals=[]; group_order=[]; compiled_libraries=[]
         map_group = None

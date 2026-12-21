@@ -12,6 +12,25 @@ CLI、MCP、打包和图谱共用固定版本的 Python SC2Compiler。用 `sc2_g
 
 SC2Compiler 选择性吸收[上游部分编译模块](../../integrations/sc2-compiler/UPSTREAM.md)，由智能体提供项目依赖、GUI 位置映射和验证决策。核心随仓库提供，使用 `python tools/sc2.py compiler --ui-language zh-CN` 检查，缺失或损坏时加 `--repair` 从本地 Git 恢复。仅匹配编辑器版本及全部有效脚本摘要时绑定官方布局。更换版本后重启常驻服务并重新生成构建。
 
+### 增量验证
+
+常驻进程默认在内存中复用已验证的编译结果。跨 CLI 进程复用时，使用工作区 Windows Python 环境，显式指定项目和 `--incremental`。
+
+```powershell
+integrations/sc2-editor-mcp/.venv/Scripts/python.exe tools/sc2.py coverage --target "<Components 目录>" --mods-dir "<Mods 目录>" --installation "<游戏目录>" --check-static --incremental --ui-language zh-CN
+```
+
+将 `--incremental` 换成 `--no-cache` 可强制重编。也可用环境变量 `SC2_COMPILER_CACHE` 选择 `memory`（默认）、`disk` 或 `off`。磁盘复用依赖 Windows DPAPI 和 pywin32，保存到工作区 `.runtime/sc2-compiler-cache/`，最多 16 个槽位，每份结果上限 2 MiB。不可用、损坏或校验未通过时重新编译。迁移无需携带缓存。
+
+Windows 下，`--check-static --incremental` 按需启动当前工作区的常驻编译服务，使用当前用户 DPAPI 保护的命名管道凭证。相同运行环境串行复用，空闲 300 秒自动退出。`SC2_COMPILER_IDLE_SECONDS` 可设为 1 至 3600 秒。用相同 Python 和环境执行 `python tools/sc2.py compiler --status --ui-language zh-CN` 查看进程和调用次数，将 `--status` 改成 `--stop` 可停止当前实例。服务不可用时回退本地验证。`--no-service` 或 `SC2_COMPILER_SERVICE=0` 仅禁用常驻服务，仍允许指定的磁盘缓存。
+
+默认输出完整报告。`--compact` 用数量代替输入、脚本清单及调用映射，保留诊断、未解析定义、缺口、指纹和验证规则。`--stats` 在标准错误中显示进程、文档、GUI 和函数复用情况。函数索引按原文识别变化并沿新旧调用关系估算影响，样本最多 20 个名称。词法分析无法覆盖全部动态引用，不能据此跳过编译。
+
+每轮重建依赖图，重新读取输入字节、注册信息、本地化和脚本。服务按内容复用已解析的 GUI 文档。只有目标、上下文、工具、依赖图、文档顺序和输入指纹均匹配时，才可沿用上次成功的 GUI 引用检查。脚本来源和内容也相同时才复用生成结果。涉及外部资源的生成结果不进入快照。GUI 输入变化时重新遍历和生成，结束前复核输入。
+
+只有编译成功、输入完整、无缺口且词法遍历与实际加载集合一致的结果可复用。核对编译器、入口、选项、脚本命名空间、编辑器和项目上下文后，逐一验证已加载脚本的内容和绑定证据。仅未加载脚本内容变化时可复用，加载链变化时重编整个入口。GUI 行号映射与验收结论每次重新生成。覆盖检查遇到声明错误时回放逐项诊断，避免输出部分构建。
+
+
 检查结果的 `validation.rules` 分别给出函数链接、跳转偏移和字节码容量的 `passed`、`failed` 或 `incomplete`。覆盖报告中对应字段为 `validation.galaxy.rules`。检查 `compiler.gaps` 和 `compiler.diagnostics`，区分依赖未齐和已定位的错误。仅在本机编辑器哈希及加载脚本与固定目录匹配时使用文档布局模型。其他情况单列脚本估算。引擎签名取自编译器，GUI 辅助原生声明不写入打包入口。
 
 基础编译失败、循环引用、函数体缺失或核心不可用会阻止打包。B98370 的编辑器二进制哈希匹配后，活动依赖闭包构建、已保存地图的 `MapScript.galaxy` 和本地模组的 `Base.SC2Data/LibXXXXXXXX.galaxy` 入口启用跳转和容量规则。仅在绑定官方目录、实际输入和依赖完整时按确认的越界结果阻断。其他版本和独立片段保持观察。仅当基础编译通过且附加强制检查未完成时，才可按[离线测试](offline-testing.md)生成受限包。

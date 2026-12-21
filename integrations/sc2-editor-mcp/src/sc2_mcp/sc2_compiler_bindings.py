@@ -2,14 +2,32 @@
 from galaxy_script_compiler.lexer import GalaxyLexer, TOK_EOF, TOK_NEW_IDENT, TOK_STRING_LIT
 
 
-def scan(name, text):
+def scan(name, text, *, includes_only=False):
     lexer = GalaxyLexer(lambda word, *_: (TOK_NEW_IDENT, word), lambda *_: None)
     lexer.push_source(name, text)
+    # Keep the exact lexer for comments, escapes and line/column semantics.
+    # Only the include pass can stop after the final possible directive and
+    # its argument. Use scanner offsets, not positions in the original text.
+    if includes_only:
+        buffer = lexer.current
+        last = buffer.text.rfind("include")
+        if last < 0:
+            return
     while True:
         token = lexer.next_token()
         if token.kind == TOK_EOF:
             return
         yield token
+        if includes_only and token.text != "include" and buffer.pos > last:
+            return
+
+
+def _includes(tokens):
+    previous = None
+    for token in tokens:
+        if previous is not None and token.kind == TOK_STRING_LIT:
+            yield previous, token
+        previous = token if token.text == "include" else None
 
 
 def index(files, entry, symbols):
@@ -19,12 +37,11 @@ def index(files, entry, symbols):
     def visit(path):
         visited.add(path)
         active.append(path)
-        tokens = list(scan(path, files[path])) if symbols or "include" in files[path] else []
-        documents[path] = tokens
-        for i, t in enumerate(tokens[:-1]):
-            arg = tokens[i+1]
-            if t.text != "include" or arg.kind != TOK_STRING_LIT:
-                continue
+        if symbols:
+            tokens = documents[path] = list(scan(path, files[path]))
+        else:
+            tokens = scan(path, files[path], includes_only=True) if "include" in files[path] else ()
+        for t, arg in _includes(tokens):
             key = arg.value.replace("\\", "/").lower().removesuffix(".galaxy") + ".galaxy"
             child = names.get(key)
             if child in active:

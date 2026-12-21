@@ -158,3 +158,35 @@ def test_coverage_rejects_sources_changed_during_analysis(tmp_path, monkeypatch)
     monkeypatch.setattr(coverage.CoverageGenerator, 'generate', mutate)
     with pytest.raises(SC2Error, match='changed'):
         coverage.analyze(target_for(root, str(mods)))
+
+
+def test_clean_coverage_needs_no_state_copies(tmp_path, monkeypatch):
+    from sc2_mcp import trigger_coverage as coverage
+    root, mods = gui_target(tmp_path)
+
+    def unexpected_snapshot(value):
+        pytest.fail("successful declarations do not need snapshots")
+
+    monkeypatch.setattr(coverage, "_containers", unexpected_snapshot)
+    assert coverage.analyze(target_for(root, str(mods)))["complete"]
+
+
+def test_coverage_replay_matches_detailed_collection(tmp_path, monkeypatch):
+    from sc2_mcp import trigger_coverage as coverage
+    root, mods = gui_target(tmp_path)
+    add_trigger(root, '20000001', 'UnknownOne')
+    add_trigger(root, '20000002', 'UnknownTwo')
+    actual = coverage.analyze(target_for(root, str(mods)))
+    monkeypatch.setattr(coverage.CoverageGenerator, 'optimistic',
+                        property(lambda self: False, lambda self, value: None))
+    assert actual == coverage.analyze(target_for(root, str(mods)))
+
+
+def test_compact_check_preserves_diagnostics_and_counts(tmp_path):
+    from sc2_triggers import check
+    root, mods = gui_target(tmp_path)
+    add_trigger(root, '20000001', 'UnknownOne')
+    target = target_for(root, str(mods))
+    full, compact = check(target), check(target, node_limit=0)
+    assert full['nodes'] and not compact['nodes'] and not compact['resources']
+    assert compact == dict(full, nodes=[], resources=[], truncated=True)

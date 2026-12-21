@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
-from sc2_i18n import UIArgumentParser, run_cli
+from sc2_i18n import UIArgumentParser, run_cli, tr
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'integrations/sc2-editor-mcp/src'))
@@ -21,14 +22,52 @@ def main():
     parser.add_argument('--official-cache', type=Path, help='Verified official dependency cache')
     parser.add_argument('--installation', type=Path, help='Project StarCraft II installation')
     parser.add_argument('--check-static', action='store_true', help='Check complete generated source in memory')
+    parser.add_argument('--compact', action='store_true', help='Omit bulk inventories while retaining diagnostics')
+    parser.add_argument('--no-service', action='store_true', help='Run without the resident compiler service')
+    parser.add_argument('--stats', action='store_true', help='Print reuse statistics to stderr')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--incremental', action='store_true',
+                      help='Reuse verified compiler results across runs with Windows DPAPI')
+    mode.add_argument('--no-cache', action='store_true', help='Run the compiler without result reuse')
     args = parser.parse_args()
+    if not (args.incremental or args.no_cache):
+        return collect(args)
+    if not args.check_static:
+        parser.error('Compiler cache options require --check-static')
+    if args.incremental:
+        try:
+            import win32crypt
+        except ImportError:
+            print(tr('Persistent compiler cache unavailable. Use the workspace Python environment on Windows.'), file=sys.stderr)
+    previous = os.environ.get('SC2_COMPILER_CACHE')
+    try:
+        os.environ['SC2_COMPILER_CACHE'] = 'disk' if args.incremental else 'off'
+        return collect(args)
+    finally:
+        if previous is None:
+            os.environ.pop('SC2_COMPILER_CACHE', None)
+        else:
+            os.environ['SC2_COMPILER_CACHE'] = previous
+
+
+def collect(args):
     from sc2_mcp.errors import SC2Error
     from sc2_mcp.trigger_pipeline import target_for
-    from sc2_mcp.trigger_coverage import analyze, classify_error
+    from sc2_mcp.trigger_coverage import analyze, classify_error, compact
     context = {key: str(getattr(args, key).resolve()) for key in
                ('mods_dir', 'campaigns_dir', 'official_cache', 'installation') if getattr(args, key) is not None}
     reports = []
     for path in args.target:
+        if args.incremental and not args.no_service:
+            from sc2_compiler_service import request
+            reply = request(dict(op='coverage', path=str(path.resolve()), context=context, compact=args.compact))
+            if reply is not None:
+                reports.append({'target': str(path.resolve()), 'report': reply['report']})
+                if args.stats:
+                    print(json.dumps(reply['stats']), file=sys.stderr)
+                continue
+        if args.stats:
+            print(json.dumps({'service': False}), file=sys.stderr)
         try:
             report = analyze(target_for(path.resolve(), generation_context=context), check_static=args.check_static)
         except (SC2Error, OSError, ValueError) as exc:
@@ -37,7 +76,7 @@ def main():
                 'message': str(exc)}
             report = {'complete': False, 'input_errors': [error],
                       'diagnostics': [{'category': classify_error(error), 'error': error}]}
-        reports.append({'target': str(path.resolve()), 'report': report})
+        reports.append({'target': str(path.resolve()), 'report': compact(report) if args.compact else report})
     result = {'schema': 1, 'read_only': True, 'targets': reports,
               'complete': all(item['report']['complete'] for item in reports)}
     print(json.dumps(result, ensure_ascii=False, indent=2))
