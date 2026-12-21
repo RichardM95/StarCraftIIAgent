@@ -101,17 +101,24 @@ def trigger_strings(component: Path) -> dict[str, str]:
 
 class Document:
     def __init__(self, path: Path, raw: bytes | None = None, names: dict | None = None,
-                 localized_names: dict | None = None):
+                 localized_names: dict | None = None, *, _parsed=None):
         path = component_path(path)
         self.path = path.resolve()
         self.component = component_of(path)
         raw = raw if raw is not None else path.read_bytes()
         self.sha256 = hashlib.sha256(raw).hexdigest()
         self.archive = provenance(path, member_sha256=self.sha256)
-        self.root = ET.fromstring(raw)
         self.localized_names = localized_strings(self.component) if localized_names is None else localized_names
         self.names = (self.localized_names.get('zhCN', {}) | self.localized_names.get('enUS', {})
                       if names is None else names)
+        # Only the private read-only coverage worker shares parsed XML. Rebind
+        # provenance and localized names on every load, even for unchanged XML.
+        if _parsed is not None and _parsed.sha256 == self.sha256:
+            self.root, self.elements = _parsed.root, _parsed.elements
+            self.duplicates, self.libraries = _parsed.duplicates, _parsed.libraries
+            self.standard = _parsed.standard
+            return
+        self.root = ET.fromstring(raw)
         self.elements = {}
         self.duplicates = []
         self.libraries = set()
@@ -218,7 +225,7 @@ class _NativeHeader:
 class Target:
     def __init__(self, path: Path, mods: Path, campaigns: Path | None, *, official_cache: Path | None = None,
                  allow_partial_official_cache=False, installation: Path | None = None,
-                 _native_only=False, _native_inputs_only=False):
+                 _native_only=False, _native_inputs_only=False, _documents=None):
         self.path = path.resolve()
         if not component_exists(self.path):
             raise ValueError(f"Not a Components target: {path}")
@@ -258,7 +265,7 @@ class Target:
                             continue
                         d = Document(p, raw, localized_names={})
                     else:
-                        d = Document(p)
+                        d = Document(p, _parsed=_documents.get(str(p.resolve())) if _documents else None)
                     self.documents.append(d)
                     if "Ntve" in d.libraries and (d.component.name.casefold() != "core.sc2mod"
                             or d.path != child_path(d.component, "Base.SC2Data/TriggerLibs/NativeLib.TriggerLib")):
@@ -535,7 +542,8 @@ def editable_structure_errors(d: Document) -> list[str]:
     return errors
 
 
-def check(target: Target) -> dict:
+def check(target: Target, *, node_limit: int | None = None) -> dict:
+    """Always walk every reference. node_limit bounds only returned detail rows."""
     target.refresh()
     starts = []
     for d in target.documents:
@@ -556,7 +564,7 @@ def check(target: Target) -> dict:
                     continue
                 reached.add(k)
                 pending.extend(references(d.elements[k], k))
-    result = walk(starts, target.resolve)
+    result = walk(starts, target.resolve, node_limit=node_limit)
     target.refresh()
     structure_errors = [error for d in target.documents if d.component == target.path
                         for error in editable_structure_errors(d)]

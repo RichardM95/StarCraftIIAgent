@@ -1,25 +1,43 @@
 """Source-bound Galaxy signatures and GUI type aliases."""
 from functools import lru_cache
-from copy import deepcopy
 import hashlib
 import re
 from .errors import SC2Error
 from .script import _strip_comments_strings
 
 
-@lru_cache(maxsize=4)
+_SIGNATURE = re.compile(r'(?m)^\s*(?:native\s+)?(?!(?:return|else|if|while|for|switch)\b)(\w+)\s+(\w+)\s*\(([^;{}]*)\)\s*(?:;|\{)')
+
+
+@lru_cache(maxsize=16384)
+def _parameters(arguments):
+    return tuple(' '.join(p.split()[:-1]) for p in arguments.split(',')) if arguments.strip() else ()
+
+
+@lru_cache(maxsize=512)
+def _script(source):
+    """One mask per changed file. Advance line numbers without rescanning prefixes."""
+    masked, _ = _strip_comments_strings(source)
+    signatures = []
+    start, line = 0, 1
+    for match in _SIGNATURE.finditer(masked):
+        result, name, arguments = match.groups()
+        line += masked.count('\n', start, match.start())
+        start = match.start()
+        signatures.append((name, result, _parameters(arguments), line))
+    includes = tuple(match.group(1).replace('\\', '/').lower().removesuffix('.galaxy') + '.galaxy'
+                     for match in re.finditer(r'(?m)^\s*include\s+"([^"]+)"', source)
+                     if masked[match.start():match.end()].lstrip().startswith('include'))
+    return hashlib.sha256(source.encode('utf-8')).hexdigest(), signatures, includes
+
+
 def signature_index(inputs):
     signatures = {}
-    pattern = re.compile(r'(?m)^\s*(?:native\s+)?(?!(?:return|else|if|while|for|switch)\b)(\w+)\s+(\w+)\s*\(([^;{}]*)\)\s*(?:;|\{)')
     for path, source in inputs:
-        masked, _ = _strip_comments_strings(source)
-        for match in pattern.finditer(masked):
-            result, name, arguments = match.groups()
-            params = [' '.join(p.split()[:-1]) for p in arguments.split(',')] if arguments.strip() else []
-            record = {'return': result, 'parameters': params, 'file': path,
-                      'line': masked.count('\n', 0, match.start()) + 1,
-                      'sha256': hashlib.sha256(source.encode('utf-8')).hexdigest()}
-            signatures.setdefault(name, []).append(record)
+        digest, rows, _ = _script(source)
+        for name, result, params, line in rows:
+            signatures.setdefault(name, []).append({'return': result, 'parameters': list(params),
+                                                    'file': path, 'line': line, 'sha256': digest})
     return signatures
 
 
@@ -30,7 +48,7 @@ class Bindings:
         self.used = []
         self.unresolved = []
         self.aliases = {'gamelink': 'string', 'anygamelink': 'string'}
-        self.index = deepcopy(signature_index(tuple(sorted(files.items()))))
+        self.index = signature_index(sorted(files.items()))
         self.active = set()
         def visit(path):
             path = path.lower()
@@ -39,11 +57,8 @@ class Bindings:
             if path not in files:
                 raise SC2Error('trigger_include_missing', 'required include is missing', path=path)
             self.active.add(path)
-            masked, _ = _strip_comments_strings(files[path])
-            for match in re.finditer(r'(?m)^\s*include\s+"([^"]+)"', files[path]):
-                if masked[match.start():match.end()].lstrip().startswith('include'):
-                    include = match.group(1).replace('\\', '/').lower()
-                    visit(include.removesuffix('.galaxy') + '.galaxy')
+            for include in _script(files[path])[2]:
+                visit(include)
         for path in roots:
             visit(path)
         observations = {}

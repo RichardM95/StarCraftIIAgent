@@ -99,13 +99,31 @@ def _category(error):
     return 'binding_or_validation'
 
 
+class _ReplayCoverage(Exception):
+    """A declaration failed. Discard the optimistic generator and collect all gaps."""
+
+
 class CoverageGenerator(Generator):
+    optimistic = False
+    validated = None
+
+    def _coverage_check(self):
+        return self.validated if self.validated is not None else super()._coverage_check()
+
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.outcomes = {}
         self.gaps = []
 
     def attempt(self, document, key, fn):
+        if self.optimistic:
+            try:
+                result = fn()
+            except SC2Error as exc:
+                raise _ReplayCoverage(str(document.path), key, exc.as_dict()) from exc
+            self.outcomes.setdefault((str(document.path), key), 'generated')
+            return result
         protected = {'target', 'bindings', 'outcomes', 'gaps'}
         snapshot = {k: _containers(v) for k, v in vars(self).items() if k not in protected}
         used = len(self.mapping().used)
@@ -134,7 +152,7 @@ class CoverageGenerator(Generator):
             return _SKIPPED
 
 
-def analyze(target, check_static=False):
+def analyze(target, check_static=False, *, session=None):
     from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated, compiler_libraries
     from sc2_triggers import check
 
@@ -158,34 +176,72 @@ def analyze(target, check_static=False):
                                  'binding_evidence_missing' if p.startswith('Ambiguous definition') else 'project_source_error',
                                  'error': p} for p in target.problems]
         return report
-    validation = check(target)
+    key = session.begin(target, report) if session and check_static else None
+    previous = session.snapshot if key and key == session.key else None
+    if previous:
+        target.refresh()
+        validation = {'errors': target.problems}
+        session.stats['gui_check'] = 'reused'
+    else:
+        validation = check(target, node_limit=0)
     if validation['errors']:
         report['input_errors'] = validation['errors']
         report['diagnostics'] = [{'category': 'project_source_error', 'error': e} for e in validation['errors']]
         return report
     try:
-        files, sources, external, headers, initializers, bindings = generation_context(target)
-        generator = CoverageGenerator(target, external, bindings)
-        generated = generator.generate()
+        # Galaxy constants and include precedence can affect GUI emission even
+        # when the callable signatures are identical. Compare every script.
+        controlled = None
+        if previous:
+            from .trigger_pipeline import controlled_files
+            controlled = files, sources = controlled_files(target, skip_generated=True)
+        if previous and list(sources.items()) == previous[0]:
+            _, headers, initializers, generated, details = previous
+            session.stats['gui_generation'] = 'reused'
+        else:
+            files, sources, external, headers, initializers, bindings = generation_context(
+                target, _controlled=controlled)
+            generator = CoverageGenerator(target, external, bindings)
+            generator.validated = validation
+            # Successful declarations never need rollback. Only a failed attempt
+            # requires the original per-declaration snapshots and gap collector.
+            generator.optimistic = True
+            used = len(bindings.used)
+            try:
+                generated = generator.generate()
+            except _ReplayCoverage as failure:
+                del bindings.used[used:]
+                generator = CoverageGenerator(target, external, bindings)
+                generator.validated = validation
+                generated = generator.generate()
+                path, failed_key, error = failure.args
+                if not any(g['path'] == path and g['node'] == list(failed_key) and g['error'] == error
+                           for g in generator.gaps):
+                    raise SC2Error('trigger_inputs_changed', 'Declaration failure changed during coverage replay')
+            counts = Counter(generator.outcomes.values())
+            details = dict(complete=not generator.gaps, gaps=generator.gaps,
+                          counts={'generated': counts['generated'], 'failed': counts['failed']},
+                          external_libraries=sorted(external),
+                          definition_inventory=definition_inventory(target),
+                          unresolved_native_definitions=bindings.unresolved,
+                          used_mappings=generator.mapping().used,
+                          features=dict(Counter(child.tag for d in target.documents
+                                                for e in d.elements.values() for child in e)))
     except SC2Error as exc:
         report['input_errors'] = [exc.as_dict()]
         report['diagnostics'] = [{'category': classify_error(exc.as_dict()), 'error': exc.as_dict()}]
         return report
-    counts = Counter(generator.outcomes.values())
-    report.update(complete=not generator.gaps, gaps=generator.gaps,
-                  counts={'generated': counts['generated'], 'failed': counts['failed']},
-                  scripts=sources, external_libraries=sorted(external),
-                  definition_inventory=definition_inventory(target),
-                  unresolved_native_definitions=bindings.unresolved,
-                  used_mappings=generator.mapping().used,
-                  features=dict(Counter(child.tag for d in target.documents
-                                        for e in d.elements.values() for child in e)))
-    report['diagnostics'] = [{'category': g['diagnosis_category'], 'error': g['error']} for g in generator.gaps]
+    report.update(details, scripts=sources)
+    report['diagnostics'] = [{'category': g['diagnosis_category'], 'error': g['error']} for g in report["gaps"]]
     if check_static and report['complete']:
         from .sc2_compiler import check_files
         try:
-            evidence = assemble_generated(target, generated, files, headers, initializers)
-            checked = check_files(files, 'agentgenerated.galaxy', generated['source_map'],
+            # Assembly adds offsets in place. Preserve relative locations for subsequent hits.
+            source = dict(generated, source_map=[dict(row) for row in generated['source_map']])
+            evidence = assemble_generated(target, source, files, headers, initializers)
+            if key:
+                session.stats['functions'] = session.functions.update(files)
+            checked = check_files(files, 'agentgenerated.galaxy', source['source_map'],
                                   declarations=['agent_native_supplement.galaxy'] if evidence else [],
                                   context=(report['context_fingerprint'], report['generation_context'],
                                            compiler_libraries(target.path, sources, target.graph)))
@@ -198,7 +254,16 @@ def analyze(target, check_static=False):
             report['validation']['static'] = 'failed'
             report['complete'] = False
             report['diagnostics'].append({'category': classify_error(exc.as_dict()), 'error': exc.as_dict()})
-    verify_generation_inputs(target, original_inputs, sources, generator.resource_inputs)
+    verify_generation_inputs(target, original_inputs, sources, generated['resource_inputs'])
     if report['capability_fingerprint'] != capability_fingerprint():
         raise SC2Error('galaxy_build_stale', 'generator capability changed during coverage; retry')
+    if key and report['complete'] and not generated['resource_inputs']:
+        session.key, session.snapshot = key, (list(sources.items()), headers, initializers, generated, details)
     return report
+
+
+def compact(report):
+    """Keep all diagnostics and validation evidence. Only omit bulk inventories."""
+    omitted = ('inputs', 'scripts', 'used_mappings')
+    return {**{k: v for k, v in report.items() if k not in omitted},
+            'omitted_counts': {k: len(report[k]) for k in omitted if k in report}}

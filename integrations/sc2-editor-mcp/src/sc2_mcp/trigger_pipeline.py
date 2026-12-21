@@ -15,13 +15,13 @@ from .generation_context import resolve_context, fingerprint as context_fingerpr
 
 
 def target_for(root, mods_dir=None, *, record=None, generation_context=None, _native_only=False,
-               _native_inputs_only=False):
+               _native_inputs_only=False, _documents=None):
     from sc2_triggers import Target
     resolved=resolve_context(root,mods_dir,record=record,overrides=generation_context)
     target=Target(root,Path(resolved['mods_dir']),Path(resolved['campaigns_dir']) if resolved.get('campaigns_dir') else None,
                   official_cache=Path(resolved['official_cache']) if resolved.get('official_cache') else None,
                   installation=Path(resolved['installation']) if resolved.get('installation') else None,
-                  _native_only=_native_only, _native_inputs_only=_native_inputs_only)
+                  _native_only=_native_only, _native_inputs_only=_native_inputs_only, _documents=_documents)
     target.generation_context=resolved
     target.context_fingerprint=context_fingerprint(resolved)
     return target
@@ -192,9 +192,9 @@ def native_supplement(target, files, *, missing=None):
     return '\n'.join(lines)+'\n',evidence
 
 
-def generation_context(target, *, catalog_only=False):
+def generation_context(target, *, catalog_only=False, _controlled=None):
     """One source-bound script namespace for both coverage and production builds."""
-    files,sources=controlled_files(target,skip_generated=True)
+    files,sources=_controlled or controlled_files(target,skip_generated=True)
     external=[];official_headers=[];official_init=[]
     loading=target.graph.get('loading_order',{})
     ordered=loading.get('components',[]) if isinstance(loading,dict) else loading

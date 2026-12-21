@@ -75,7 +75,7 @@ def test_callback_auto_declarations_precede_guard_but_evaluation_follows(monkeyp
     t.doc.root=root;t.doc.component=Path('.');t.path=t.doc.component;t.doc.standard='';t.documents=[t.doc];t.graph={}
     g.bindings=SimpleNamespace(used=[],type=lambda e,d,k,tag:e.find(tag+'/Type').get('Value'))
     import sc2_triggers,sc2_mcp.trigger_writer
-    monkeypatch.setattr(sc2_triggers,'check',lambda target:{'errors':[]})
+    monkeypatch.setattr(sc2_triggers,'check',lambda target, **kwargs:{'errors':[]})
     monkeypatch.setattr(sc2_mcp.trigger_writer,'validate_editor_library_layout',lambda root:None)
     source=g.generate()['source'];body=source[source.index('bool gt_Probe_Func'):];name=re.search(r'(\w+) = gv_Bound;',body).group(1)
     assert body.index('int '+name+';')<body.index('if (testConds')<body.index('if (!runActions)')<body.index(name+' = gv_Bound;')
