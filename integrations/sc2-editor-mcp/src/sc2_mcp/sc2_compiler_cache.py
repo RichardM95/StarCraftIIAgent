@@ -48,11 +48,13 @@ def _proof(key, request, report, payload):
     return _hash([key.hex(), hashlib.sha256(payload).hexdigest(), evidence])
 
 
-def _path(workspace, key, functions=False, xml=False):
+def _path(workspace, key, functions=False, xml=False, *, official=False):
     directory = workspace / ".runtime" / "sc2-compiler-cache"
     path = directory / (f"functions-{key[0] % 4}.bin" if functions else f"{key[0] % _SLOTS:02d}.bin")
     if xml:
         path = directory / f"xml-{key[0] % 4}.bin"
+    if official:
+        path = directory / "official-xml.bin"
     if path.resolve() != path.absolute():
         raise ValueError("redirected cache path")
     return path
@@ -148,7 +150,7 @@ def _blocks(path, key, data, limit, crypt, manifest=None):
         return bytes(order), (len(parts) - len(old), len(old))
 
 
-def _disk(workspace, key, data=None, *, functions=False, xml=False):
+def _disk(workspace, key, data=None, *, functions=False, xml=False, official=False):
     # Optional Windows user-bound integrity protection. No plaintext fallback.
     try:
         import win32crypt
@@ -157,7 +159,7 @@ def _disk(workspace, key, data=None, *, functions=False, xml=False):
         return None
     import sqlite3
     try:
-        path = _path(workspace, key, functions, xml)
+        path = _path(workspace, key, official=True) if official else _path(workspace, key, functions, xml)
         limit = (48 << 20) if xml else (12 << 20) if functions else _LIMIT
         if data is not None and len(data) > limit:
             return None

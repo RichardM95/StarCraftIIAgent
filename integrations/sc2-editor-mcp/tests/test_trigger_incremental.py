@@ -585,3 +585,229 @@ def test_target_inventory_checks_every_file_and_rejects_concurrent_change(tmp_pa
     monkeypatch.setattr(triggers, 'file_digest', changed)
     with pytest.raises(ValueError, match='changed while loading'):
         triggers._target_inventory(paths)
+
+
+def test_inventory_expansion_once_and_rejects_changed_input(tmp_path, monkeypatch):
+    import sc2_triggers as triggers
+    root, mods = gui_target(tmp_path)
+    build = triggers.build_dependency_graph
+    seen = []
+
+    def count(*args, **kwargs):
+        seen.append(args[0])
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(triggers, 'build_dependency_graph', count)
+    target = target_for(root, str(mods), _inventory_only=True)
+    target.load_registered({})
+    assert len(seen) == 1 and target.documents and not target.problems
+    full = target_for(root, str(mods))
+    assert target.inputs == full.inputs and list(target.providers) == list(full.providers)
+    changed = target_for(root, str(mods), _inventory_only=True)
+    path = root / 'Triggers'
+    path.write_bytes(path.read_bytes() + b'\n')
+    changed.load_registered({})
+    assert 'Target inputs changed; rerun the query' in changed.problems
+
+
+def test_official_summary_restart_still_checks_every_byte(tmp_path, monkeypatch):
+    import hashlib
+    import sc2_compiler_service as service
+    import sc2_official as official
+    from sc2_mcp import sc2_compiler_cache as cache
+    slots = {}
+
+    def disk(workspace, key, data=None, *, official):
+        assert official
+        if data is not None:
+            slots[key] = data
+        return slots.get(key)
+
+    monkeypatch.setattr(cache, '_disk', disk)
+    name = 'mods/core.sc2mod/base.sc2data/gamedata/unitdata.xml'
+    path = tmp_path / name
+    path.parent.mkdir(parents=True)
+    raw = b'<Catalog><Unit/></Catalog>'
+    path.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    files = {name: dict(sha256=digest, size=len(raw), casc_path=name)}
+    first = CoverageSession()
+    summaries = service._official_summaries(first, True)
+    token = official.graph_summaries.set(summaries)
+    try:
+        official._verified_tree(raw, name, digest)
+    finally:
+        official.graph_summaries.reset(token)
+    service._publish_summaries(first, summaries, True)
+    assert service._official_summaries(CoverageSession(), False) == {}
+    loaded = service._official_summaries(CoverageSession(), True)
+    assert loaded == {'catalog:' + digest: ['Catalog', '1']}
+    token = official.graph_summaries.set(loaded)
+    try:
+        assert len(list(official._verified_files(tmp_path, files))) == 1
+        stamp = path.stat().st_mtime_ns
+        path.write_bytes(raw.replace(b'Unit', b'Abil'))
+        os.utime(path, ns=(stamp, stamp))
+        with pytest.raises(ValueError):
+            list(official._verified_files(tmp_path, files))
+    finally:
+        official.graph_summaries.reset(token)
+    slots[first.official_key] = slots[first.official_key][:-1]
+    assert service._official_summaries(CoverageSession(), True) == {}
+
+
+def test_verified_call_vectors_check_const_and_array_extent(monkeypatch):
+    from sc2_mcp import sc2_compiler_adapter as adapter
+    from sc2_mcp.agent_bridge import root
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'off')
+    worker = adapter.ResidentWorker()
+
+    def compare(source):
+        req = dict(entry='t.galaxy', files={'t.galaxy': source})
+        live = worker.run(root, req)
+        live.pop('_closure_complete')
+        cold = adapter.analyze(root, req)
+        cold.pop('recovery')
+        assert live == cold
+        return live
+
+    try:
+        scalar = 'const int v=2; void f(int i) {} void g(){f(v);}'
+        array = 'typedef int[4] T; void f(arrayref<T> i) {} void g(){int[4] a; f(a);}'
+        for source in scalar, array:
+            assert compare(source)['verified']
+            assert compare('\n' + source)['verified']
+            assert worker.stats['frontend']['structured_calls'] == 1
+        bad = compare(array.replace('int[4] T', 'int[3] T'))
+        assert not bad['ok'] and bad['diagnostics'][0]['code'] == 'e_paramTypeMismatch'
+        assert worker.stats['frontend']['structured_calls'] == 0
+    finally:
+        worker.close()
+
+
+def test_restart_copies_only_unchanged_verified_frames(tmp_path, monkeypatch):
+    pytest.importorskip('win32crypt')
+    import shutil
+    from sc2_mcp.agent_bridge import root
+    from sc2_mcp import sc2_compiler_adapter as adapter
+    shutil.copytree(root / adapter.CORE, tmp_path / adapter.CORE)
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'disk')
+    monkeypatch.setattr(adapter, 'worker', None)
+    prefix = ''.join(f'int f{i}(int x) {{ if(x>0) {{ return x+{i}; }} return 0; }}\n'
+                     for i in range(128))
+    for value in (1, 2, 3):
+        req = dict(entry='t.galaxy', files={'t.galaxy': prefix + f'int last() {{return {value};}}'})
+        worker = adapter.worker = adapter.ResidentWorker()
+        try:
+            live = adapter.analyze(tmp_path, req)
+        finally:
+            worker.close()
+            adapter.worker = None
+        with monkeypatch.context() as scoped:
+            scoped.setenv('SC2_COMPILER_CACHE', 'off')
+            assert live == adapter.analyze(tmp_path, req)
+        assert live['verified']
+        if value > 1:
+            assert worker.stats['frames']['copied'] >= 3
+            assert worker.stats['frames']['rejected'] == 0
+            assert worker.stats['syntax']['reused'] == 128
+
+
+def test_preset_constants_count_only_active_exact_integer_declarations():
+    from types import SimpleNamespace
+    from sc2_mcp.trigger_bindings import Bindings
+    target = SimpleNamespace(documents=[])
+    files = {
+        'a.galaxy': 'include "b"\nconst int libNtve_ge_X_A = -1;\nconst int libNtve_ge_X_B=0;\n',
+        'b.galaxy': ' const int libNtve_ge_X_B = 2;\nconst int libNtve_ge_X_AA=1+2;\n',
+        'unused.galaxy': 'const int libNtve_ge_X_A = 3;\n',
+    }
+    binding = Bindings(target, files, ['a.galaxy'])
+    assert binding.preset_constants == {'libNtve_ge_X_A': 1, 'libNtve_ge_X_B': 2}
+    other = Bindings(target, files, ['unused.galaxy'])
+    assert other.preset_constants == {'libNtve_ge_X_A': 1}
+
+
+def test_prepared_xml_sections_discarded_on_concurrent_script_edit(tmp_path, monkeypatch):
+    from sc2_mcp import trigger_node_index as index
+    from sc2_mcp.errors import SC2Error
+    from sc2_mcp.trigger_coverage import resident
+    root, mods = gui_target(tmp_path)
+    script = mods / 'Core.SC2Mod/Base.SC2Data/TriggerLibs/NativeLib.galaxy'
+    writes = []
+    prepared = []
+    original = index.prepare
+
+    def change(*args):
+        sections = original(*args)
+        assert sections
+        prepared.append(True)
+        stamp = script.stat()
+        script.write_bytes(script.read_bytes().replace(b'{}', b'{!'))
+        os.utime(script, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        return sections
+
+    def storage(workspace, key, data=None, *, xml):
+        if data is not None:
+            writes.append(key)
+
+    monkeypatch.setenv('SC2_COMPILER_CACHE', 'disk')
+    monkeypatch.setattr(index, '_disk', storage)
+    monkeypatch.setattr(index, 'prepare', change)
+    live = CoverageSession()
+    with pytest.raises(SC2Error, match='inputs changed'):
+        resident(root, dict(mods_dir=str(mods)), live)
+    assert prepared and not writes and not live.snapshot
+
+
+def test_parallel_scripts_keep_provider_order_and_read_current_bytes(tmp_path):
+    from types import SimpleNamespace
+    from sc2_mcp.trigger_pipeline import controlled_files
+    primary, dependency = tmp_path / 'test.SC2Map', tmp_path / 'test.SC2Mod'
+    primary.mkdir()
+    dependency.mkdir()
+    for i in reversed(range(40)):
+        (dependency / f'f{i:02}.galaxy').write_text(str(i))
+    path = primary / 'f21.galaxy'
+    path.write_text('aa')
+    target = SimpleNamespace(path=primary, graph={'nodes': {'m': {'path': dependency}}})
+    files, evidence = controlled_files(target, skip_generated=True)
+    assert list(files) == list(evidence) == ['f21.galaxy', *sorted(set(files) - {'f21.galaxy'})]
+    assert len(files) == 40 and files['f21.galaxy'] == 'aa'
+    stamp = path.stat()
+    path.write_text('bb')
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    updated, fresh = controlled_files(target, skip_generated=True)
+    assert updated['f21.galaxy'] == 'bb' and fresh['f21.galaxy'] != evidence['f21.galaxy']
+
+
+def test_parallel_official_checks_prioritize_engine_errors(tmp_path, monkeypatch):
+    import sc2_official as official
+    root = tmp_path / 'official'
+    root.mkdir()
+    manifest = dict(version=3, identity={}, status='complete', loading_status='confirmed', components={'a': {}},
+                    engine={'version': '1'}, files={str(i): {} for i in range(16)})
+    (root / official.MANIFEST).write_text(json.dumps(manifest))
+    monkeypatch.setattr(official, 'identity', lambda install: {})
+    seen = set()
+
+    def engine(self, install):
+        seen.add('engine')
+        raise ValueError('engine rejected')
+
+    def leaves(root, files):
+        seen.add('leaves')
+        raise ValueError('manifest rejected')
+
+    monkeypatch.setattr(official.OfficialCache, '_verify_engine', engine)
+    monkeypatch.setattr(official, '_verified_files', leaves)
+    token = official.graph_summaries.set({})
+    try:
+        with pytest.raises(ValueError, match='engine rejected'):
+            official.OfficialCache(root, tmp_path)
+        assert seen == {'engine', 'leaves'}
+        monkeypatch.setattr(official.OfficialCache, '_verify_engine', lambda self, install: {})
+        with pytest.raises(ValueError, match='manifest rejected'):
+            official.OfficialCache(root, tmp_path)
+    finally:
+        official.graph_summaries.reset(token)

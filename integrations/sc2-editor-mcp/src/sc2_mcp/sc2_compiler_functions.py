@@ -150,7 +150,7 @@ class SemanticProofs:
         self.current = {}
         self.reused = set()
         self.callers = set()
-        self.call_hits = 0
+        self.call_hits = self.structured_calls = 0
         self.hits = self.misses = self.local_hits = self.composite_hits = 0
         self.local = {}
         self.owner = None
@@ -192,20 +192,37 @@ class SemanticProofs:
         """
         if sym is None or sym.gtype is None:
             return False
-        owner = (sym.defined_file, sym.name, sym.gtype.mangled)
+        owner = self._bind(sym)
         types = []
+        structured = False
         for arg, param in zip(args, fn.params):
             src = arg.gtype
-            if src.kind != 'prim' or param.kind != 'prim':
+            if src.kind == param.kind == 'prim':
+                types.append((src.mangled, src.size, param.mangled, param.size))
+                continue
+            # Recheck the complete conversion shape for constants, arrays
+            # and references. Unknown dimensions and structures never match.
+            actual, formal = self._shape(src), self._shape(param)
+            if actual is None or formal is None:
                 return False
-            types.append((src.mangled, src.size, param.mangled, param.size))
+            types.append((actual, formal))
+            structured = True
         key = ('call', fn.kind, fn.mangled, *types)
-        self.current.setdefault(owner, {})[key] = 'ok'
-        if self.previous.get(owner, {}).get(key) == 'ok':
+        self.decisions[key] = 'ok'
+        if self.prior.get(key) == 'ok':
+            self.structured_calls += structured
             self.call_hits += 1
             self.callers.add(owner)
             return True
         return False
+
+    def _bind(self, sym):
+        owner = (sym.defined_file, sym.name, sym.gtype.mangled)
+        if owner != self.owner:
+            self.owner = owner
+            self.prior = self.previous.get(owner, {})
+            self.decisions = self.current.setdefault(owner, {})
+        return self.owner
 
     def _check(self, unit, original, name):
         def check(*args, **kwargs):
@@ -213,11 +230,7 @@ class SemanticProofs:
             if sym is None or sym.gtype is None:
                 return original(*args, **kwargs)
             operands = args[1:] if name == 'check_arith_op' else args
-            owner = (sym.defined_file, sym.name, sym.gtype.mangled)
-            if owner != self.owner:
-                self.owner = owner
-                self.prior = self.previous.get(owner, {})
-                self.decisions = self.current.setdefault(owner, {})
+            owner = self._bind(sym)
             operation = args[0] if name == 'check_arith_op' else kwargs.get('do_while', False)
             composite = False
             shapes = []
@@ -275,6 +288,7 @@ class _FrameMap(dict):
         super().__init__()
         self.kind = kind
         self.groups = {}
+        self.frames = {}
         self.verified = set()
         self.loaded = self.failed = 0
 
@@ -306,6 +320,7 @@ class _FrameMap(dict):
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError, zlib.error):
                 self.failed += 1
             else:
+                self.frames[keys] = size, data
                 self.update(values)
                 self.loaded += 1
         return super().get(key, default)
@@ -317,30 +332,41 @@ class FunctionCompiler:
         self.blocks = {}
         self.proofs = {}
         self.trees = {}
+        self.frames = {}
+
+    @staticmethod
+    def _row(kind, key, value):
+        if kind == 1:
+            return key, list(value.items())
+        if kind == 2:
+            length, digest, nodes = value
+            return key, length, digest.hex(), base64.b64encode(nodes).decode()
+        columns = [base64.b64encode(value.columns[k]).decode() if k not in ('arg', 'source')
+                   else value.columns[k] for k in _COLUMNS]
+        return [key.hex(), value.first, value.last, columns, value.metadata,
+                value.domains, list(value.reads.items()), value.template,
+                value.return_label, value.context]
 
     def export(self):
         """Versioned data-only snapshot. The host authenticates it with user-bound DPAPI."""
-        rows = []
-        for digest, block in self.blocks.items():
-            columns = [base64.b64encode(block.columns[k]).decode() if k not in ('arg', 'source')
-                       else block.columns[k] for k in _COLUMNS]
-            rows.append([digest.hex(), block.first, block.last, columns, block.metadata,
-                         block.domains, list(block.reads.items()), block.template,
-                         block.return_label, block.context])
-        proofs = [(owner, list(values.items())) for owner, values in self.proofs.items()]
-        trees = [[owner, length, digest.hex(), base64.b64encode(nodes).decode()]
-                 for owner, (length, digest, nodes) in self.trees.items()]
         directory, frames = [], []
         total = 0
-        for kind, records in enumerate((rows, proofs, trees)):
-            for pos in range(0, len(records), 128):
-                batch = records[pos:pos+128]
-                data = json.dumps(batch, separators=(',', ':')).encode()
-                total += len(data)
+        for kind, table in enumerate((self.blocks, self.proofs, self.trees)):
+            keys = tuple(table)
+            for pos in range(0, len(keys), 128):
+                group = keys[pos:pos+128]
+                saved = self.frames.get((kind, group))
+                if saved:
+                    size, frame = saved
+                else:
+                    batch = [self._row(kind, k, table[k]) for k in group]
+                    data = json.dumps(batch, separators=(',', ':')).encode()
+                    size, frame = len(data), zlib.compress(data, 1)
+                total += size
                 if total > 96 << 20:
                     return
-                frame = zlib.compress(data, 1)
-                directory.append((kind, [row[0] for row in batch], len(data), len(frame)))
+                names = [k.hex() for k in group] if kind == 0 else group
+                directory.append((kind, names, size, len(frame)))
                 frames.append(_FRAME + frame)
         header = json.dumps(directory, separators=(',', ':')).encode()
         if len(header) > 4 << 20:
@@ -371,6 +397,7 @@ class FunctionCompiler:
         if pos != len(data):
             raise ValueError('invalid function cache range')
         self.blocks, self.proofs, self.trees = tables
+        self.frames = {}
 
     @staticmethod
     def decode(kind, records, verified):
@@ -459,7 +486,22 @@ class FunctionCompiler:
             stats['frames'] = dict(decoded=sum(t.loaded for t in tables),
                                    skipped_keys=sum(len(t.groups) for t in tables),
                                    rejected=sum(t.failed for t in tables))
-        if report['verified'] and report['compile_verified'] and report['_closure_complete'] and not report['gaps']:
+        if (report['ok'] and report['verified'] and report['compile_verified']
+                and report['_closure_complete'] and report['dependencies_complete']
+                and report['coverage'].get('input_integrity') and not report['gaps']):
+            self.frames = {}
+            if isinstance(self.blocks, _FrameMap):
+                # Only carry forward fully checked, unchanged groups. Block
+                # and syntax replay retain the original immutable objects.
+                for kind, new in enumerate((pending, semantic.current, semantic.syntax.current)):
+                    old = tables[kind]
+                    keys = tuple(new)
+                    for pos in range(0, len(keys), 128):
+                        group = keys[pos:pos+128]
+                        frame = old.frames.get(group)
+                        if frame and all(new[k] is old[k] or kind == 1 and new[k] == old[k] for k in group):
+                            self.frames[kind, group] = frame
+                stats['frames']['copied'] = len(self.frames)
             self.blocks = pending
             self.proofs = semantic.current
             self.trees = semantic.syntax.current
@@ -467,6 +509,6 @@ class FunctionCompiler:
                                reused_nodes=semantic.syntax.reductions)
         stats['frontend'] = dict(functions=len(semantic.current), reused_functions=len(semantic.reused),
                                  reused_checks=semantic.hits, evaluated_checks=semantic.misses,
-                                 reused_calls=semantic.call_hits, call_functions=len(semantic.callers),
+                                 reused_calls=semantic.call_hits, structured_calls=semantic.structured_calls, call_functions=len(semantic.callers),
                                  local_hits=semantic.local_hits, composite_hits=semantic.composite_hits)
         return report, stats

@@ -157,7 +157,7 @@ def resident(path, context, session, *, compact_output=False):
     from .trigger_node_index import disk_key, load, save, materialize
     capability = capability_fingerprint()
     disk = disk_key(path, capability)
-    nodes = None
+    nodes = target = None
     if (session.snapshot and session.assembly) or disk:
         target = target_for(path, generation_context=context, _inventory_only=True)
         key = session.identity(target, capability, fingerprint(target.inputs))
@@ -205,9 +205,12 @@ def resident(path, context, session, *, compact_output=False):
                      for p, d in session.fragments.docs.items() if getattr(d, 'image', None)}
     elif nodes:
         documents = {p: reader(*entry) for p, entry in nodes[1].items() if entry[2]}
-    target = target_for(path, generation_context=context, _documents=documents)
+    if target is not None and not target.problems:
+        target.load_registered(documents)
+    else:
+        target = target_for(path, generation_context=context, _documents=documents)
     result = analyze(target, True, session=session, _nodes=nodes, _compact_xml=True, _persist=bool(disk))
-    session.stats['xml_local'] = sum(hasattr(d, '_local_change') for d in target.documents)
+    session.stats.setdefault('xml_local', sum(hasattr(d, '_local_change') for d in target.documents))
     if session.fragments and result['complete'] and session.stats.get('gui_generation') == 'fresh':
         if disk:
             save(disk, session)
@@ -348,7 +351,22 @@ def analyze(target, check_static=False, *, session=None, _inventory=None, _nodes
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     pending = pool.submit(compile_source)
                     session.stats['functions'] = session.functions.update(files)
-                    generator.fragments.release_xml(persist=_persist)
+                    fragments = generator.fragments
+                    fragments.release_xml(persist=_persist)
+                    # The resident owns this one-use target. Only the verified
+                    # inventory and graph are needed for the final recheck.
+                    session.stats['xml_local'] = sum(hasattr(d, '_local_change') for d in target.documents)
+                    target.providers.clear()
+                    target.documents.clear()
+                    session.documents = {}
+                    del generator, bindings
+                    fragments.finish()
+                    if _persist:
+                        from .trigger_node_index import prepare
+                        fragments.sections = prepare(fragments, details, source, evidence, assembled, session.functions)
+                    import gc
+                    if not gc.isenabled():
+                        gc.collect()
                     checked = pending.result()
             else:
                 if key:
@@ -368,7 +386,7 @@ def analyze(target, check_static=False, *, session=None, _inventory=None, _nodes
         raise SC2Error('galaxy_build_stale', 'generator capability changed during coverage; retry')
     if key and report['complete'] and not generated['resource_inputs']:
         if session.stats['gui_generation'] == 'fresh':
-            session.fragments = generator.fragments.finish()
+            session.fragments = fragments if _compact_xml else generator.fragments.finish()
         session.assembly = source, evidence, assembled
         session.key, session.snapshot = key, (list(sources.items()), headers, initializers, generated, details)
     return report

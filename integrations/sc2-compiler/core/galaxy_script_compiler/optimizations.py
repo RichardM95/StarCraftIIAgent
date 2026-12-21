@@ -57,9 +57,16 @@ def _offset(op: int, base, amount: int):
     return (slot, delta) if delta else slot
 
 
+# StarCraftIIAgent: skip pairs that can only use the static packing table.
+_DYNAMIC = frozenset((-3, 2, 4, 10, 12, 38, 101, 104, 105, 121, 123))
+
+
 def _replacement(seq: list[Instruction], i: int) -> tuple[int, Sequence] | None:
     op, a = seq[i]
     nxt, b = seq[i+1]
+    if op not in _DYNAMIC:
+        packed = _PACK.get((op, nxt))
+        return (2, ((packed, (a, b)),)) if packed else None
     after = seq[i+2][0] if i+2 < len(seq) else None
     if op == -3 and nxt == 2 and after in (62, 63):
         return 3, ((after + 4, a),)

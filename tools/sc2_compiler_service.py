@@ -176,6 +176,46 @@ def _formatted_json(result):
         return json.dumps(result, ensure_ascii=False, indent=2).encode()
 
 
+def _official_summaries(session, disk):
+    # Only immutable projections of successfully parsed XML cross requests.
+    # _verified_files validates containment and hashes the current bytes first.
+    import pyexpat
+    from sc2_mcp import sc2_compiler_cache as cache
+    key = cache._hash(['official-xml-v1', str(ROOT), sys.version, pyexpat.EXPAT_VERSION,
+                       hashlib.sha256((TOOLS / 'sc2_official.py').read_bytes()).hexdigest()])
+    if getattr(session, 'official_key', None) != key:
+        session.official_key = key
+        session.official_xml = {}
+        session.official_saved = None
+        if disk:
+            data = cache._disk(ROOT, key, official=True)
+            if data and len(data) > 32 and hashlib.sha256(key + data[32:]).digest() == data[:32]:
+                try:
+                    rows = json.loads(data[32:])
+                    if isinstance(rows, dict):
+                        session.official_xml = rows
+                        session.official_saved = data[:32]
+                except (ValueError, RecursionError):
+                    pass
+    return dict(session.official_xml)
+
+
+def _publish_summaries(session, summaries, disk):
+    from sc2_mcp import sc2_compiler_cache as cache
+    if not summaries or len(summaries) > 4096:
+        return
+    if session.official_xml == summaries and (not disk or session.official_saved):
+        return
+    session.official_xml = summaries
+    session.official_saved = None
+    if disk:
+        raw = json.dumps(summaries, separators=(',', ':')).encode()
+        key = session.official_key
+        digest = hashlib.sha256(key + raw).digest()
+        cache._disk(ROOT, key, digest + raw, official=True)
+        session.official_saved = digest
+
+
 def handle(message, session):
     from sc2_components import close_components
     from sc2_mcp.trigger_coverage import resident, compact
@@ -201,13 +241,15 @@ def handle(message, session):
         # allocation burst. Never change the calling MCP process's GC policy.
         import gc
         from sc2_official import graph_summaries
-        # Opt into ordered parallel official-file verification. Never carry
-        # an external XML summary store from one request into the next.
-        token = graph_summaries.set({})
+        disk = bool(message.get('disk'))
+        summaries = _official_summaries(session, disk)
+        token = graph_summaries.set(summaries)
         enabled = gc.isenabled()
         gc.disable()
         try:
             report = resident(path, message['context'], session, compact_output=bool(message.get('compact')))
+            if report['complete']:
+                _publish_summaries(session, summaries, disk)
         finally:
             graph_summaries.reset(token)
             if enabled:

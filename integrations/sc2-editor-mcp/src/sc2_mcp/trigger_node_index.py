@@ -215,10 +215,8 @@ def materialize(details):
     return True
 
 
-def save(key, session):
-    sources, _, _, _, details = session.snapshot
-    source, evidence, assembled = session.assembly
-    fragments = session.fragments
+def prepare(fragments, details, source, evidence, assembled, functions):
+    """Compress private sections during compilation. No writes until validation."""
     records = [[p, d.sha256, len(d.index), len(d.image)] for p, d in fragments.docs.items()]
     # Independent compressed sections avoid parsing maps and generated code
     # on an XML edit, or materializing the fragment graph on an exact hit.
@@ -228,10 +226,23 @@ def save(key, session):
             _FRAME + d.index + d.image for d in fragments.docs.values())
         rows = details['used_mappings']
         core = _pack([dict(details, used_mappings=len(rows)), source['source_map'],
-                      bool(evidence), assembled, session.functions.export()])
+                      bool(evidence), assembled, functions.export()])
         assembly = _FRAME + struct.pack('<I', len(core)) + core + _FRAME + _pack(rows)
     except (TypeError, ValueError, RecursionError):
         return
+    return nodes, assembly
+
+
+def save(key, session):
+    sources, _, _, _, details = session.snapshot
+    fragments = session.fragments
+    sections = getattr(fragments, 'sections', None)
+    if sections is None:
+        sections = prepare(fragments, details, *session.assembly, session.functions)
+    if not sections:
+        return
+    nodes, assembly = sections
+    fragments.sections = None
     extra = _FRAME + fragments.portable if fragments.portable else b""
     limit = (48 << 20) - 32
     header = _hash(session.key) + _hash(sources) + struct.pack('<II', len(nodes), len(assembly))

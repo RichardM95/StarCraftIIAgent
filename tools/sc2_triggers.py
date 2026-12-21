@@ -33,7 +33,14 @@ def child_path(root: Path, relative: str) -> Path:
     current = root
     for part in Path(relative).parts:
         if current.is_dir():
-            matches = [p for p in current.iterdir() if p.name.casefold() == part.casefold()]
+            folded = part.casefold()
+            if type(current) is type(Path()):
+                # Inspect all entries for ambiguous casing, but materialize
+                # only matches. Virtual components keep their own iterator.
+                with os.scandir(current) as entries:
+                    matches = [current / e.name for e in entries if e.name.casefold() == folded]
+            else:
+                matches = [p for p in current.iterdir() if p.name.casefold() == folded]
             if len(matches) > 1:
                 raise ValueError(f"Ambiguous casing: {current / part}")
             current = matches[0] if matches else current / part
@@ -264,7 +271,6 @@ class Target:
         self.documents = []
         self.native_inputs = []
         self.registered = []
-        deferred = {}
         self.providers = defaultdict(list)
         self.routes = {str(self.path).casefold(): [str(self.path)]}
         pending = deque([self.graph["primary"]])
@@ -275,6 +281,20 @@ class Target:
                     self.routes[e["target"]] = self.routes[source] + [e["target_path"]]
                     pending.append(e["target"])
         self.source_nodes = {**self.graph['nodes'], **self.graph.get('research_nodes', {})}
+        self._load_documents(_native_only, _native_inputs_only, _documents, _inventory_only)
+
+    def load_registered(self, documents):
+        """Expand a clean inventory within its request, never across requests."""
+        if self.problems or self.documents or self.native_inputs or self.providers:
+            raise ValueError('Expected a clean trigger inventory')
+        previous, order = self.inputs, self.registered
+        self.registered = []
+        self._load_documents(False, False, documents, False)
+        if self.inputs != previous or self.registered != order:
+            self.problems.append('Target inputs changed; rerun the query')
+
+    def _load_documents(self, _native_only, _native_inputs_only, _documents, _inventory_only):
+        deferred = {}
         for node in self.source_nodes.values():
             component = component_path(node["path"])
             try:

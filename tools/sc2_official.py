@@ -381,30 +381,26 @@ class OfficialCache:
             if state == 'readable' and name not in files:
                 raise ValueError('Cache inventory omits readable GameData/metadata file: ' + name)
         engine = self.data.get('engine')
-        bootstrap = None
-        self.registration = None
-        self.dependency_rule = None
-        if engine:
-            from sc2_engine_dependencies import engine_registry, bootstrap_registry, catalog_registration, dependency_chain_rule
-            try:
-                verified = engine_registry(install, self.identity['version'])
-                if verified != engine:
-                    raise ValueError('Engine dependency source changed')
-                bootstrap = bootstrap_registry(install, self.identity, verified)
-                self.registration = catalog_registration(install, self.identity, verified)
-                self.dependency_rule = dependency_chain_rule(verified)
-            except (OSError, ValueError) as exc:
-                raise ValueError('Core/bootstrap completeness cannot be verified: ' + str(exc)) from exc
-            if ((self.data.get('bootstrap') is not None and self.data['bootstrap'] != bootstrap)
-                    or not self.partial and not bootstrap):
-                raise ValueError('Engine table alone does not establish Core/bootstrap completeness')
-        elif self.data.get('bootstrap'):
-            raise ValueError('Bootstrap evidence has no verified engine')
         raw_files, parsed = {}, {}
-        for relative, entry, path, raw in _verified_files(self.root, files):
-            raw_files[relative] = raw
-            if path.suffix in {'.xml', '.triggerlib', '.sc2lib', '.sc2components'} or path.name == 'triggers':
-                parsed[relative] = _verified_tree(raw, relative, entry['sha256'])
+
+        def load_files():
+            for relative, entry, path, raw in _verified_files(self.root, files):
+                raw_files[relative] = raw
+                if path.suffix in {'.xml', '.triggerlib', '.sc2lib', '.sc2components'} or path.name == 'triggers':
+                    parsed[relative] = _verified_tree(raw, relative, entry['sha256'])
+
+        # The executable and the manifest leaves are independent. Keep XML
+        # parsing on the owner thread and engine errors first in both modes.
+        if graph_summaries.get() is not None and engine and len(files) >= 16:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(self._verify_engine, install)
+                try:
+                    load_files()
+                finally:
+                    bootstrap = pending.result()
+        else:
+            bootstrap = self._verify_engine(install)
+            load_files()
         self.assessments = {}
         self.dependency_ordinals = {}
         self.bootstrap = bootstrap
@@ -487,6 +483,29 @@ class OfficialCache:
         self.partial = (self.partial and not reevaluated) or bool(self.hard_problems or self.unconfirmed)
         if self.partial and not allow_partial:
             raise ValueError('Official loading incomplete: ' + '; '.join(self.hard_problems + self.unconfirmed))
+
+    def _verify_engine(self, install):
+        engine = self.data.get('engine')
+        bootstrap = None
+        self.registration = None
+        self.dependency_rule = None
+        if engine:
+            from sc2_engine_dependencies import engine_registry, bootstrap_registry, catalog_registration, dependency_chain_rule
+            try:
+                verified = engine_registry(install, self.identity['version'])
+                if verified != engine:
+                    raise ValueError('Engine dependency source changed')
+                bootstrap = bootstrap_registry(install, self.identity, verified)
+                self.registration = catalog_registration(install, self.identity, verified)
+                self.dependency_rule = dependency_chain_rule(verified)
+            except (OSError, ValueError) as exc:
+                raise ValueError('Core/bootstrap completeness cannot be verified: ' + str(exc)) from exc
+            if ((self.data.get('bootstrap') is not None and self.data['bootstrap'] != bootstrap)
+                    or not self.partial and not bootstrap):
+                raise ValueError('Engine table alone does not establish Core/bootstrap completeness')
+        elif self.data.get('bootstrap'):
+            raise ValueError('Bootstrap evidence has no verified engine')
+        return bootstrap
 
     def component(self, logical: str) -> Path | None:
         key = logical.replace('\\', '/').lower()

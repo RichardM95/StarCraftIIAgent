@@ -142,6 +142,21 @@ class _Compilation:
         self.err_to_id = error_ids()
         self.ts = TypeSystem()
 
+        # Helper to safely extract GType / ExprNode
+        def as_type(obj: object) -> GType:
+            return obj if isinstance(obj, GType) else self.ts.prim("4")
+
+        def as_expr(obj: object) -> ExprNode:
+            if isinstance(obj, ExprNode):
+                return obj
+            return ExprNode(self.ts.prim("4"))
+
+        # Reset expected error helper (LABEL_178 in C sets *(compiler+40) = e_syntaxError)
+        def reset_err() -> None:
+            self.expected_error = "e_syntaxError"
+
+        self._reduction_helpers = as_type, as_expr, reset_err
+
         self.include_dirs = list(config.include_dirs or ())
         self._read_roots = (None if config.read_roots is None
                             else tuple(Path(root).resolve() for root in config.read_roots))
@@ -780,7 +795,19 @@ class _Compilation:
                 # Execute reduction for rule `reduce_rule`
                 n_rhs = yyr2[reduce_rule]
                 case_id = reduce_rule - 2
-                # Run exact semantic action
+                # Unary identity rules leave the value stack untouched. Keep
+                # statement layout, capture hooks and syntax evidence intact.
+                if (n_rhs == 1 and case_id in _PASS_THROUGH and not 139 <= case_id <= 199
+                        and (capture_actions is None or case_id not in capture_actions)):
+                    if capture_tree is not None and yypact[state] == YYPACT_NINF:
+                        capture_tree.append((state, -1, -reduce_rule))
+                    state_stack.pop()
+                    lhs_nt = yyr1[reduce_rule] - YYNTOKENS
+                    top_state = state_stack[-1]
+                    g_idx = yypgoto[lhs_nt] + top_state
+                    state = (yytable[g_idx] if 0 <= g_idx <= YYLAST and yycheck[g_idx] == top_state
+                             else yydefgoto[lhs_nt])
+                    continue
                 sem_val, force_err = self._reduce(case_id, n_rhs, val_stack)
                 if syntax is not None:
                     if capture_tree is not None and yypact[state] == YYPACT_NINF:
@@ -872,10 +899,14 @@ class _Compilation:
                     state = state_stack[-1]
                     errstatus = 3
                 else:
-                    if n_rhs > 0:
-                        del state_stack[-n_rhs:]
-                        del val_stack[-n_rhs:]
-                    val_stack.append(sem_val)
+                    if n_rhs == 1:
+                        state_stack.pop()
+                        val_stack[-1] = sem_val
+                    else:
+                        if n_rhs:
+                            del state_stack[-n_rhs:]
+                            del val_stack[-n_rhs:]
+                        val_stack.append(sem_val)
                     lhs_nt = yyr1[reduce_rule] - YYNTOKENS
                     top_state = state_stack[-1]
                     g_idx = yypgoto[lhs_nt] + top_state
@@ -1143,21 +1174,60 @@ class _Compilation:
                 return ExprNode(sym.gtype, is_lvalue=False, sym=sym), False
             return ExprNode(self.ts.prim("4")), False
 
-        # ---- Binary arithmetic / bitwise / shift / comparison / logical (cases 231..248) ----
+        # Bind helpers once per compilation. Common expression reductions
+        # need no scan of declaration and statement actions.
+        as_type, as_expr, reset_err = self._reduction_helpers
+        if 231 <= c <= 248:
+            return expressions.binary(c, as_expr(vs[-3]), as_expr(vs[-1]), self.ts,
+                                      self._report_code, self.max_errors), False
+
+        # ---- Function call (cases 185, 188, 189) ----
+        if c == 185:
+            callee_expr = as_expr(vs[-4])
+            args: list[ExprNode] = vs[-2] if isinstance(vs[-2], list) else []
+            fn_t = callee_expr.gtype
+            if fn_t.kind == "any" or (fn_t.is_func_like() and fn_t.params is None):
+                return ExprNode(self.ts.any_type, is_lvalue=False), False
+            if not fn_t.is_func_like():
+                self._report_code("e_notFunction", detail=fn_t.pretty())
+                return ExprNode(self.ts.prim("4")), False
+            expected_params = fn_t.params or []
+            if len(args) != len(expected_params):
+                cname = callee_expr.sym.name if callee_expr.sym else fn_t.pretty()
+                self._report_code(
+                    "e_paramCountMismatch",
+                    detail=f"{cname}: expected {len(expected_params)} arg(s), got {len(args)}",
+                )
+            elif not (args and getattr(self, "_call_proof", None) and
+                      self._call_proof(self.current_func_sym, fn_t, args)):
+                for idx, (arg, ptype) in enumerate(zip(args, expected_params)):
+                    if arg.gtype.mangled != ptype.mangled:
+                        ok, _ = self.ts.check_assign_convert(arg.gtype, ptype)
+                        if not ok:
+                            cname = callee_expr.sym.name if callee_expr.sym else fn_t.pretty()
+                            self._report_conversion(
+                                "e_paramTypeMismatch", ptype, arg,
+                                f"{cname} arg #{idx+1}: expected {ptype.pretty()}, got {arg.gtype.pretty()}",
+                            )
+                            break
+            ret_t = fn_t.inner if fn_t.inner is not None else self.ts.prim("-")
+            call = ExprNode(ret_t)
+            if callee_expr.sym and callee_expr.sym.kind == TOK_USER_FUNC:
+                self._references.call_layouts(callee_expr, args, call,
+                                              in_function=self.current_func_sym is not None)
+            elif self.engine_natives:
+                call.statement_layout = emission.call_layout(callee_expr, args, discard=True)
+                if not ret_t.is_void():
+                    call.value_layout = emission.call_layout(callee_expr, args, discard=False)
+            return call, False
+        if c == 188:
+            return [as_expr(vs[-1])], False
+        if c == 189:
+            lst = list(vs[-3]) if isinstance(vs[-3], list) else []
+            lst.append(as_expr(vs[-1]))
+            return lst, False
+
         v31: object = vs[-n] if n > 0 else None
-
-        # Helper to safely extract GType / ExprNode
-        def as_type(obj: object) -> GType:
-            return obj if isinstance(obj, GType) else self.ts.prim("4")
-
-        def as_expr(obj: object) -> ExprNode:
-            if isinstance(obj, ExprNode):
-                return obj
-            return ExprNode(self.ts.prim("4"))
-
-        # Reset expected error helper (LABEL_178 in C sets *(compiler+40) = e_syntaxError)
-        def reset_err() -> None:
-            self.expected_error = "e_syntaxError"
 
         # ---- Top-level & include ----
         if c == 0:
@@ -1767,52 +1837,6 @@ class _Compilation:
             self.expected_error = "e_expectedReturnSemicolon"
             return v31, False
 
-        # ---- Function call (cases 185, 188, 189) ----
-        if c == 185:
-            callee_expr = as_expr(vs[-4])
-            args: list[ExprNode] = vs[-2] if isinstance(vs[-2], list) else []
-            fn_t = callee_expr.gtype
-            if fn_t.kind == "any" or (fn_t.is_func_like() and fn_t.params is None):
-                return ExprNode(self.ts.any_type, is_lvalue=False), False
-            if not fn_t.is_func_like():
-                self._report_code("e_notFunction", detail=fn_t.pretty())
-                return ExprNode(self.ts.prim("4")), False
-            expected_params = fn_t.params or []
-            if len(args) != len(expected_params):
-                cname = callee_expr.sym.name if callee_expr.sym else fn_t.pretty()
-                self._report_code(
-                    "e_paramCountMismatch",
-                    detail=f"{cname}: expected {len(expected_params)} arg(s), got {len(args)}",
-                )
-            elif not (args and getattr(self, "_call_proof", None) and
-                      self._call_proof(self.current_func_sym, fn_t, args)):
-                for idx, (arg, ptype) in enumerate(zip(args, expected_params)):
-                    if arg.gtype.mangled != ptype.mangled:
-                        ok, _ = self.ts.check_assign_convert(arg.gtype, ptype)
-                        if not ok:
-                            cname = callee_expr.sym.name if callee_expr.sym else fn_t.pretty()
-                            self._report_conversion(
-                                "e_paramTypeMismatch", ptype, arg,
-                                f"{cname} arg #{idx+1}: expected {ptype.pretty()}, got {arg.gtype.pretty()}",
-                            )
-                            break
-            ret_t = fn_t.inner if fn_t.inner is not None else self.ts.prim("-")
-            call = ExprNode(ret_t)
-            if callee_expr.sym and callee_expr.sym.kind == TOK_USER_FUNC:
-                self._references.call_layouts(callee_expr, args, call,
-                                              in_function=self.current_func_sym is not None)
-            elif self.engine_natives:
-                call.statement_layout = emission.call_layout(callee_expr, args, discard=True)
-                if not ret_t.is_void():
-                    call.value_layout = emission.call_layout(callee_expr, args, discard=False)
-            return call, False
-        if c == 188:
-            return [as_expr(vs[-1])], False
-        if c == 189:
-            lst = list(vs[-3]) if isinstance(vs[-3], list) else []
-            lst.append(as_expr(vs[-1]))
-            return lst, False
-
         # ---- Control flow: if / while / do-while / for (cases 190..199) ----
         if c == 190:
             # if (cond) { body }
@@ -2039,10 +2063,6 @@ class _Compilation:
 
         if 217 <= c <= 220:
             return expressions.unary(c, as_expr(vs[-1]), self._report_code), False
-
-        if 231 <= c <= 248:
-            return expressions.binary(c, as_expr(vs[-3]), as_expr(vs[-1]), self.ts,
-                                      self._report_code, self.max_errors), False
 
         # ---- Struct member access: expr '.' field (cases 249, 250, 252) ----
         if c == 249:

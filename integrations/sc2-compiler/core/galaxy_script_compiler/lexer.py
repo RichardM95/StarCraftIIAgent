@@ -1,6 +1,6 @@
 """Streaming stack-based lexical analyzer for StarCraft II Galaxy scripts.
 
-Modified by StarCraftIIAgent to scan ASCII identifier runs in native code.
+Modified by StarCraftIIAgent to accelerate ASCII identifier and punctuation scanning.
 """
 from __future__ import annotations
 import re
@@ -173,7 +173,7 @@ def _scan_exhausted(text: str, start: int, end: int) -> bool:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class Token:
     kind: int
     value: object
@@ -452,7 +452,12 @@ class GalaxyLexer:
             # Identifiers & Keywords: Galaxy identifier rule [A-Za-z](?:[A-Za-z0-9_]*[A-Za-z0-9])?
             # Leading '_' enters Flex state 41 -> rule 98 (single-char ASCII 95 -> yytranslate[95]=2 syntax error).
             # Trailing '_' enters non-accepting state 77 -> Flex rolls back before trailing '_' so '_' is emitted separately.
-            if _is_ascii_alpha(ch):
+            if ch in "(),;{}[]":
+                buf.pos = pos + 1
+                buf.col += 1
+                return self._emit(ord(ch), ch, ch, buf, start_line, start_col)
+
+            if "A" <= ch <= "Z" or "a" <= ch <= "z":
                 end = _IDENTIFIER.match(text, pos, n).end()
                 if end - pos >= SCANNER_CAPACITY:
                     return self._scanner_error(buf, "identifier")
@@ -476,14 +481,14 @@ class GalaxyLexer:
                 return self._emit(tok_kind, sym_val, word, buf, start_line, start_col)
 
             # Numbers: hex (0x...), fixed (digits.digits or .digits), octal (0...), decimal
-            if _is_ascii_digit(ch) or (ch == "." and pos + 1 < n and _is_ascii_digit(text[pos + 1])):
+            if "0" <= ch <= "9" or (ch == "." and pos + 1 < n and _is_ascii_digit(text[pos + 1])):
                 return self._lex_number(buf, start_line, start_col)
 
             if ch == '"' or ch == "'":
                 return self._quoted_token(buf, start_line, start_col)
 
             # 3-char operators (>>=, <<=)
-            if pos + 3 <= n and text[pos : pos + 3] in OPS_3:
+            if ch in "<>" and pos + 3 <= n and text[pos : pos + 3] in OPS_3:
                 op = text[pos : pos + 3]
                 buf.pos = pos + 3
                 buf.col += 3

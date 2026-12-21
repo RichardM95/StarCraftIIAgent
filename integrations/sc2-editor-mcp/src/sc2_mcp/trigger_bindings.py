@@ -1,5 +1,6 @@
 """Source-bound Galaxy signatures and GUI type aliases."""
-from functools import lru_cache
+from collections import Counter
+from functools import cached_property, lru_cache
 import hashlib
 import re
 from .errors import SC2Error
@@ -40,6 +41,12 @@ def signature_index(inputs):
                                                     'file': path, 'line': line, 'sha256': digest})
     return signatures
 
+
+def preset_constants(mapping):
+    """Count named integer presets once per active include closure."""
+    pattern = re.compile(r'(?m)^\s*const\s+int\s+(libNtve_ge_\w+)\s*=\s*-?\d+\s*;')
+    return Counter(match[1] for path in mapping.active if 'libNtve_ge_' in mapping.files[path]
+                   for match in pattern.finditer(mapping.files[path]))
 
 class Bindings:
     def __init__(self, target, files, roots):
@@ -96,6 +103,10 @@ class Bindings:
         for left, right in observations.items():
             if left and len(right) == 1:
                 self.aliases[left] = next(iter(right))
+
+    @cached_property
+    def preset_constants(self):
+        return preset_constants(self)
 
     def candidates(self, name):
         return [r for r in self.index.get(name, []) if r['file'] in self.active]

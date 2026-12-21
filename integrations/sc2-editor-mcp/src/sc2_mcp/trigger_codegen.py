@@ -469,9 +469,10 @@ class Generator:
                     if re.fullmatch(r'[A-Za-z_]\w*',group):
                         symbol='libNtve_ge_'+group+'_'+name
                         mapping=self.mapping()
-                        matches=[m.group(1) for path in mapping.active
-                                 for m in re.finditer(r'(?m)^\s*const\s+int\s+'+re.escape(symbol)+r'\s*=\s*(-?\d+)\s*;',mapping.files[path])]
-                        if len(matches)==1:return symbol
+                        from .trigger_bindings import Bindings, preset_constants
+                        counts = (mapping.preset_constants if isinstance(mapping, Bindings)
+                                  else preset_constants(mapping))
+                        if counts[symbol]==1:return symbol
             if value is not None:
                 if k[0]=='Ntve' and value=='CameraInfoGetValue(CameraInfoDefault(), c_cameraValueDistance)':
                     camera=self.mapping().bind('CameraInfoDefault','camerainfo',[],[],False,dd,k,k)

@@ -76,7 +76,7 @@ def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_
 
 def controlled_files(target, skip_generated=False):
     """Resolve each virtual script once, from highest component priority to lowest."""
-    files={}; sources={}
+    paths = {}
     # nodes is discovery order, not precedence. Core loads first, the map
     # last. Keep original paths for case-sensitive and archive readers.
     loading = target.graph.get('loading_order', {})
@@ -96,9 +96,25 @@ def controlled_files(target, skip_generated=False):
             if relative.casefold().startswith('base.sc2data/'):relative=relative[len('Base.SC2Data/'):]
             if any(p.casefold() in {'publish','_codex_backups','.git'} for p in Path(relative).parts):continue
             virtual=relative.lower()
-            if virtual not in files:
-                raw=path.read_bytes();files[virtual]=raw.decode('utf-8-sig');sources[virtual]={'path':str(path),'sha256':digest(raw)}
-    return files,sources
+            paths.setdefault(virtual, path)
+
+    def read(path):
+        raw = path.read_bytes()
+        return raw.decode('utf-8-sig'), {'path': str(path), 'sha256': digest(raw)}
+
+    # Select providers before scheduling reads. Consume in virtual path order
+    # and keep virtual archive readers on their owner thread.
+    native = type(Path())
+    if skip_generated and len(paths) >= 32 and all(type(p) is native for p in paths.values()):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rows = list(pool.map(read, paths.values()))
+    else:
+        rows = list(map(read, paths.values()))
+    files, sources = {}, {}
+    for virtual, (text, evidence) in zip(paths, rows):
+        files[virtual], sources[virtual] = text, evidence
+    return files, sources
 
 
 def registered_include_headers(target, files, *, catalog_only=False):

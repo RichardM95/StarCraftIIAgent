@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 REVISION = "b8aa80080df844ef1330e45a4458ffcb8e78e298"
-CORE_HASH = "171b82cfffb6d499927ea8c307e8b4bcf0c1980b16e18719ab5825675af8532c"
+CORE_HASH = "a30c31090cb158df658a4047aa7395557d1d7405fb0fa0e8ebb9249ea0e60822"
 DISPLAY_NAME = "SC2Compiler"
 CORE = Path("integrations/sc2-compiler/core")
 PACKAGE = "galaxy_script_compiler"
@@ -316,30 +316,31 @@ def _resident(workspace):
     for raw in sys.stdin.buffer:
         envelope = json.loads(raw)
         request = envelope['request']
-        restored = False
-        if envelope.get('snapshot'):
-            try:
-                compiler.restore(envelope['snapshot'])
-                restored = True
-            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, zlib.error):
-                compiler = FunctionCompiler()
-        record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT = limits
         paths = sys.path.copy()
         # The isolated worker processes one unit at a time. Reclaim cycles
         # between requests instead of repeatedly scanning live parser graphs.
         gc.disable()
         try:
+            restored = False
+            if envelope.get('snapshot'):
+                try:
+                    compiler.restore(envelope['snapshot'])
+                    restored = True
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, zlib.error):
+                    compiler = FunctionCompiler()
+            record_emit.CAPTURE_LIMIT, record_emit.RECORD_LIMIT = limits
             report, stats = compiler.compile(lambda semantic: compile_request(root, request, semantic))
+            result = dict(report=report, stats=stats)
+            if envelope['persist']:
+                stats['disk_restored'] = restored
+                if (report['ok'] and report['verified'] and report['compile_verified']
+                        and report['_closure_complete'] and report['dependencies_complete']
+                        and report['coverage'].get('input_integrity') and not report['gaps']):
+                    result['snapshot'] = compiler.export()
         finally:
-            gc.enable()
+            compiler.frames.clear()
             sys.path[:] = paths
-        result = dict(report=report, stats=stats)
-        if envelope['persist']:
-            stats['disk_restored'] = restored
-            if (report['ok'] and report['verified'] and report['compile_verified']
-                    and report['_closure_complete'] and report['dependencies_complete']
-                    and report['coverage'].get('input_integrity') and not report['gaps']):
-                result['snapshot'] = compiler.export()
+            gc.enable()
         sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode() + b'\n')
         sys.stdout.buffer.flush()
         del request, raw, envelope, result, report, paths
