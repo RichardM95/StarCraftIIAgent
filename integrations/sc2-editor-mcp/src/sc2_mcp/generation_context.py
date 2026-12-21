@@ -85,15 +85,11 @@ def capability_fingerprint():
     module = Path(__file__).parent
     workspace = next(p for p in module.parents if (p/'tools/sc2_triggers.py').is_file())
     files = set(module.glob('trigger_*.py'))
-    files.update(module/name for name in ('generation_context.py', 'galaxy_frontend.py'))
+    files.update(module/name for name in ('generation_context.py', 'galaxy_frontend.py',
+                                         'galaxy_validation.py', 'galaxy_compiler_adapter.py'))
     files.update(workspace/'tools'/name for name in
                  ('sc2_triggers.py', 'sc2_dependencies.py', 'sc2_official.py', 'sc2_components.py', 'sc2_engine_dependencies.py'))
-    frontend = workspace/'integrations/galaxy-frontend'
-    files.update(p for p in (frontend/'bridge.ts', frontend/'package-lock.json', frontend/'package.json') if p.is_file())
+    files.add(module / 'galaxy_bindings.py')
     identity = {p.relative_to(workspace).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(files)}
-    from .galaxy_frontend import workspace as frontend_workspace, REVISION
-    bridge = frontend_workspace/'integrations/galaxy-frontend/dist/bridge.mjs'
-    identity['frontend_revision'] = REVISION
-    identity['frontend_artifact'] = hashlib.sha256(bridge.read_bytes()).hexdigest() if bridge.is_file() else None
     return fingerprint(identity)

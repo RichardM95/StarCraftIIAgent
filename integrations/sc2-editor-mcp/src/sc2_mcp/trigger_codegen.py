@@ -916,6 +916,12 @@ class Generator:
         if f.find('FlagCustomScript') is not None and k not in difficulty_templates:
             code=e.findtext('ScriptCode')
             if code is None:self.error('missing Custom Script',d,key)
+            # Editor B98370 strips the XML margin before compiling a block.
+            # Only guard the observed multiline native action, not inline text.
+            if (k == ('Ntve','FunctionDef','00000123') and code.startswith('\n')
+                    and any(line.strip() and not line[0].isspace()
+                            for line in code.splitlines()[1:])):
+                self.error('ScriptCode: unindented multiline action, use 12 spaces of XML indentation',d,key)
             return code
         args={}
         for p in e.findall('Parameter'):
@@ -1407,7 +1413,7 @@ class Generator:
         if not name or not any(r['return']==result and r['parameters']==params for r in self.mapping().candidates(name)):
             self.error('native declaration signature mismatch: '+str(name),d,k)
 
-    def body(self,d,key,e):
+    def body(self,d,key,e,action_ranges=None):
         allowed={'Identifier','Variable','Action','FunctionCall','Event','Condition','Disabled','InitOff','FlagInitiallyOff','FlagRunOnMapInit','FlagAction','FlagCall','FlagCondition','FlagEvent','FlagInternal','FlagHidden','Parameter','ReturnType','Label','Comment','Internal','FlagCreateThread'}
         unknown={c.tag for c in e}-allowed
         if unknown:self.error('unsupported executable fields: '+','.join(sorted(unknown)),d,key)
@@ -1482,9 +1488,17 @@ class Generator:
             # Native trigger callbacks initialize GUI locals before evaluating conditions.
             # Keep this boundary explicit: action-owned loop/cache assignments stay after guards.
             self.body_init_lens[(str(d.path),key)]=len('\n'.join(code).splitlines())
+            offset = 0
             for ref in list(e):
                 if ref.tag in {'Action','FunctionCall'}:
-                    cd,ck,c=self.resolve(ref,d,key); code.append(self.call(cd,ck,c))
+                    cd,ck,c=self.resolve(ref,d,key)
+                    action = self.call(cd,ck,c)
+                    code.append(action)
+                    if action_ranges is not None:
+                        end = offset + action.count('\n')
+                        if action.strip():
+                            action_ranges.append(dict(start=offset, end=end, node=list(ck), path=str(cd.path)))
+                        offset = end + 1
             # ForEachInteger end caches: declared with the function/trigger locals; their assignments
             # stay in code, i.e. after the trigger guard. The declaration count is reported separately.
             locals.extend('int '+t+';' for t in temps)
@@ -1515,6 +1529,39 @@ class Generator:
             self.trigger_callback_scope=previous_callback
             self.loop_depth=previous_depth
 
+    def _map_ai(self):
+        # The native map includes declared AI even without a GUI StartAI call.
+        from pathlib import Path
+        from xml.etree import ElementTree as ET
+        from .storage import digest, safe_path
+        root = Path(self.target.path)
+        if root.suffix.lower() != '.sc2map' or self.catalog_only or not root.is_dir():
+            return
+        manifest = safe_path(root, 'ComponentList.SC2Components')
+        if not manifest.is_file():
+            return
+        try:
+            if not any((item.text or '').strip() == 'CustomAI' for item in
+                       ET.parse(manifest).findall("DataComponent[@Type='aiai']")):
+                return
+            path = safe_path(root, 'CustomAI')
+            raw = path.read_bytes()
+            definitions = ET.fromstring(raw).findall('Definition')
+        except (OSError, ET.ParseError) as exc:
+            raise SC2Error('trigger_generation_unsupported', 'Cannot read map CustomAI', path=str(root)) from exc
+        self.resource_inputs[str(path)] = {'sha256':digest(raw),'kind':'CustomAI'}
+        declared = set()
+        for definition in definitions:
+            ident = definition.get('Id', '')
+            if not re.fullmatch('[0-9a-fA-F]{8}', ident) or ident.lower() in declared:
+                raise SC2Error('trigger_generation_unsupported', 'Invalid CustomAI id', path=str(path))
+            declared.add(ident.lower())
+            name = 'ai' + ident
+            if not safe_path(root, name + '.galaxy').is_file():
+                raise SC2Error('trigger_generation_unsupported', 'Missing CustomAI script', path=str(path))
+            self.campaign_ai.add(name)
+        return bool(declared)
+
     def generate(self,proof_token=None, sample_seconds=5, runtime_smoke=False, gameplay_probe=None):
         if proof_token is not None and not re.fullmatch(r'[A-Za-z0-9_]{1,64}',proof_token):
             raise SC2Error('invalid_runtime_proof','invalid runtime proof token')
@@ -1525,6 +1572,7 @@ class Generator:
         report=check(self.target)
         if report['errors']:raise SC2Error('trigger_validation_failed','GUI dependency/structure validation failed',diagnostics=report['errors'])
         triggers=[]; globals=[]; group_order=[]; compiled_libraries=[]
+        map_group = None
         # Declarations a dependency defines in a GUI form this compiler does not model (for example
         # a CustomScript item) are reported, never emitted: the generated script is a static check,
         # and the map's own source still fails closed below.
@@ -1569,6 +1617,8 @@ class Generator:
                     compiled_libraries.append({'id':lib.get('Id'),'source':str(d.path),'component':str(d.component)})
                     visit(lib.find('Root'),(lib.get('Id'),'Root',''))
             if root is not None:
+                if str(d.component).casefold() == primary and not d.standard:
+                    map_group = (str(d.path), d.standard)
                 if d.standard:compiled_libraries.append({'id':d.standard,'source':str(d.path),'component':str(d.component)})
                 visit(root,(d.standard,'Root',''))
         # All identities registered first; constants then arrays; never by declaration order. The
@@ -1603,13 +1653,19 @@ class Generator:
             # This covers the array factory above, natural array defaults, and constants.
             if 'array' in entry or 'constant' in entry:continue
             if e.find('Value') is not None:self.attempt(d,k,lambda d=d,k=k,e=e:schedule[(str(d.path),k[0])].append(self.symbol(d,k)+' = '+self.param(e.find('Value'),d,k)+';'))
+        # B98370 InitMap runs custom AI after libraries and map globals,
+        # before the first map trigger is registered.
+        map_ai = self._map_ai()
+        if map_ai:
+            schedule.setdefault(map_group, []).append('InitCustomAI();')
         compiled=[]
         for d,k,e in triggers:
             def emit_trigger(d=d,k=k,e=e):
                 init=schedule[(str(d.path),k[0])]
                 name=self.symbol(d,k); callback=name+'_Func'
                 self.emit('trigger '+name+';',d,k)
-                body=self.body(d,k,e)
+                action_ranges = []
+                body=self.body(d,k,e,action_ranges)
                 conditions=[]
                 for ref in e.findall('Condition'):
                     cd,ck,c=self.resolve(ref,d,k)
@@ -1623,7 +1679,11 @@ class Generator:
                 initializers='\n'.join(body_lines[local_count:init_end])
                 actions='\n'.join(body_lines[init_end:])
                 preamble='\n'.join(x for x in (declarations,initializers) if x)
-                self.emit('bool '+callback+'(bool testConds, bool runActions) {\n'+preamble+'\nif (testConds && !('+guard+')) { return false; }\nif (!runActions) { return true; }\n'+actions+'\nreturn true;\n}',d,k)
+                prefix='bool '+callback+'(bool testConds, bool runActions) {\n'+preamble+'\nif (testConds && !('+guard+')) { return false; }\nif (!runActions) { return true; }\n'
+                self.emit(prefix+actions+'\nreturn true;\n}',d,k)
+                if action_ranges:
+                    # Relative to the callback so later header insertions move all actions together.
+                    self.source_map[-1].update(action_offset=prefix.count('\n'), actions=action_ranges)
                 init.append(name+' = TriggerCreate('+json.dumps(callback)+');')
                 if e.find('FlagInitiallyOff') is not None or e.find('InitOff') is not None:init.append('TriggerEnable('+name+', false);')
                 for ref in e.findall('Event'):
@@ -1672,12 +1732,40 @@ class Generator:
         if self.campaign_ai:
             ai_ids = sorted(self.campaign_ai)
             header = ['include "' + ai + '"' for ai in ai_ids]
-            header.extend(['string[16] cai_playerAI;', 'void cai_start(string ai, int p) {',
+            header.append('string[17] cai_playerAI;')
+            if map_ai:
+                header.extend(['void InitCustomAI() {', 'int i = 0;',
+                               'while (i <= 16) { cai_playerAI[i] = null; i = i + 1; }', '}'])
+            header.extend(['void cai_start(string ai, int p) {',
                            'if (p < 0 || p >= 16) { return; }', 'cai_playerAI[p] = ai;'])
             header.extend(f'if (ai == "{ai}") {{ {ai}_start(p); }}' for ai in ai_ids)
             header.extend(['}', 'void cai_waves_stop(string ai) {'])
             header.extend(f'if (ai == "{ai}") {{ {ai}_waves_stop(); }}' for ai in ai_ids)
             header.append('}')
+            if map_ai:
+                # B98370 emits these callbacks even if the map never starts AI.
+                for result, method, params in (
+                    ('void', 'setDefGather', 'int p, point val'),
+                    ('string', 'getCustomData', 'int p'),
+                    ('wave', 'getLastWave', 'int p'),
+                    ('void', 'waves_run', 'int p, playergroup target'),
+                    ('void', 'waves_enable', 'int p, bool val'),
+                    ('void', 'wave_run', 'int w, int p, playergroup target, bool wait'),
+                    ('void', 'wave_enable', 'int w, int p, bool val'),
+                    ('bool', 'wave_isEnabled', 'int w, int p'),
+                    ('unitgroup', 'wave_createdUnits', 'int w, int p'),
+                    ('wave', 'wave_createdWave', 'int w, int p'),
+                ):
+                    args = ', '.join(param.split()[1] for param in params.split(','))
+                    fallback = {'void': 'return;', 'bool': 'return false;'}.get(result, 'return null;')
+                    prefix = '' if result == 'void' else 'return '
+                    header.extend([f'{result} cai_{method}({params}) {{',
+                                   f'if (p < 0 || p >= 16) {{ {fallback} }}'])
+                    for ai in ai_ids:
+                        header.append(f'if (cai_playerAI[p] == "{ai}") {{ {prefix}{ai}_{method}({args}); }}')
+                    if prefix:
+                        header.append(fallback)
+                    header.append('}')
             prelude[:0] = header
             for item in self.source_map:
                 item['start'] += len(header)

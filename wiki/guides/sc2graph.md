@@ -242,7 +242,7 @@ infer_scene 开启时，动作的 LaunchAssets、ImpactMap、DamageMap、装饰�
 
 ## 安装、更新与性能
 
-安装器使用集成锁中的 imageio-ffmpeg，Galaxy 前端在 integrations/galaxy-frontend 执行 `pnpm run build` 更新本地产物。使用套件 CLI 或已注册的 MCP 入口。直接在虚拟环境启动 Python 时可能无法打开 CASC。项目索引合并本地依赖、TriggerLib、已验证 MPQ 成员名和双语名称。输入变化触发缓存更新，配置的主项目允许使用现有 Catalog 查询刷新过期库。其他目标须提供匹配的 Catalog。
+安装器使用集成锁中的 imageio-ffmpeg，Galaxy 图谱使用[统一 Python 编译器](trigger-pipeline.md)的词法标记构建定义和引用。使用套件 CLI 或已注册的 MCP 入口。直接在虚拟环境启动 Python 时可能无法打开 CASC。项目索引合并本地依赖、TriggerLib、已验证 MPQ 成员名和双语名称。输入变化触发缓存更新，配置的主项目允许使用现有 Catalog 查询刷新过期库。其他目标须提供匹配的 Catalog。
 
 只读快速查询使用来源身份、选择配置、构建、依赖解析和目录元数据。freshness=metadata 不覆盖同大小且修改时间未变的内容替换，精确校验使用 refresh 的 verify=true。明确的 source_context_id 仍走完整来源验证。记录的索引状态不能授权任何写入。
 

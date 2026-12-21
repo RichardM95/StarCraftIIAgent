@@ -428,7 +428,7 @@ def create_operations(service):
     @register(False)
     def sc2_galaxy_check(project_id: str, build_id: str|None=None, entry: str|None=None,
                           mods_dir: str|None=None) -> dict:
-        """检查指纹绑定的离线构建，运行真实 Galaxy 静态前端。"""
+        """检查当前构建或源码。validation 区分链接、跳转、容量的覆盖范围、强制错误和未完成项。"""
         from .trigger_pipeline import check_build, check_source
         if (build_id is None)==(entry is None):raise SC2Error('galaxy_check_request','provide exactly one of build_id or entry')
         return check_build(service,project_id,build_id) if build_id is not None else check_source(service,project_id,entry,mods_dir)

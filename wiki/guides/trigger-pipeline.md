@@ -6,17 +6,51 @@
 使用 [共享工具](shared-tools.md) 的项目打开、候选审阅及提交入口。
 已有项目源和生成 Galaxy 的保护规则仍适用。
 
-## 安装
+## Galaxy 统一检查
 
-需要 Node 22+ 和 pnpm。首次安装下载锁定的依赖；此后生成和检查无需网络。
+CLI、MCP、打包和图谱共用固定版本的 Python GalaxyScriptCompiler。用 `sc2_galaxy_check` 的 `build_id` 检查当前 GUI 构建，或用 `entry` 检查指定源码。编译器沿当前入口检查循环 include，共享依赖只访问一次。图谱用同一词法器记录定义、调用、读取、写入和读写，按文件及局部作用域绑定，并保留 GUI 行号映射。图谱缓存随编译器和绑定器指纹更新。
 
-```powershell
-python tools/sc2-galaxy-frontend.py --node "<node.exe>" --pnpm "<pnpm.cmd>"
-```
+按[来源与固定版本](../../integrations/galaxy-script-compiler/UPSTREAM.md)准备本地源码 ZIP，运行 `python tools/sc2-galaxy-compiler.py --archive "<本地 ZIP 路径>" --ui-language zh-CN`。省略 `--archive` 可校验已安装核心。原始包与解出的 Python 文件只放在本机 `.runtime`。更换版本后重启常驻服务并重新生成构建。
 
-工具将本机 Node 位置保存在忽略的 `.runtime/galaxy-frontend.json`。
-`SC2_GALAXY_NODE` 可覆盖此选择。依赖已缓存时安装可加 `--offline`。
-前端来源及固定提交见 [来源说明](../../integrations/galaxy-frontend/UPSTREAM.md)。
+检查结果的 `validation.rules` 分别给出函数链接、跳转偏移和字节码容量的 `passed`、`failed` 或 `incomplete`。覆盖报告中对应字段为 `validation.galaxy.rules`。检查 `compiler.gaps` 和 `compiler.diagnostics`，区分依赖未齐和已定位的错误。仅在本机编辑器哈希及加载脚本与固定目录匹配时使用文档布局模型。其他情况单列脚本估算。引擎签名取自编译器，GUI 辅助原生声明不写入打包入口。
+
+基础编译失败、循环引用、函数体缺失或核心不可用会阻止打包。B98370 的编辑器二进制哈希匹配后，活动依赖闭包构建、已保存地图的 `MapScript.galaxy` 和本地模组的 `Base.SC2Data/LibXXXXXXXX.galaxy` 入口启用跳转和容量规则。仅在绑定官方目录、实际输入和依赖完整时按确认的越界结果阻断。其他版本和独立片段保持观察。仅当基础编译通过且附加强制检查未完成时，才可按[离线测试](offline-testing.md)生成受限包。
+
+检查器按依赖图核实本地模组路径。直接位于该模组 `Base.SC2Data` 下、名称含八位十六进制库 ID 的生成脚本及其 `_h` 头文件参与编译和哈希复核，无需匹配暴雪官方目录。覆盖 `TriggerLibs` 的同名文件仍需校验。单库报告只覆盖该入口可达的脚本。核对整图时还要检查地图 AI 和游戏数据自动加载的库。
+
+原生地图按库、地图全局变量、Custom AI、地图触发器的顺序初始化。离线包会合并 GUI 库并去掉相应的重复自动注册。对照时分开记录原生入口和离线包的脚本清单、初始化顺序及运行断言。两者生成代码和探针不同，不能将容量相减后作为编译器补偿值。
+
+### 不可达代码定位
+
+`e_unreachableCode` 使用编译核心的语句序列和终止判定。主位置指向第一条不可达语句，`additional_locations` 收录同一函数中其他独立不可达段的起点。无法确认语句位置时保留核心原始位置。发生重定位时，`compiler_location` 记录核心发出诊断的位置，通常是函数结束括号。重新生成 GUI 构建后可按 `gui.node` 定位触发器，按 `gui.action` 和 `gui.action_path` 定位对应的顶层动作。
+
+`editor_reported` 是固定版本核心对编辑器解析回调的预测。值为 `false` 时按 `info` 显示扩展控制流提示，值为 `true` 时保留警告。两者均不阻断编译。实际面板是否显示须另取原生证据。原生编辑器允许保存含不可达语句的地图，保存成功无法证明该路径在运行时会执行。
+
+### B98370 原生临界对照
+
+用独立图从 Triggers 引入可编辑的测试脚本，原生新建再撤销临时触发器，保存并核对入口和消息。所有填充均在未调用的函数中。对失败样本，保留编辑器错误，用对应成功样本的相同入口和失败样本的实际 include 内容复查。固定编译器版本见 [适配器](../../integrations/sc2-editor-mcp/src/sc2_mcp/galaxy_compiler_adapter.py)。
+
+| 检查 | 原生保存成功 | 原生拒绝 | 统一检查器 |
+|---|---:|---:|---|
+| 正向条件跳转 | +32767 | +32768 | `e_jumpOutOfBounds` |
+| 反向循环跳转 | −32768 | −32769 | `e_jumpOutOfBounds` |
+| 最后一条指令起始偏移，三组依赖 | 8,388,607 | 8,388,608 | `e_scriptTooLarge` |
+
+容量列是编译器测得的末指令起始偏移。原生编辑器只报告保存成功或“脚本过大”。8 MiB 的比较对象是指令起点，不能用脚本文本长度或整个镜像字节数代替。见 `validation.compiler.bytecode`、`validation.rules` 和 `validation.blocking`。
+
+#### 同名脚本覆盖与 6,285 字节差异
+
+[虚拟脚本解析](../../integrations/sc2-editor-mcp/src/sc2_mcp/trigger_pipeline.py)按依赖图的 `loading_order.components` 逆序查找，优先取当前地图，再取后加载的同名依赖文件。图节点的发现顺序不能代表覆盖优先级。只选择每个虚拟路径的有效文件，并保留路径和哈希用于构建新鲜度检查。此规则仅用于 Galaxy 虚拟文件，不推断 Catalog 合并顺序。
+
+在相同的 B98370 地图脚本、AI 伴随文件和空填充函数下，三组实测如下。每组再单独改变未调用函数的填充长度，验证上表相差一字节的正反例。
+
+| 地图声明的依赖 | 空填充时末指令偏移 | 相对上一组的变化 |
+|---|---:|---|
+| Liberty.SC2Mod | 401,620 | 基准 |
+| Swarm.SC2Mod | 404,859 | 32 个种族 AI 文件内容变化，增加 3,239 字节 |
+| SwarmStory.SC2Campaign | 407,905 | Swarm.SC2Campaign 覆盖 `TriggerLibs/Tactical/TactCampAI.galaxy`，增加 3,046 字节 |
+
+旧版先命中了 Core 和 Liberty 提供的脚本，导致 Swarm Story 的已加载路径集合相同，实际内容却有 33 项不同。修复后直接按有效脚本计算，无需库组指纹、补偿值或额外的容量拒绝区间。上述差值仅解释本组对照。旧报告的 `validation.capacity_calibration` 已停用，旧构建应重新生成。编辑器版本匹配、官方目录绑定、输入完整性和未完成时的受限测试规则仍然适用。参见[覆盖顺序和边界回归](../../integrations/sc2-editor-mcp/tests/test_galaxy_validation.py)。
 
 ## 接口
 

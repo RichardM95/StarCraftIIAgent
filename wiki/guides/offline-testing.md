@@ -2,6 +2,8 @@
 
 [English](offline-testing.en.md)
 
+唯一的 Galaxy 编译器无法运行时，打包流程会尝试从已校验的本地 ZIP 恢复一次。基础编译失败、恢复失败、输入过期或强制规则确认错误会阻止打包。仅当基础编译通过、附加强制规则未完成时允许隔离测试。包报告的 `validation.restricted` 和运行记录的 `galaxy_validation.restricted` 保留限制，即使已观察到运行标记，也不能报告整体验收通过。恢复后重新检查、打包和验证，旧记录保留原状态。详见[统一检查](trigger-pipeline.md)。
+
 默认执行顺序是 **离线生成、检查和按任务需要的运行验收 → agent-desktop → computer-use**。后两项是需要原生操作时的回退，不是每次都要执行的验收阶段。离线证据已满足任务时即完成；用户明确要求原生操作或需要专项编辑器验收时，直接走对应分支。
 
 普通工具、文档和静态检查任务不启动编辑器或游戏。需要运行地图时，默认使用 `sc2_validate_run_test(project_id, installation, product="s2_cn", sample_seconds=5, startup_timeout=120, probe_timeout=120)`。它返回后台任务 ID，通过 `sc2_job_status` 查询，并可用返回的 `probe_id` 调用 `sc2_probe_result` 恢复收集。
@@ -60,6 +62,10 @@ python tools/audit-actor-and-card-integrity.py --mode effective --mod-dir "<地�
 `open_editor` 与 `launch_test` 共用同一互斥，同时检查编辑器与游戏；默认在被占用时立即返回 `heavy_activity_busy`，不自动排队或等待。
 
 `sc2_validate_run_test` 在生成前检查启动环境。查看 `phase=launch_preflight` 的错误，锁访问失败是 `heavy_activity_access_denied`，任务占用、已运行的客户端或编辑器、启动器交接见 `heavy_activity_busy` 的 `reason`。若准备成品后才遇到阻塞，结果带上 `probe_id`、归档哈希和 `resume_available`。恢复启动环境后，调用 `sc2_probe_run` 启动同一成品。工具重新校验源、成品和构建清单。进程已经启动时用 `sc2_probe_result` 收集原运行证据。
+
+Windows 上遇到 `heavy_activity_access_denied` 时，在已授权的主机会话中核对同一用户、同一锁路径和解释器。若仅工作区虚拟环境启动器无法读写，可按 `.venv/pyvenv.cfg` 的 `executable` 核对同版本基础解释器，在本次进程的 `PYTHONPATH` 中加载工作区 `tools`、`integrations/sc2-editor-mcp/src` 和该虚拟环境的 `Lib/site-packages`。先验证 `heavy_activity(..., include_editors=True)` 可获取和释放，再走原来的受控启动接口。不要删除锁、改共享目录权限或另设锁目录。桌面工具独立核对 `status` 的可访问性和 `state_root_privacy.ok`，私有状态目录受阻时可让工具在当前用户目录新建独立状态目录。
+
+B98370 原生保存时，多行自定义脚本动作（Ntve 00000123）可能丢失未缩进的行首。离线生成会拦截换行开头且存在顶格代码行的这种动作。独立测试图按编辑器保存格式给代码块保留 12 个空格基础缩进，正式图继续使用 GUI。已声明的 `CustomAI` 即便没有启动动作也要核对本图 AI 脚本。原生保存脚本与带探针的离线包入口和依赖可能不同，分别记录诊断和测量，不能据此认定临界跳转或总容量已通过原生边界验证。
 
 隔离的单位数据测试图可显式传 `catalog_only: true`，GUI 编写请求也可使用同名字段。数据按地图声明的依赖加载，生成阶段只编译地图自己的 GUI 与原生定义。此范围适合核对由 Catalog 实现的单位能力，报告记录 `script_scope: catalog_only`。
 

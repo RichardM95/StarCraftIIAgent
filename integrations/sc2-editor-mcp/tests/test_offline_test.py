@@ -222,6 +222,7 @@ def test_orchestration_builds_fresh_code_and_preserves_product(tmp_path, monkeyp
 
 @pytest.mark.parametrize('condition, passed', [
     ('valid',True),('recovered',True),('log_error',False),('stale',False),('timeout',False),('no_logs',False),
+    ('restricted',False),
 ])
 def test_scoped_success_requires_current_bound_evidence(tmp_path, monkeypatch, condition, passed):
     import json
@@ -240,6 +241,8 @@ def test_scoped_success_requires_current_bound_evidence(tmp_path, monkeypatch, c
         'source':str(tmp_path),'state':states.get(condition,'finished'),
         'logs_collected':condition!='no_logs'}
     if condition=='stale':build.write_text('{}')
+    if condition=='restricted':
+        manifest.update(galaxy_validation={'restricted': True}, state='recovered_finished')
     if condition=='log_error':
         log=tmp_path/'script.log';log.write_text('Script runtime error: failure')
         manifest['log_deltas']=[{'file':str(log)}]

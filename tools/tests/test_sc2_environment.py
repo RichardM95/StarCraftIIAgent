@@ -99,3 +99,48 @@ class RecoveryTests(unittest.TestCase):
             args = env.options().parse_args(["--repair"])
         self.assertTrue(args.offline)
         self.assertEqual(args.wheelhouse, "wheels")
+
+    def test_local_compiler_recovery(self):
+        import hashlib
+        import zipfile
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] /
+                                             "integrations/sc2-editor-mcp/src"), *sys.path]):
+            from sc2_mcp import galaxy_compiler_adapter as compiler
+
+        source = self.root / "迁移 package.zip"
+        name = compiler.PACKAGE + "/__init__.py"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(f"GalaxyScriptCompiler-{compiler.REVISION}/{name}", b"")
+        archive_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        digest = hashlib.sha256(name.encode() + bytes(1) + hashlib.sha256(b"").digest()).hexdigest()
+        core = env.STATE / compiler.NAME
+        cache = core.with_suffix(".zip")
+        check = env.options().parse_args([])
+        repair = env.options().parse_args(["--repair", "--offline"])
+        with patch.multiple(compiler, ARCHIVE_HASH=archive_hash, CORE_HASH=digest), patch.dict(
+                os.environ, SC2_AGENT_COMPILER_ARCHIVE=source.name):
+            with self.assertRaisesRegex(ValueError, "compiler-archive"):
+                env.frontend(check)
+            self.assertFalse(env.STATE.exists())
+            expected = env.frontend(repair)
+            self.assertEqual(env.frontend(check), expected)
+            (core / name).write_bytes(b"broken")
+            cache.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                env.frontend(check)
+            bad = self.root / "bad.zip"
+            bad.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                env.frontend(env.options().parse_args(["--repair", "--compiler-archive", bad.name]))
+            self.assertEqual(cache.read_bytes(), b"corrupt")
+            self.assertEqual((core / name).read_bytes(), b"broken")
+            self.assertEqual(env.frontend(repair), expected)
+            self.assertEqual((core / name).read_bytes(), b"")
+            self.assertTrue(any(p.read_bytes() == b"corrupt" for p in
+                                (env.STATE / "recovery").glob("*/" + cache.name)))
+            source.unlink()
+            (core / compiler.PACKAGE / "__pycache__").mkdir()
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                env.frontend(check)
+            self.assertEqual(env.frontend(repair), expected)
+            self.assertEqual(env.frontend(check), expected)

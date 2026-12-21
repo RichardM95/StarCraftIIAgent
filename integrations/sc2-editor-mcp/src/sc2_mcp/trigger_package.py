@@ -51,21 +51,25 @@ def _package(service, project_id, build_id, installation, product, record, root,
         raise SC2Error('offline_runtime_proof_required','generate with runtime_probe=true before packaging')
     if manifest.get('native_supplements') and not manifest.get('compile_only_files'):
         raise SC2Error('offline_legacy_native_context','regenerate: legacy build emits GUI-derived native declarations at runtime')
-    checked=_check_manifest(service, project_id, record, root, folder/'manifest.json')
-    if checked['status']!='static validation passed':
+    from .galaxy_validation import PASSED, RESTRICTED
+    checked=_check_manifest(service, project_id, record, root, folder/'manifest.json',recover=True)
+    validation=checked['validation']
+    restricted=(checked['status']==RESTRICTED and validation['restricted']
+                and validation['baseline']==PASSED and validation['missing'] and not validation['blocking'])
+    if checked['status']!=PASSED and not restricted:
         raise SC2Error('offline_compile_failed','build has compiler errors',diagnostics=checked['diagnostics'])
     if root.suffix.lower()!='.sc2map':raise SC2Error('offline_map_required','runtime artifact requires an explicit map shell')
     output=guard_absolute_path(runtime/'galaxy-runtime'/uuid.uuid4().hex[:12])
     if output.is_relative_to(root):raise SC2Error('unsafe_build_root','runtime package must be outside source')
     deferred = bool(manifest.get('runtime_smoke'))
     with output_directory(root, output, build_id=build_id, defer=deferred):
-        result = _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker)
+        result = _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker, checked)
         if not deferred:
             discard_stage(output/'assembly')
         return result
 
 
-def _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker):
+def _assemble(service, project_id, build_id, installation, product, root, output, manifest, marker, checked):
     from .dependencies import decode_declarations
     from .shell import header_dependencies
     assembly=output/'assembly';assembly.mkdir(parents=True,exist_ok=False)
@@ -114,7 +118,8 @@ def _assemble(service, project_id, build_id, installation, product, root, output
             or current.context_fingerprint!=manifest['context_fingerprint']
             or capability_fingerprint()!=manifest['capability_fingerprint']):
         raise SC2Error('offline_source_changed','dependency inputs changed during packaging')
-    result={'schema':2,'status':'static validation passed','project_id':project_id,'build_id':build_id,
+    result={'schema':2,'status':checked['status'],'validation':checked['validation'],
+            'project_id':project_id,'build_id':build_id,
             'generation_context':manifest['generation_context'],'context_fingerprint':manifest['context_fingerprint'],
             'capability_fingerprint':manifest['capability_fingerprint'],
             'archive':str(artifact),'archive_sha256':digest(artifact.read_bytes()),

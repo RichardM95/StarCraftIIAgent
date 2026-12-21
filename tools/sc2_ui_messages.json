@@ -247,6 +247,8 @@
   "... truncated {p0} characters; use --max-chars 0 for full XML": "……截断 {p0} 字符；用 --max-chars 0 查看完整 XML",
   "objects: {p0} (limit reached)": "对象：{p0}（达到上限）",
   "Query GUI trigger definitions, official cases and target dependency compatibility.": "查询 GUI 触发器定义、官方案例及目标依赖兼容性。",
+  "Install or check the pinned compiler from an explicitly supplied local ZIP.": "从指定的本地 ZIP 安装或检查固定版本的 Galaxy 编译器。",
+  "Local source ZIP from the pinned GitHub revision": "固定 GitHub 版本的本地源码 ZIP",
   "Read-only offline Galaxy coverage for explicitly selected component targets.": "只读扫描明确指定组件的离线 Galaxy 生成覆盖情况。",
   "Explicit component map/mod; repeat to scan a corpus": "明确的 Components 地图或模组；重复传入以批量扫描",
   "Active dependency Mods root": "活动依赖的 Mods 根目录",

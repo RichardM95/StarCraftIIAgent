@@ -2,6 +2,8 @@
 
 [中文](offline-testing.md)
 
+Packaging attempts one recovery from the verified local ZIP if the Galaxy compiler cannot run. Failed recovery, compiler errors, stale inputs and confirmed failures of enforced rules block packaging. Only a successful base check with incomplete additional required checks can produce a restricted test package. Preserve `validation.restricted` in the package and `galaxy_validation.restricted` in runtime records, including recovered sessions. An observed marker cannot grant full acceptance. After recovery, check, package and test again while retaining the original evidence. See the [validation guide](trigger-pipeline.md).
+
 Default order: **offline generation, checks and task-required runtime acceptance → agent-desktop → computer-use**. The desktop controllers are fallbacks for required native steps, not mandatory acceptance stages. Finish when offline evidence satisfies the task. Explicit native requests and specific Editor acceptance may enter the corresponding branch directly.
 
 Tool, documentation and static-check tasks do not launch the Editor or game. For map runtime verification, prefer `sc2_validate_run_test(project_id, installation, product="s2_cn", sample_seconds=5, startup_timeout=120, probe_timeout=120)`. It returns a background job ID. Query `sc2_job_status`, then use the returned `probe_id` with `sc2_probe_result` for recovery.
@@ -68,6 +70,10 @@ For batches and morphs, use [staged measurements](../implementation/xml-patterns
 `open_editor` and `launch_test` share one mutex that checks both Editors and games; by default they return `heavy_activity_busy` immediately when it is held, without queueing or waiting.
 
 `sc2_validate_run_test` checks the launch environment before generation. At `phase=launch_preflight`, inspect `heavy_activity_access_denied` for lock access and `heavy_activity_busy.reason` for an active task, game, Editor or client handoff. If blocked after packaging, the result includes `probe_id`, the archive hash and `resume_available`. After restoring the launch environment, use `sc2_probe_run` with that ID. It rechecks source, archive and build manifest. Use `sc2_probe_result` to collect evidence from an already-started run.
+
+On Windows, check the user, lock path and interpreter in the authorized host session. If only the workspace virtual environment launcher gets `heavy_activity_access_denied`, verify the matching base interpreter in the `executable` field of `.venv/pyvenv.cfg`. Set the process-local `PYTHONPATH` to the workspace's `tools`, `integrations/sc2-editor-mcp/src` and the virtual environment's `Lib/site-packages`. Verify acquisition and release with `heavy_activity(..., include_editors=True)`, then use the usual controlled launch. Never delete the lock, change shared permissions or redirect the lock directory. Check desktop accessibility and `state_root_privacy.ok` in `status` separately. If needed, let the controller create a fresh private state directory under the user profile.
+
+Editor B98370 can truncate unindented lines in multiline custom script actions (Ntve 00000123). Offline generation blocks these actions when the block starts with a newline and contains a nonblank line flush left. For standalone test maps, preserve the Editor's 12-space base indentation. Keep production maps in GUI form. Check declared `CustomAI` companion scripts even without a start action. Editor output and instrumented packages can have different entry points and dependencies. Record diagnostics and measurements separately. Neither result establishes native jump or capacity limits.
 
 Internal flows can opt into a bounded wait with `wait_for_activity(task, timeout=..., interval=..., include_editors=True)`. Only lock acquisition is retried; body exceptions propagate unchanged and are never replayed. Other public APIs still decide individually whether to wait.
 
@@ -145,4 +151,4 @@ In the handoff, identify the component or archive, the entry point used, the obs
 | Isolated candidate tested in game | Clicking the target from the burrowed form's original command card spent one of two charges and spawned two units. This cast scenario reached `packaged runtime passed`. Deployment is pending. |
 | Release archive matches the tested candidate | The candidate passed the cast test. Relevant release members match the tested candidate by hash. The candidate Bank records the action and observed result. |
 
-<!-- translation-source: wiki/guides/offline-testing.md; sha256: b663abe74709b63e0f78b932ba263ef21fd55f10cb0ba5e3afbc1277e2a8d9f9 -->
+<!-- translation-source: wiki/guides/offline-testing.md; sha256: 0bf27228e0e35f6d08e10b6b267a6a0292193a3500ed7a306218834d8bfb74db -->

@@ -78,12 +78,18 @@ def finalize_runtime_result(manifest, result):
     """Apply probe state and current verification to the selected Bank result."""
     logs = result.get('logs') or {}
     finished = manifest['state'] in {'finished', 'recovered_finished'}
+    validation = manifest.get('galaxy_validation')
+    if validation:
+        result['galaxy_validation'] = validation
+        if validation['restricted'] and result.get('verdict') == 'complete':
+            result['verdict'] = 'partial'
     if logs.get('errors'):
         result['verdict'] = 'failed'
     elif (result.get('source_stale') or not finished) and result.get('verdict') != 'failed':
         result['verdict'] = 'partial'
     result['packaged_runtime_passed'] = bool(
         finished
+        and not (validation and validation['restricted'])
         and manifest.get('logs_collected')
         and result.get('verdict') == 'complete'
         and result.get('bank')
@@ -195,6 +201,7 @@ def run_test(service, project_id, installation, product, sample_seconds, startup
     probe_id = probe_identity(package['runtime_marker'].removeprefix('GUI_OFFLINE_EXEC_'))
     manifest = dict(probe_id=probe_id, run_id=probe_id, state='prepared', template='offline_map_smoke',
         template_version='1', project_id=project_id, build_id=build['build_id'],
+        galaxy_validation=package.get('validation'),
         build_manifest=build['manifest'], build_manifest_sha256=digest(Path(build['manifest']).read_bytes()),
         runtime_marker=package['runtime_marker'], expected_phases=['MapInit', 'Heartbeat'],
         assertions=[dict(id='offline_execution', section='Run', key='RuntimeMarker', operator='eq', expected=package['runtime_marker'])],

@@ -1,15 +1,19 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 2c64a5b30acaa678a3dc3675cc868e819a550f374292e9ad7504134739f7bded -->
+<!-- translation-source: setup.md; sha256: 84a3ccca9fe72d8847c232c57c97d5f2bcd789d0d5da66628676a46b0a22b629 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
 ## Environment recovery
 
-Use Windows x64, Python 3.12, Node.js 22+ and pnpm. The first install needs package sources. Inspect with `python tools/sc2.py env --json --ui-language en` and restore with `python tools/sc2.py env --repair --ui-language en`. Override discovery with `--python`, `--node` and `--pnpm`. If the host lacks lxml, run validation through `integrations/sc2-editor-mcp/.venv/Scripts/python.exe`.
+Use Windows x64, Python 3.12. Obtain the [pinned source ZIP](integrations/galaxy-script-compiler/UPSTREAM.md) and run `python tools/sc2-galaxy-compiler.py --archive "<local ZIP>" --ui-language en`. The first install needs package sources.
 
-Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and build the frontend as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels and the matching pnpm cache including package metadata. Supply interpreters and package managers locally.
+Alternatively, run `python tools/sc2.py env --repair --compiler-archive "<local ZIP>" --ui-language en` in one step. Set `SC2_AGENT_COMPILER_ARCHIVE` for automatic startup. Relative paths resolve from the workspace root. Bring the original ZIP when moving workspaces. The compiler is never downloaded automatically. Inspection verifies both the ZIP and core files. Repair preserves damaged items in `.runtime/recovery/`.
+
+Inspect with `python tools/sc2.py env --json --ui-language en` and restore with `python tools/sc2.py env --repair --ui-language en`. Override discovery with `--python`. If the host lacks lxml, run validation through `integrations/sc2-editor-mcp/.venv/Scripts/python.exe`.
+
+Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and restore the compiler from the local ZIP as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels and the pinned compiler ZIP. Supply interpreters and package managers locally.
 
 Configured projects use the matching local game build. Without a selection pass `--target "<primary mod>" --mods-dir "<Mods directory>"`. Inspection verifies the existing snapshot. Repair builds missing snapshots from local CASC under the sibling `<workspace>-data/reference/casc/` directory. Damaged existing snapshots are preserved and reported.
 
