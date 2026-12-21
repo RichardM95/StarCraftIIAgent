@@ -12,7 +12,7 @@ SC2Compiler combines selected modules from [NstzJC/GalaxyScriptCompiler 0.7.0](h
 
 See the unmodified [LICENSE](LICENSE) and [NOTICE](NOTICE). The source archive link records provenance only. A checkout contains everything required for the compiler itself.
 
-The [core package](core/galaxy_script_compiler/) includes these 31 unmodified upstream Python modules and the original `tables.json` with grammar and native signature data.
+The [core package](core/galaxy_script_compiler/) includes these 31 upstream Python modules (29 unchanged, `compiler.py` and `lexer.py` modified by StarCraftIIAgent for guarded function syntax tree replay and faster ASCII identifier scanning) and the original `tables.json` with grammar and native signature data.
 
 `addressing.py`, `arm_layout.py`, `backend.py`, `bytecode.py`, `compiler.py`, `control_flow.py`, `diagnostic_context.py`, `diagnostics.py`, `editor_diagnostics.py`, `emission.py`, `expressions.py`, `identity.py`, `include_paths.py`, `inline_body.py`, `inline_scan.py`, `input_evidence.py`, `jump_bounds.py`, `jump_conditions.py`, `layout_sequence.py`, `layout_trace.py`, `lexer.py`, `linker.py`, `nested_arms.py`, `optimizations.py`, `record_emit.py`, `record_layout.py`, `record_optimize.py`, `record_stream.py`, `source_text.py`, `symbols.py`, `typesys.py`.
 

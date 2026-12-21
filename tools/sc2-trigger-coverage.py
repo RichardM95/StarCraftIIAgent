@@ -51,9 +51,6 @@ def main():
 
 
 def collect(args):
-    from sc2_mcp.errors import SC2Error
-    from sc2_mcp.trigger_pipeline import target_for
-    from sc2_mcp.trigger_coverage import analyze, classify_error, compact
     context = {key: str(getattr(args, key).resolve()) for key in
                ('mods_dir', 'campaigns_dir', 'official_cache', 'installation') if getattr(args, key) is not None}
     reports = []
@@ -63,17 +60,26 @@ def collect(args):
             from sc2_compiler_service import request
             reply = request(dict(op='coverage', path=str(path.resolve()), context=context, compact=args.compact,
                                  formatted=len(args.target) == 1 and not args.compact,
+                                 binary_output=hasattr(sys.stdout, 'buffer') and not sys.stdout.isatty(),
                                  disk=os.environ.get('SC2_COMPILER_CACHE') == 'disk'))
             if reply is not None:
                 if args.stats:
                     print(json.dumps(reply['stats']), file=sys.stderr)
                 if 'rendered' in reply:
-                    print(reply['rendered'])
+                    payload = reply['rendered']
+                    if isinstance(payload, bytes):
+                        sys.stdout.buffer.write(payload)
+                        sys.stdout.buffer.write(os.linesep.encode())
+                    else:
+                        print(payload)
                     return 0
                 reports.append({'target': str(path.resolve()), 'report': reply['report']})
                 continue
         if args.stats:
             print(json.dumps({'service': False}), file=sys.stderr)
+        from sc2_mcp.errors import SC2Error
+        from sc2_mcp.trigger_pipeline import target_for
+        from sc2_mcp.trigger_coverage import analyze, classify_error, compact
         try:
             report = analyze(target_for(path.resolve(), generation_context=context), check_static=args.check_static)
         except (SC2Error, OSError, ValueError) as exc:

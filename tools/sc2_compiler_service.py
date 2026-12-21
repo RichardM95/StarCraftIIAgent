@@ -76,7 +76,8 @@ def exchange(folder, message):
             raw = decoder.decompress(rendered, LIMIT)
             if not decoder.eof or decoder.unused_data:
                 return None
-            return dict(json.loads(metadata[5:]), rendered=raw.decode('utf-8'))
+            rendered = raw if message.get('binary_output') else raw.decode('utf-8')
+            return dict(json.loads(metadata[5:]), rendered=rendered)
         reply = json.loads(payload)
     if message['op'] == 'stop' and reply and not reply.get('running'):
         # The acknowledgement precedes child shutdown and owner.lock release.
@@ -108,6 +109,73 @@ def request(message):
         return None
 
 
+def _formatted_json(result):
+    """Match json.dumps(..., ensure_ascii=False, indent=2) for report data.
+
+    Mappings repeat long escaped paths, metadata strings and field names.
+    Cache them only during this render. Flush chunks to bound the parts list.
+    """
+    from json.encoder import encode_basestring
+    from functools import lru_cache
+
+    quoted = lru_cache(maxsize=4096)(encode_basestring)
+    chunks, parts = [], []
+    newlines = ['\n' + '  ' * depth for depth in range(64)]
+    separators = [',' + line for line in newlines]
+
+    @lru_cache(maxsize=512)
+    def field(name):
+        return encode_basestring(name) + ': '
+
+    def emit(value, depth):
+        if len(parts) > 32768:
+            chunks.append(''.join(parts).encode())
+            parts.clear()
+        kind = type(value)
+        if kind is str:
+            parts.append(quoted(value) if len(value) < 1024 else encode_basestring(value))
+        elif kind is int:
+            parts.append(str(value))
+        elif value is None:
+            parts.append('null')
+        elif kind is bool:
+            parts.append('true' if value else 'false')
+        elif kind is dict:
+            if not value:
+                parts.append('{}')
+                return
+            parts.append('{')
+            prefix = newlines[depth+1]
+            for key, child in value.items():
+                parts.append(prefix)
+                parts.append(field(key))
+                emit(child, depth+1)
+                prefix = separators[depth+1]
+            parts.append(newlines[depth])
+            parts.append('}')
+        elif kind is list or kind is tuple:
+            if not value:
+                parts.append('[]')
+                return
+            parts.append('[')
+            prefix = newlines[depth+1]
+            for child in value:
+                parts.append(prefix)
+                emit(child, depth+1)
+                prefix = separators[depth+1]
+            parts.append(newlines[depth])
+            parts.append(']')
+        else:
+            parts.append(json.dumps(value, ensure_ascii=False))
+
+    try:
+        emit(result, 0)
+        chunks.append(''.join(parts).encode())
+        return b''.join(chunks)
+    except (TypeError, IndexError):
+        return json.dumps(result, ensure_ascii=False, indent=2).encode()
+
+
 def handle(message, session):
     from sc2_components import close_components
     from sc2_mcp.trigger_coverage import resident, compact
@@ -132,11 +200,16 @@ def handle(message, session):
         # Only this serial server suspends cycle scans during the large XML
         # allocation burst. Never change the calling MCP process's GC policy.
         import gc
+        from sc2_official import graph_summaries
+        # Opt into ordered parallel official-file verification. Never carry
+        # an external XML summary store from one request into the next.
+        token = graph_summaries.set({})
         enabled = gc.isenabled()
         gc.disable()
         try:
             report = resident(path, message['context'], session)
         finally:
+            graph_summaries.reset(token)
             if enabled:
                 gc.enable()
             if session.stats.get('gui_generation') != 'reused':
@@ -147,12 +220,15 @@ def handle(message, session):
             # Only presentation is cached. Always compare the newly verified report.
             result = dict(schema=1, read_only=True, targets=[dict(target=str(path), report=report)], complete=True)
             previous, payload = getattr(session, 'rendered', (None, None))
-            if previous != result:
-                encoded = json.dumps(result, ensure_ascii=False, indent=2).encode()
+            wire = (bool(message.get('binary_output')), result)
+            if previous != wire:
+                encoded = _formatted_json(result)
+                if wire[0] and os.linesep != '\n':
+                    encoded = encoded.replace(b'\n', os.linesep.encode())
                 if len(encoded) > LIMIT:
                     return None
                 payload = zlib.compress(encoded, level=1)
-                session.rendered = result, payload
+                session.rendered = wire, payload
             return b'CLI2 ' + json.dumps(dict(stats=stats)).encode() + b'\n' + payload
         return dict(report=compact(report) if message.get('compact') else report, stats=stats)
     finally:

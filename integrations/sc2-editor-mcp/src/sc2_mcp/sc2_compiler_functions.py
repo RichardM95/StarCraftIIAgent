@@ -5,6 +5,7 @@ import zlib
 from array import array
 import hashlib
 import pickle
+import struct
 from unittest.mock import patch
 
 
@@ -62,8 +63,75 @@ class Block:
         return True
 
 
+class FunctionTrees:
+    """Compact postorder grammar trees, with terminals and production numbers.
+
+    Positive actions are terminal shifts. For a negative action the pinned yyr2
+    table gives the number of child nodes. No symbol or type escapes its unit.
+    """
+    node = struct.Struct('<Hhh')
+
+    def __init__(self, trees):
+        self.previous = trees
+        self.current = {}
+        self.hits = self.reductions = 0
+
+    @staticmethod
+    def verify(actions):
+        # Re-derive every distinct persisted transition from the pinned grammar.
+        from galaxy_script_compiler.compiler import load_tables
+        b = load_tables()['bison']
+        for state, token, action in actions:
+            if state >= len(b['yypact']):
+                raise ValueError('invalid parser state')
+            base = b['yypact'][state]
+            expected = -b['yydefact'][state]
+            if base == b['YYPACT_NINF']:
+                if token != -1:
+                    raise ValueError('unexpected lookahead')
+            else:
+                if token < 0:
+                    raise ValueError('missing lookahead')
+                terminal = b['yytranslate'][token] if token <= 0x160 else 2
+                slot = base + terminal
+                if 0 <= slot <= b['YYLAST'] and b['yycheck'][slot] == terminal:
+                    expected = b['yytable'][slot]
+                    if expected == b['YYTABLE_NINF']:
+                        expected = 0
+            if not action or action != expected:
+                raise ValueError('invalid grammar transition')
+
+    def begin(self, unit):
+        sym = unit.current_func_sym
+        self.key = (sym.defined_file, sym.name, sym.gtype.mangled)
+        self.buffer = buf = unit.lexer.current
+        self.start = buf.pos
+        old = self.previous.get(self.key)
+        if old:
+            length, digest, data = old
+            end = self.start + length
+            if end <= buf.physical_end and hashlib.sha256(buf.text[self.start:end].encode()).digest() == digest:
+                return None, self.node.iter_unpack(data)
+        return [], None
+
+    def finish(self, unit, nodes, replay):
+        buf = self.buffer
+        if buf is not unit.lexer.current or buf.pos > buf.physical_end:
+            return
+        if replay is not None and next(replay, None) is None:
+            old = self.previous[self.key]
+            self.current[self.key] = old
+            self.hits += 1
+            self.reductions += len(old[2]) // self.node.size
+        elif nodes and buf.pos >= self.start:
+            text = buf.text[self.start:buf.pos]
+            data = b''.join(self.node.pack(*node) for node in nodes)
+            self.current[self.key] = len(text), hashlib.sha256(text.encode()).digest(), data
+        self.buffer = None
+
+
 class SemanticProofs:
-    """Replay pure primitive typing decisions within the same function signature.
+    """Reuse positive, shape-dependent typing decisions. Rebind operands on replay.
 
     The parser still resolves names, scopes, declared types, call targets, constants
     and control flow. Never import type objects from a previous compiler instance.
@@ -71,13 +139,39 @@ class SemanticProofs:
     checks = ('check_assign_convert', 'check_bool_cond', 'check_arith_op', 'check_shift_op',
               'check_bitwise_op', 'check_rel_op', 'check_eq_op', 'check_logical_op')
 
-    def __init__(self, previous):
+    def __init__(self, previous, trees):
+        self.syntax = FunctionTrees(trees)
         self.previous = previous
         self.current = {}
         self.reused = set()
-        self.hits = self.misses = 0
+        self.hits = self.misses = self.local_hits = self.composite_hits = 0
+        self.local = {}
+        self.owner = None
+
+    @staticmethod
+    def _shape(t, depth=0):
+        """Represent only fully known types used by pure conversion predicates."""
+        if t.kind == 'prim':
+            return t.kind, t.mangled, t.size
+        if depth >= 12 or t.inner is None or t.kind not in (
+                'const', 'array', 'arrayref', 'func', 'native', 'funcref'):
+            return None
+        if t.kind == 'array' and t.array_len is None:
+            return None
+        inner = SemanticProofs._shape(t.inner, depth + 1)
+        if inner is None:
+            return None
+        params = None
+        if t.kind in ('func', 'native', 'funcref'):
+            if t.params is None:
+                return None
+            params = tuple(SemanticProofs._shape(p, depth + 1) for p in t.params)
+            if None in params:
+                return None
+        return t.kind, t.mangled, t.size, t.array_len, inner, params
 
     def attach(self, unit):
+        unit._function_syntax = self.syntax
         ts = unit.ts
         for name in self.checks:
             original = getattr(ts, name)
@@ -89,20 +183,37 @@ class SemanticProofs:
             if sym is None or sym.gtype is None:
                 return original(*args, **kwargs)
             operands = args[1:] if name == 'check_arith_op' else args
-            shape = []
-            for t in operands:
-                base = t.strip_const()
-                if base.kind != 'prim' or t.kind not in ('prim', 'const'):
-                    return original(*args, **kwargs)
-                shape.append((t.kind, t.mangled, t.size, base.mangled, base.size))
             owner = (sym.defined_file, sym.name, sym.gtype.mangled)
+            if owner != self.owner:
+                self.owner = owner
+                self.prior = self.previous.get(owner, {})
+                self.decisions = self.current.setdefault(owner, {})
             operation = args[0] if name == 'check_arith_op' else kwargs.get('do_while', False)
-            key = (name, operation, *shape)
-            now = self.current.setdefault(owner, {})
-            outcome = self.previous.get(owner, {}).get(key)
+            composite = False
+            shapes = []
+            for t in operands:
+                if t.kind == 'prim':
+                    shapes.append((t.kind, t.mangled, t.size))
+                else:
+                    shape = self._shape(t)
+                    if shape is None:
+                        return original(*args, **kwargs)
+                    composite |= t.strip_const().kind != 'prim'
+                    shapes.append(shape)
+            key = (name, operation, *shapes)
+            now = self.decisions
+            outcome = self.prior.get(key)
             if outcome is not None:
                 self.hits += 1
                 self.reused.add(owner)
+            else:
+                # Only within this compiler unit, share the result of a pure
+                # type predicate across call sites. No lookup or layout reuse.
+                outcome = self.local.get(key)
+                if outcome is not None:
+                    self.local_hits += 1
+            if outcome is not None:
+                self.composite_hits += composite
                 now[key] = outcome
                 if outcome == 'ok':
                     return True, None
@@ -122,15 +233,18 @@ class SemanticProofs:
                     now[key] = 'right'
                 elif result is unit.ts.prim('?'):
                     now[key] = 'bool'
+                if key in now:
+                    self.local[key] = now[key]
             return result, error
         return check
 
 
 class FunctionCompiler:
-    """Only retain one verified translation unit. No cache payload is deserialized."""
+    """Keep a single verified unit. Disk snapshots contain only versioned data."""
     def __init__(self):
         self.blocks = {}
         self.proofs = {}
+        self.trees = {}
 
     def export(self):
         """Versioned data-only snapshot. The host authenticates it with user-bound DPAPI."""
@@ -142,7 +256,9 @@ class FunctionCompiler:
                          block.domains, list(block.reads.items()), block.template,
                          block.return_label, block.context])
         proofs = [(owner, list(values.items())) for owner, values in self.proofs.items()]
-        data = json.dumps([1, rows, proofs], separators=(',', ':')).encode()
+        trees = [[owner, length, digest.hex(), base64.b64encode(nodes).decode()]
+                 for owner, (length, digest, nodes) in self.trees.items()]
+        data = json.dumps([2, rows, proofs, trees], separators=(',', ':')).encode()
         if len(data) <= 96 << 20:
             packed = zlib.compress(data, 1)
             if len(packed) < (12 << 20) - 32:
@@ -159,8 +275,8 @@ class FunctionCompiler:
         raw = decoder.decompress(base64.b64decode(payload, validate=True), 96 << 20)
         if not decoder.eof or decoder.unused_data:
             raise ValueError('invalid function record size')
-        version, rows, proofs = json.loads(raw)
-        if version != 1:
+        version, rows, proofs, syntax = json.loads(raw)
+        if version != 2:
             raise ValueError('unexpected function cache version')
         blocks = {}
         for hexkey, first, last, columns, meta, domains, reads, template, label, context in rows:
@@ -185,12 +301,22 @@ class FunctionCompiler:
         decisions = {tuple(owner): {freeze(k): v for k, v in items} for owner, items in proofs}
         if any(v not in ('ok', 'left', 'right', 'bool') for values in decisions.values() for v in values.values()):
             raise ValueError('invalid semantic result')
-        self.blocks, self.proofs = blocks, decisions
+        trees = {}
+        actions = set()
+        for owner, length, digest, payload in syntax:
+            nodes = base64.b64decode(payload, validate=True)
+            if len(nodes) % FunctionTrees.node.size or not isinstance(length, int) or length < 0:
+                raise ValueError('invalid grammar node range')
+            actions.update(FunctionTrees.node.iter_unpack(nodes))
+            trees[tuple(owner)] = length, bytes.fromhex(digest), nodes
+        if actions:
+            FunctionTrees.verify(actions)
+        self.blocks, self.proofs, self.trees = blocks, decisions, trees
 
     def compile(self, run):
         from galaxy_script_compiler import record_emit
         original = record_emit._Emitter.function
-        semantic = SemanticProofs(self.proofs)
+        semantic = SemanticProofs(self.proofs, self.trees)
         pending = {}
         stats = dict(emitted=0, reused=0)
 
@@ -226,6 +352,10 @@ class FunctionCompiler:
         if report['verified'] and report['compile_verified'] and report['_closure_complete'] and not report['gaps']:
             self.blocks = pending
             self.proofs = semantic.current
+            self.trees = semantic.syntax.current
+        stats['syntax'] = dict(functions=len(semantic.syntax.current), reused=semantic.syntax.hits,
+                               reused_nodes=semantic.syntax.reductions)
         stats['frontend'] = dict(functions=len(semantic.current), reused_functions=len(semantic.reused),
-                                 reused_checks=semantic.hits, evaluated_checks=semantic.misses)
+                                 reused_checks=semantic.hits, evaluated_checks=semantic.misses,
+                                 local_hits=semantic.local_hits, composite_hits=semantic.composite_hits)
         return report, stats

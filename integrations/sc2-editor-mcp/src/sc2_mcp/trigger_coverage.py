@@ -154,28 +154,65 @@ class CoverageGenerator(Generator):
 
 def resident(path, context, session):
     from .trigger_pipeline import controlled_files, target_for
-    if session.snapshot and session.assembly:
+    from .trigger_node_index import disk_key, load, save
+    capability = capability_fingerprint()
+    disk = disk_key(path, capability)
+    nodes = None
+    if (session.snapshot and session.assembly) or disk:
         target = target_for(path, generation_context=context, _inventory_only=True)
-        key = session.identity(target, capability_fingerprint(), fingerprint(target.inputs))
-        if not target.problems and key == session.key:
+        key = session.identity(target, capability, fingerprint(target.inputs))
+        if not target.problems:
             controlled = controlled_files(target, skip_generated=True)
-            if list(controlled[1].items()) == session.snapshot[0]:
-                return analyze(target, True, session=session, _inventory=controlled)
+            if (key == session.key and session.snapshot and session.assembly
+                    and list(controlled[1].items()) == session.snapshot[0]):
+                result = analyze(target, True, session=session, _inventory=controlled)
+                # A memory-only generation can be followed by an explicit
+                # --incremental request without any intervening XML edit.
+                previous = session.fragments
+                if (disk and previous and previous.packed and not previous.published
+                        and result['complete'] and not session.snapshot[3]['resource_inputs']):
+                    import marshal
+                    import zlib
+                    from .trigger_node_index import pack_fragments
+                    previous.portable = pack_fragments(marshal.loads(zlib.decompress(previous.packed)))
+                    save(disk, session)
+                    previous.portable = b''
+                    previous.published = True
+                    session.stats['xml_index'] = 'promoted'
+                return result
+            hit = load(disk, key, controlled[1])
+            if hit and hit[0] == 'exact':
+                details, assembly, session.functions = hit[1]
+                # Only supply assembly on the exact inventory path. Verify all
+                # physical inputs again and run the normal compiler checks.
+                session.key, session.assembly = key, assembly
+                session.fragments = None
+                session.snapshot = (list(controlled[1].items()), None, None,
+                                    {'resource_inputs': {}}, details)
+                result = analyze(target, True, session=session, _inventory=controlled)
+                session.stats['xml_index'] = 'restored'
+                return result
+            if hit:
+                nodes = hit[1]
     target = target_for(path, generation_context=context)
-    result = analyze(target, True, session=session)
+    result = analyze(target, True, session=session, _nodes=nodes, _compact_xml=True, _persist=bool(disk))
     if session.fragments and result['complete'] and session.stats.get('gui_generation') == 'fresh':
-        if session.fragments.docs and all(hasattr(d, 'root') for d in session.fragments.docs.values()):
-            session.fragments.release_xml()
-            # ET strings shared with the emitted evidence keep whole Python
-            # allocator arenas live. Detach just this in-process value graph.
-            import marshal
-            session.snapshot, session.assembly, result = marshal.loads(
-                marshal.dumps((session.snapshot, session.assembly, result)))
+        if disk:
+            save(disk, session)
+            session.stats['disk_fragments'] = session.fragments.disk_reuse
+            session.fragments.portable = b''
+            session.fragments.published = True
+            session.stats['xml_index'] = 'nodes' if nodes else 'built'
+        # Detach references to large parser string arenas. Only our own
+        # in-process bytes are used, never any disk or client payload.
+        import marshal
+        session.snapshot, session.assembly, result = marshal.loads(
+            marshal.dumps((session.snapshot, session.assembly, result)))
     session.documents = {}
     return result
 
 
-def analyze(target, check_static=False, *, session=None, _inventory=None):
+def analyze(target, check_static=False, *, session=None, _inventory=None, _nodes=None, _compact_xml=False, _persist=False):
     from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated, compiler_libraries
     from sc2_triggers import check
 
@@ -209,7 +246,7 @@ def analyze(target, check_static=False, *, session=None, _inventory=None):
         from .trigger_pipeline import controlled_files
         from .trigger_fragments import Fragments
         controlled = controlled_files(target, skip_generated=True)
-        fragments = Fragments(target, controlled[1], report['capability_fingerprint'], session.fragments)
+        fragments = Fragments(target, controlled[1], report['capability_fingerprint'], session.fragments, _nodes)
     if previous:
         target.refresh()
         validation = {'errors': target.problems}
@@ -285,12 +322,26 @@ def analyze(target, check_static=False, *, session=None, _inventory=None):
                 evidence = assemble_generated(target, source, files, headers, initializers)
                 assembled = {k: files[k] for k in ('agentgenerated.galaxy', 'agent_native_supplement.galaxy')
                              if k in files}
-            if key:
-                session.stats['functions'] = session.functions.update(files)
-            checked = check_files(files, 'agentgenerated.galaxy', source['source_map'],
-                                  declarations=['agent_native_supplement.galaxy'] if evidence else [],
-                                  context=(report['context_fingerprint'], report['generation_context'],
-                                           compiler_libraries(target.path, sources, target.graph)))
+
+            def compile_source():
+                return check_files(files, 'agentgenerated.galaxy', source['source_map'],
+                                   declarations=['agent_native_supplement.galaxy'] if evidence else [],
+                                   context=(report['context_fingerprint'], report['generation_context'],
+                                            compiler_libraries(target.path, sources, target.graph)))
+
+            if key and _compact_xml and session.stats['gui_generation'] == 'fresh' and not generated['resource_inputs']:
+                # The isolated compiler consumes assembled strings. Build the
+                # independent declaration index while its child process runs.
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(compile_source)
+                    session.stats['functions'] = session.functions.update(files)
+                    generator.fragments.release_xml(persist=_persist)
+                    checked = pending.result()
+            else:
+                if key:
+                    session.stats['functions'] = session.functions.update(files)
+                checked = compile_source()
             report['validation']['static'] = checked['status']
             report['validation']['galaxy'] = checked['validation']
             report['diagnostics'].extend({'category': 'project_source_error', 'error': d}

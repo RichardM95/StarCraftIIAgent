@@ -1,4 +1,5 @@
 """
+Modified by StarCraftIIAgent: optional function syntax tree recording and replay.
 Standalone StarCraft II Galaxy Script compiler front-end:
 - LALR(1) parser state machine driven by tables.json
 - Contextual error diagnostics (all 105 compile-time error codes)
@@ -678,6 +679,8 @@ class _Compilation:
         last_tok_text = ""
         shifted: Token | None = None
         undeclared_call = False
+        syntax = getattr(self, "_function_syntax", None)
+        capture_tree = replay = None
 
         while True:
             state_stack.append(state)
@@ -687,7 +690,11 @@ class _Compilation:
 
             yyn = yypact[state]
             if yyn == YYPACT_NINF:
-                yyn = yydefact[state]
+                if replay is not None:
+                    step = next(replay, None)
+                    if step is None or step[0] != state or step[1] != -1:
+                        replay = capture_tree = None
+                yyn = -step[2] if replay is not None else yydefact[state]
                 if yyn == 0:
                     goto_error = True
                 else:
@@ -720,38 +727,44 @@ class _Compilation:
                         yychar = TOK_USER_FUNC
                         yylval = Symbol(name=tok.text, kind=TOK_USER_FUNC, gtype=self.ts.any_func, is_external=True)
 
-                if yychar <= 0:
-                    yytoken = 0
-                    yychar = 0
-                else:
-                    yytoken = yytranslate[yychar] if yychar <= 0x160 else 2
-
-                idx = yyn + yytoken
-                if 0 <= idx <= YYLAST and yycheck[idx] == yytoken:
-                    action = yytable[idx]
-                    if action > 0:
-                        if action == YYFINAL:
-                            break
-                        if errstatus > 0:
-                            errstatus -= 1
-                        state = action
-                        if yychar != 0:
-                            yychar = -2
-                        val_stack.append(yylval)
-                        shifted = tok
-                        continue
-                    elif action == 0 or action == YYTABLE_NINF:
-                        goto_error = True
+                # A cached tree describes the grammar only. The live lexer
+                # reclassifies every identifier and the normal semantic actions
+                # below bind symbols, constants and locations on every pass.
+                action = None
+                if replay is not None:
+                    step = next(replay, None)
+                    if step is not None and step[0] == state and step[1] == yychar:
+                        action = step[2]
                     else:
-                        goto_error = False
-                        reduce_rule = -action
-                else:
-                    yyn = yydefact[state]
-                    if yyn == 0:
-                        goto_error = True
+                        replay = capture_tree = None
+                if action is None:
+                    if yychar <= 0:
+                        yytoken = 0
+                        yychar = 0
                     else:
-                        goto_error = False
-                        reduce_rule = yyn
+                        yytoken = yytranslate[yychar] if yychar <= 0x160 else 2
+                    idx = yyn + yytoken
+                    if 0 <= idx <= YYLAST and yycheck[idx] == yytoken:
+                        action = yytable[idx]
+                        if action == YYTABLE_NINF:
+                            action = 0
+                    else:
+                        action = -yydefact[state]
+                    if capture_tree is not None:
+                        capture_tree.append((state, yychar, action))
+                if action > 0:
+                    if action == YYFINAL:
+                        break
+                    if errstatus > 0:
+                        errstatus -= 1
+                    state = action
+                    if yychar != 0:
+                        yychar = -2
+                    val_stack.append(yylval)
+                    shifted = tok
+                    continue
+                goto_error = action == 0
+                reduce_rule = -action
 
             if not goto_error:
                 # Execute reduction for rule `reduce_rule`
@@ -759,6 +772,14 @@ class _Compilation:
                 case_id = reduce_rule - 2
                 # Run exact semantic action
                 sem_val, force_err = self._reduce(case_id, n_rhs, val_stack)
+                if syntax is not None:
+                    if capture_tree is not None and yypact[state] == YYPACT_NINF:
+                        capture_tree.append((state, -1, -reduce_rule))
+                    if case_id == 102 and self.current_func_sym is not None:
+                        capture_tree, replay = syntax.begin(self)
+                    elif case_id == 104:
+                        syntax.finish(self, capture_tree, replay)
+                        capture_tree = replay = None
                 if (self._track_inline and (case_id == 185 or 217 <= case_id <= 248)
                         and isinstance(sem_val, ExprNode)):
                     self._references.track_reads(case_id, val_stack, sem_val)
