@@ -10,7 +10,7 @@ from .errors import SC2Error
 from .storage import safe_path, digest, write_json, guard_absolute_path
 from .trigger_writer import plan_write, validate_editor_library_layout
 from .trigger_codegen import Generator
-from .galaxy_frontend import check_files
+from .galaxy_validation import check_files
 from .generation_context import resolve_context, fingerprint as context_fingerprint, capability_fingerprint
 
 
@@ -75,9 +75,17 @@ def write(service,project_id,operations,expected_sha256=None,locale='zhCN',mods_
 
 
 def controlled_files(target, skip_generated=False):
-    """SC2 virtual script namespace, target overrides dependencies in declared order."""
+    """Resolve each virtual script once, from highest component priority to lowest."""
     files={}; sources={}
-    components=[target.path]+[Path(n['path']) for n in target.graph['nodes'].values() if Path(n['path'])!=target.path]
+    # nodes is discovery order, not precedence. Core loads first, the map
+    # last. Keep original paths for case-sensitive and archive readers.
+    loading = target.graph.get('loading_order', {})
+    order = loading.get('components', []) if isinstance(loading, dict) else loading
+    priority = {str(p).casefold(): i for i, p in enumerate(order)}
+    dependencies = [Path(node['path']) for node in target.graph['nodes'].values()
+                    if str(node['path']).casefold() != str(target.path).casefold()]
+    dependencies.sort(key=lambda p: priority.get(str(p).casefold(), -1), reverse=True)
+    components = [target.path, *dependencies]
     from sc2_components import component_path
     for component in components:
         component=component_path(component)
@@ -388,7 +396,23 @@ def check_build(service,project_id,build_id,*,graph_symbols=False):
         return _check_manifest(service, project_id, record, root, p,graph_symbols=graph_symbols)
 
 
-def _check_manifest(service, project_id, record, root, p,*,graph_symbols=False):
+def compiler_libraries(root, sources, graph=None):
+    """Keep local scripts in the hashed input set, outside the Blizzard catalog."""
+    local_data = {Path(node['path']) / 'Base.SC2Data'
+                  for node in (graph or {}).get('nodes', {}).values()
+                  if node.get('origin') == 'local' and Path(node['path']).suffix.lower() == '.sc2mod'}
+
+    def local(key, path):
+        if re.fullmatch(r'lib[0-9a-f]{8}(?:_h)?\.galaxy', key):
+            return path.parent in local_data and path.name.lower() == key
+        return (root.suffix.lower() == '.sc2map' and path == root / key
+                and (key == 'mapscript.galaxy' or key.startswith('scripts/')
+                     or re.fullmatch(r'ai[0-9a-f]{8}\.galaxy', key)))
+
+    return {k: v for k, v in sources.items() if not local(k, Path(v['path']))}
+
+
+def _check_manifest(service, project_id, record, root, p,*,graph_symbols=False,recover=False):
     manifest=json.loads(p.read_text('utf-8'))
     if manifest['root']!=str(root) or manifest.get('project_id')!=project_id or not manifest['complete']:raise SC2Error('galaxy_build_invalid','incomplete or foreign build')
     if not all(manifest.get(k) for k in ('generation_context','context_fingerprint','capability_fingerprint')):
@@ -411,8 +435,11 @@ def _check_manifest(service, project_id, record, root, p,*,graph_symbols=False):
     _,sources=controlled_files(current,skip_generated=manifest.get('script_collection')=='gui_inputs')
     if current.problems or current.inputs!=manifest['inputs'] or sources!=manifest['scripts']:
         raise SC2Error('galaxy_build_stale','dependency or script inventory changed')
+    libraries = compiler_libraries(root, sources, current.graph)
     result=check_files(manifest['files'],manifest['entry'],manifest['source_map'],
-                       declarations=manifest.get('compile_only_files',()),symbols=graph_symbols)
+                       declarations=manifest.get('compile_only_files',()),symbols=graph_symbols,recover=recover,
+                       context=(current.context_fingerprint,current.generation_context,libraries)
+                       if manifest.get('generation_scope')=='active_dependency_closure' else None)
     result.update(generation_context=current.generation_context,context_fingerprint=current.context_fingerprint,
                   capability_fingerprint=manifest['capability_fingerprint'])
     current.refresh()
@@ -439,7 +466,14 @@ def check_source(service,project_id,entry,mods_dir=None):
     files,sources=controlled_files(target)
     virtual=path.relative_to(root).as_posix().lower()
     if virtual.startswith('base.sc2data/'):virtual=virtual[len('base.sc2data/'):]
-    result=check_files(files,virtual)
+    context = None
+    if virtual not in sources or Path(sources[virtual]['path']) != path:
+        raise SC2Error('galaxy_entry_shadowed','resolved script differs from requested entry',entry=entry)
+    if ((root.suffix.lower() == '.sc2map' and virtual == 'mapscript.galaxy')
+            or (root.suffix.lower() == '.sc2mod' and path.parent == root / 'Base.SC2Data'
+                and re.fullmatch(r'lib[0-9a-f]{8}\.galaxy', virtual))):
+        context = (target.context_fingerprint, target.generation_context, compiler_libraries(root,sources,target.graph))
+    result=check_files(files,virtual,context=context)
     target.refresh()
     _,after=controlled_files(target)
     if target.problems or sources!=after:raise SC2Error('galaxy_build_stale','input changed during check')

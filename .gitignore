@@ -109,7 +109,6 @@ pip-unpack-*/
 
 # Node dependencies at any depth; keep manifests and lockfiles tracked
 node_modules/
-integrations/galaxy-frontend/dist/
 
 # Keep diagnostic scripts under .runtime/, not beside reusable source.
 # Do not ignore source, test fixtures, manifests or lockfiles by extension.

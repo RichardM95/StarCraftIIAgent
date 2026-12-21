@@ -13,6 +13,8 @@ For every implementation, repair or conversion use [GUI-first conversion and aud
 
 ## Daily workflow
 
+Read [Galaxy validation](../../wiki/guides/trigger-pipeline.md) on the current build. Use GUI locations from compiler diagnostics to inspect editable nodes. Preserve the distinction between compile-only prototypes and the packaged entry.
+
 For duplicate Element IDs, preview `python tools/sc2.py trigger-ids PATH --id HEX`. Select `--library` for cross-library matches. Only export to a fresh standalone candidate with `--apply --output FILE`. Check the whole candidate with `check --rule trigger.ids --target FILE`, then validate the independent Components copy. Same-type ambiguity needs evidence about the intended owner.
 
 The explicit map or mod is the target. Follow the project entry's task routing, then open that target through the shared CLI/MCP. Query-only work uses a read-only project. Choose its actual configured editing source for authorized changes.

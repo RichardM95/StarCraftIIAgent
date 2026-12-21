@@ -9,7 +9,7 @@ import sqlite3
 from .agent_bridge import WORKSPACE, runtime_location
 from .assets import _files
 from .errors import SC2Error
-from .galaxy_frontend import check_files
+from .galaxy_validation import check_files
 from .graph_store import connect, meta, publish
 
 
@@ -106,19 +106,19 @@ def query_symbols(service, project_id, root, ctx, query, trace, limit, offset, d
         key = hashlib.sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
         sources = {}
     else:
-        bridge = WORKSPACE/'integrations/galaxy-frontend/dist/bridge.mjs'
-        bridge_hash = hashlib.sha256(bridge.read_bytes()).hexdigest()
+        from .generation_context import capability_fingerprint
+        compiler_hash = capability_fingerprint()
         # Only a full source context covers every Galaxy input. Lightweight
         # callers without inventories must still collect and hash their files.
         inventories = ctx.get('inventories', {})
         if str(root) in inventories and all(p in inventories for p in ctx['roots']
                                            if not p.lower().endswith('.sc2data')):
-            binding = [2,ctx['source_context_id'],bridge_hash]
+            binding = [2,ctx['source_context_id'],compiler_hash]
         if binding and info.get('binding') == binding:
             key = info['key']
         else:
             files,sources,entry = collect(root,ctx)
-            signature = [2,ctx['source_context_id'],sources,files,bridge_hash]
+            signature = [2,ctx['source_context_id'],sources,files,compiler_hash]
             key = hashlib.sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
     if info.get('key')!=key:
         if not build_id:
@@ -131,7 +131,7 @@ def query_symbols(service, project_id, root, ctx, query, trace, limit, offset, d
                     files[declarations[0]]=supplement
             result = check_files(files,entry,declarations=declarations,symbols=True,symbol_rows=True)
         if 'symbols' not in result and (build_id or 'symbolRowsV1' not in result):
-            raise SC2Error('graph_frontend_old','Rebuild Galaxy frontend')
+            raise SC2Error('graph_frontend_old','Compiler did not provide symbol evidence')
         info = dict(key=key,binding=binding,diagnostics=result['diagnostics'][:10],status=result['status'],
                     files=result['files'],frontend=result['frontend'])
         with (symbol_writer(path, info) if unified else publish(path,info,None)) as db:

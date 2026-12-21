@@ -135,7 +135,7 @@ class CoverageGenerator(Generator):
 
 
 def analyze(target, check_static=False):
-    from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated
+    from .trigger_pipeline import generation_context, verify_generation_inputs, assemble_generated, compiler_libraries
     from sc2_triggers import check
 
     report = {'schema': 2, 'scope': 'active_dependency_closure',
@@ -182,12 +182,15 @@ def analyze(target, check_static=False):
                                         for e in d.elements.values() for child in e)))
     report['diagnostics'] = [{'category': g['diagnosis_category'], 'error': g['error']} for g in generator.gaps]
     if check_static and report['complete']:
-        from .galaxy_frontend import check_files
+        from .galaxy_validation import check_files
         try:
             evidence = assemble_generated(target, generated, files, headers, initializers)
             checked = check_files(files, 'agentgenerated.galaxy', generated['source_map'],
-                                  declarations=['agent_native_supplement.galaxy'] if evidence else [])
+                                  declarations=['agent_native_supplement.galaxy'] if evidence else [],
+                                  context=(report['context_fingerprint'], report['generation_context'],
+                                           compiler_libraries(target.path, sources, target.graph)))
             report['validation']['static'] = checked['status']
+            report['validation']['galaxy'] = checked['validation']
             report['diagnostics'].extend({'category': 'project_source_error', 'error': d}
                                          for d in checked['diagnostics'] if d['severity'] == 'error')
             report['complete'] = checked['status'] == 'static validation passed'

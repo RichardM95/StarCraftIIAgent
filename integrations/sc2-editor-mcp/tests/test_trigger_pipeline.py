@@ -214,6 +214,65 @@ const int c_messageAreaChat = 0;
     return root,mods
 
 
+@pytest.mark.parametrize("indent", [0, 12])
+def test_editor_98370_multiline_action_margin(tmp_path, indent):
+    root,mods=gui_target(tmp_path)
+    xml=root/'Triggers'
+    block='\n' + ' '*indent + 'if (true) { return true; }\n        '
+    xml.write_text(xml.read_text().replace('// test', block))
+    generator=Generator(target_for(root,str(mods)))
+    if indent:
+        assert 'if (true)' in generator.generate()['source']
+    else:
+        with pytest.raises(SC2Error, match='12 spaces'):
+            generator.generate()
+
+
+def test_trigger_action_location_after_guard_and_header(tmp_path):
+    root,mods=gui_target(tmp_path)
+    gui = root/'Triggers'
+    gui.write_text(gui.read_text().replace('// test','return true;').replace(
+        '</Element>\n    <Element Type="FunctionCall" Id="10000003">',
+        '<Action Type="FunctionCall" Id="10000004"/></Element>\n    <Element Type="FunctionCall" Id="10000003">'
+    ).replace('</TriggerData>', '''<Element Type="FunctionCall" Id="10000004">
+        <FunctionDef Type="FunctionDef" Library="Ntve" Id="00000123"/>
+        <ScriptCode>return false;</ScriptCode></Element></TriggerData>'''))
+    build = Generator(target_for(root,str(mods))).generate()
+    lines = build['source'].splitlines()
+    callback = next(m for m in build['source_map'] if 'actions' in m)
+    actions = callback['actions']
+    assert [a['node'][-1] for a in actions] == ['10000003', '10000004']
+    line = callback['start'] + callback['action_offset'] + actions[1]['start']
+    assert lines[line-1].strip() == 'return false;'
+
+
+def test_editor_98370_ai_without_start_action(tmp_path):
+    root,mods=gui_target(tmp_path)
+    (root/'CustomAI').write_text('<AIData><Definition Id="4BEFB21E"/></AIData>')
+    def generate():
+        return Generator(target_for(root,str(mods))).generate()['source']
+    assert 'ai4BEFB21E' not in generate()
+    (root/'ComponentList.SC2Components').write_text(
+        '<Components><DataComponent Type="info">DocumentInfo</DataComponent>'
+        '<DataComponent Type="trig">Triggers</DataComponent>'
+        '<DataComponent Type="aiai">CustomAI</DataComponent></Components>')
+    with pytest.raises(SC2Error, match='Missing CustomAI'):
+        generate()
+    (root/'ai4BEFB21E.galaxy').write_text('// AI')
+    gui = root/'Triggers'
+    gui.write_text(gui.read_text().replace('<TriggerData>', '''<TriggerData>
+        <Library Id="A431EF10"><Root><Item Type="Trigger" Library="A431EF10" Id="20000001"/></Root>
+        <Element Type="Trigger" Id="20000001"><Identifier>BeforeAI</Identifier></Element></Library>'''))
+    source=generate()
+    assert source.count('include "ai4BEFB21E"') == 1
+    assert 'string[17] cai_playerAI;' in source
+    init = source.split('void InitMap() {')[1]
+    assert init.count('InitCustomAI();') == 1
+    assert init.index('libA431EF10_gt_BeforeAI =') < init.index('InitCustomAI();') < init.index('gt_Start =')
+    assert 'return ai4BEFB21E_wave_isEnabled(w, p);' in source
+    assert 'ai4BEFB21E_wave_run(w, p, target, wait);' in source
+
+
 def test_generate_real_dependency_check(tmp_path):
     root,mods=gui_target(tmp_path)
     result=Generator(target_for(root,str(mods))).generate()
@@ -487,6 +546,27 @@ void UnusedOfficialWrapper(unit u, string key, text tooltip) { UnitSetInfoButton
     assert not any('agent_native_supplement' in f['path'] for f in result['verified_archive']['files'])
     assert result['compile_only_files']==['agent_native_supplement.galaxy']
     assert not result['packaged_runtime_passed']
+    # Recheck the same manifest with one promoted rule and no available
+    # estimator. Only an isolated, explicitly partial artifact is permitted.
+    from sc2_mcp import galaxy_validation as validation
+    with monkeypatch.context() as policy:
+        policy.setattr(validation, 'enforced_for', lambda document: {'capacity'})
+        analyze = validation.compiler.analyze
+        def unavailable(runtime, request, *, recover):
+            assert recover
+            report = analyze(runtime, request, recover=recover)
+            report['stages']['bytecode_size'] = 'partial'
+            report['compile_verified'] = False
+            return report
+        policy.setattr(validation.compiler, 'analyze', unavailable)
+        partial = package.package_build(Service(),'test',generated['build_id'])
+        assert partial['status'] == validation.RESTRICTED
+        assert partial['validation']['missing'] == ['capacity']
+        assert partial['archive'] != result['archive']
+        saved = Path(partial['archive']).parent / 'runtime-package.json'
+        assert json.loads(saved.read_text('utf-8'))['validation']['restricted']
+    assert package.package_build(Service(),'test',generated['build_id'])['status'] == validation.PASSED
+    assert json.loads(saved.read_text('utf-8'))['validation']['restricted']
     (root/'DocumentHeader').write_bytes(make_header(['file:Mods/Stale.SC2Mod']))
     with pytest.raises(SC2Error,match='DocumentHeader'):
         package.package_build(Service(),'test',generated['build_id'])
@@ -586,7 +666,8 @@ def test_player_strings_and_unavailable_frontend(tmp_path,monkeypatch):
     with pytest.raises(SC2Error, match='different table'):
         plan_write(root,[{'type':'Category','id':'AA000001',
                           'strings':{'Button/Hotkey/ActivateStasisWard':'T'}}])
-    monkeypatch.setenv('SC2_GALAXY_NODE',str(tmp_path/'missing-node'))
+    from sc2_mcp import galaxy_validation
+    monkeypatch.setattr(galaxy_validation, 'workspace', tmp_path)
     with pytest.raises(SC2Error) as caught:check_files({'a.galaxy':'void F() {}'},'a.galaxy')
     assert caught.value.code=='galaxy_frontend_unavailable'
 

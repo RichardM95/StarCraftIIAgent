@@ -17,13 +17,11 @@ from sc2_casc import BUNDLED_DLL, BUNDLED_SHA256, pe_bits
 from sc2_mpq import DLL, DLL_SHA256
 
 MCP = ROOT / "integrations/sc2-editor-mcp"
-GALAXY = ROOT / "integrations/galaxy-frontend"
 VENV = MCP / ".venv"
 PYTHON = VENV / "Scripts/python.exe"
 SITE = VENV / "Lib/site-packages"
 LOCK = MCP / "requirements.agent.lock"
 STATE = ROOT / ".runtime"
-NODE_CONFIG = STATE / "galaxy-frontend.json"
 
 
 def run(argv, *, cwd=ROOT, timeout=60, data=None, env=None):
@@ -210,93 +208,67 @@ def ensure_python(args):
     return install_python(args)
 
 
-def node_path(explicit=None):
-    value = explicit or os.environ.get("SC2_GALAXY_NODE")
-    if not value:
-        value = shutil.which("node")
-        if not value and NODE_CONFIG.is_file():
-            try:
-                value = json.loads(NODE_CONFIG.read_text("utf8")).get("node")
-            except (AttributeError, ValueError):
-                value = None
-        if not value or value == "node" and not shutil.which("node"):
-            fallback = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe"
-            if fallback.is_file():
-                value = str(fallback)
-    if not value:
-        raise ValueError("Node.js 22+ required. Set SC2_GALAXY_NODE or pass --node.")
-    if value == "node":
-        value = shutil.which("node") or value
-    path = Path(value)
-    if not path.is_absolute():
-        path = ROOT / path
-    version = run([str(path), "--version"])
-    if int(version.lstrip("v").split(".")[0]) < 22:
-        raise ValueError("Node.js 22+ required")
-    return path.resolve(), version
-
-
-def frontend_stamp():
-    digest = hashlib.sha256()
-    for path in [GALAXY / name for name in ("package.json", "pnpm-lock.yaml", "bridge.ts")] + sorted(
-            (GALAXY / "upstream").rglob("*.ts")):
-        digest.update(path.relative_to(GALAXY).as_posix().encode())
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return {"inputs": digest.hexdigest(),
-            "bridge": hashlib.sha256((GALAXY / "dist/bridge.mjs").read_bytes()).hexdigest()}
-
-
-def check_frontend(node, version):
-    # pnpm uses directory links. A copied one may still resolve in the old checkout.
-    for package in ("vscode-languageserver", "vscode-uri"):
-        target = (GALAXY / "node_modules" / package).resolve(strict=True)
-        if not target.is_relative_to(GALAXY):
-            raise ValueError("Galaxy dependency points outside this checkout: " + package)
-    sample = {"files": {"Test.galaxy": "void CheckEnvironment() {}"}, "entry": "Test.galaxy"}
-    result = json.loads(run([str(node), str(GALAXY / "dist/bridge.mjs")], data=json.dumps(sample)))
-    if not result.get("complete") or result.get("diagnostics"):
-        raise ValueError("Galaxy compile probe failed")
-    # A PATH installation survives relocation without recording a machine path.
-    if shutil.which("node") and Path(shutil.which("node")).resolve() == node:
-        value = "node"
-    else:
-        value = node.relative_to(ROOT).as_posix() if node.is_relative_to(ROOT) else str(node)
-    return dict(node=value, version=version, **frontend_stamp())
-
-
 def frontend(args):
-    node, version = node_path(args.node)
+    """Validate the same Python compiler used by CLI, MCP and symbol indexing."""
+    sys.path.insert(0, str(MCP / "src"))
     try:
-        saved = json.loads(NODE_CONFIG.read_text("utf8"))
-        if not isinstance(saved, dict):
-            saved = {}
-    except (OSError, ValueError):
-        saved = {}
+        from sc2_mcp import galaxy_compiler_adapter as compiler
+    finally:
+        sys.path.pop(0)
+    core = local(STATE / compiler.NAME)
+    archive = local(core.with_suffix(".zip"))
+
+    detail = dict(compiler="GalaxyScriptCompiler", revision=compiler.REVISION,
+                  archive=archive.relative_to(ROOT).as_posix())
+
     try:
-        # Check the artifact before executing its JavaScript.
-        if any(value != saved.get(key) for key, value in frontend_stamp().items()):
-            raise ValueError("Galaxy build needs verification against the current sources and lock")
-        result = check_frontend(node, version)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        compiler.verify_archive(archive)
+        archive_ok = True
+    except (FileNotFoundError, ValueError) as exc:
+        if not args.repair or not (args.compiler_archive or os.getenv("SC2_AGENT_COMPILER_ARCHIVE")):
+            raise ValueError(f"{exc}. Supply the pinned ZIP with env --repair --compiler-archive <ZIP> "
+                             "or SC2_AGENT_COMPILER_ARCHIVE.") from exc
+        archive_ok = False
+
+    source = archive
+    supplied = args.compiler_archive or (not archive_ok and os.getenv("SC2_AGENT_COMPILER_ARCHIVE"))
+    if args.repair and supplied:
+        source = Path(supplied)
+        if not source.is_absolute():
+            source = ROOT / source
+        if source != archive:
+            compiler.verify_archive(source)
+    try:
+        compiler.verify(core)
+        core_ok = True
+    except ValueError:
         if not args.repair:
             raise
-        pnpm = args.pnpm or shutil.which("pnpm")
-        if not pnpm:
-            raise ValueError("pnpm required for rebuilding Galaxy")
-        def build():
-            env = dict(os.environ, PATH=str(node.parent) + os.pathsep + os.environ.get("PATH", ""))
-            command = [pnpm, "install", "--frozen-lockfile", "--ignore-scripts"]
-            if args.offline:
-                command.append("--offline")
-            run(command, cwd=GALAXY, env=env, timeout=600)
-            run([pnpm, "run", "build"], cwd=GALAXY, env=env, timeout=180)
-            return check_frontend(node, version)
-        result = replace_generated([GALAXY / "node_modules", GALAXY / "dist"], build)
-    if saved != result:
-        if not args.repair:
-            raise ValueError("Galaxy runtime location needs refresh")
-        atomic(NODE_CONFIG, json.dumps(result, indent=2).encode())
-    return result
+        core_ok = False
+    if archive_ok and core_ok:
+        return detail
+
+    STATE.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=STATE) as folder:
+        paths = []
+        if not archive_ok:
+            staged = Path(folder) / archive.name
+            shutil.copyfile(source, staged)
+            compiler.verify_archive(staged)
+            source = staged
+            paths.append(archive)
+        if not core_ok:
+            compiler.unpack(source, Path(folder) / core.name)
+            paths.append(core)
+
+        def install():
+            for path in paths:
+                (Path(folder) / path.name).rename(path)
+            compiler.verify_archive(archive)
+            compiler.verify(core)
+            return detail
+
+        return replace_generated(paths, install)
 
 
 def native(path, expected, repair):
@@ -354,12 +326,12 @@ def options():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--repair", action="store_true", help="Restore workspace-local generated dependencies")
     cli.add_argument("--offline", action="store_true", default=os.getenv("SC2_AGENT_OFFLINE") == "1")
+    cli.add_argument("--compiler-archive",
+                     help="Pinned local GalaxyScriptCompiler ZIP for repair (workspace-relative or absolute)")
     cli.add_argument("--wheelhouse", default=os.getenv("SC2_AGENT_WHEELHOUSE"))
     cli.add_argument("--python", default=os.getenv("SC2_AGENT_PYTHON"))
     cli.add_argument("--target", help="Verify or restore the official snapshot for this Components directory")
     cli.add_argument("--mods-dir", help="Installed SC2 Mods root for --target")
-    cli.add_argument("--node")
-    cli.add_argument("--pnpm")
     cli.add_argument("--index-url")
     cli.add_argument("--ui-language", choices=["zh-CN", "en"], default="zh-CN")
     cli.add_argument("--json", action="store_true")
