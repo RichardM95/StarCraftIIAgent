@@ -109,6 +109,50 @@ def sources(store, project):
                         yield path
 
 
+def historical_sources(store, project, rows):
+    """Bind evidence by kind and key. A live task can share its ID with a ZIP."""
+    from sc2_paths import project_data_dir
+    path = registry(store, project).with_suffix('.history.json')
+    history = rs.read(path)
+    if history is None and not path.exists():
+        return {}
+    if (not isinstance(history, dict) or history.get('version') != 1
+            or history.get('project') != Path(project).name
+            or not isinstance(history.get('entries'), dict)):
+        raise ValueError('invalid_pin_history')
+    workspace = store.base.parent
+    roots = {'workspace': workspace,
+             'project': project_data_dir(workspace, primary=Path(project))}
+    files = {}
+    for row in rows:
+        key = row['kind'] + ':' + row['key']
+        if key not in history['entries']:
+            continue
+        entry = history['entries'][key]
+        if (not isinstance(entry, dict) or entry.get('id') != row['id']
+                or entry.get('name') != Path(row['path']).name
+                or not isinstance(entry.get('sources'), list)):
+            raise ValueError('pin_history_mismatch')
+        row['history'] = entry
+        for ref in entry['sources']:
+            if not isinstance(ref, str):
+                raise ValueError('invalid_pin_reference')
+            scope, _, name = ref.partition(':')
+            root = roots.get(scope)
+            relative = Path(name)
+            if (not root or relative.anchor or '..' in relative.parts or ':' in name
+                    or relative.suffix.lower() not in SCRIPTS | {'.md', '.json'}):
+                raise ValueError('invalid_pin_reference')
+            source = guard(root / relative)
+            try:
+                source.stat()
+            except FileNotFoundError:
+                row['blockers'].append('missing_reference_source')
+            else:
+                files.setdefault(source, set()).add(key)
+    return files
+
+
 def scan(store, project, rows):
     if not rows:
         return
@@ -120,13 +164,17 @@ def scan(store, project, rows):
             if row['kind'] == 'historical':
                 tokens.add(Path(row['archive']).name)
         needles.append([s.lower().replace('\\', '/') for s in tokens if len(s) >= 8])
-    for path in sources(store, project):
+    extra = historical_sources(store, project, rows)
+    common = set(sources(store, project))
+    for path in sorted(common.union(extra)):
         if path.stat().st_size > 4 * 1024**2:
             raise ValueError('reference_too_large: ' + str(path))
         raw = path.read_bytes()
         encoding = 'utf16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
         text = raw.decode(encoding).lower().replace('\\\\', '/').replace('\\', '/')
         for row, terms in zip(rows, needles):
+            if path not in common and row['kind'] + ':' + row['key'] not in extra[path]:
+                continue
             if any(term in text for term in terms):
                 row['references'].append(str(path))
 
@@ -150,6 +198,8 @@ def evidence(item, entry, archive=None):
 def ensure_unused(store, project, item, archive=None):
     row = evidence(item, {}, archive)
     scan(store, project, [row])
+    if row['blockers']:
+        raise ValueError('unresolved_pin_history')
     if row['references']:
         raise ValueError('pin_referenced')
 

@@ -148,6 +148,48 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(row['reason'], 'legacy evidence')
         self.assertIn('original_present', row['blockers'])
 
+    def test_pin_history_rechecks_nested_reference_without_faking_activity(self):
+        item = self.start()
+        token = item['id']
+        self.store.pin(token, True)
+        path = pins.registry(self.store, self.source).with_suffix('.history.json')
+        source = self.base / 'other' / 'scripts' / 'run.py'
+        source.parent.mkdir(parents=True)
+        second = self.start()
+        self.store.pin(second['id'], True)
+        source.write_text(token + ' ' + second['id'], encoding='utf8')
+        entry = dict(id=token, name=Path(item['path']).name, sources=['workspace:.runtime/other/scripts/run.py'])
+        doc = dict(version=1, project=self.source.name, entries={'task:' + token: entry})
+        rs.write(path, doc)
+        records = self.store.records()
+        reviewed = {r['key']: r for r in pins.review_locked(self.store, self.source, records)['rows']}
+        self.assertEqual(reviewed[second['id']]['references'], [])
+        row = reviewed[token]
+        self.assertEqual(row['references'], [str(source)])
+        self.assertEqual(row['history'], entry)
+        self.assertEqual(row['last_use']['at'], records[token]['heartbeat'])
+        self.assertEqual(records, self.store.records())
+        with self.assertRaisesRegex(ValueError, 'pin_referenced'):
+            self.store.pin(token, False)
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, 'unresolved_pin_history'):
+            self.store.pin(token, False)
+        source.write_text('retired', encoding='utf8')
+        self.store.pin(token, False)
+
+    def test_pin_history_rejects_wrong_identity_and_unsafe_paths(self):
+        item = self.start()
+        token = item['id']
+        self.store.pin(token, True)
+        path = pins.registry(self.store, self.source).with_suffix('.history.json')
+        for name, ref in [('wrong', 'workspace:test.py'), (Path(item['path']).name, 'workspace:../test.py')]:
+            entry = dict(id=token, name=name, sources=[ref])
+            rs.write(path, dict(version=1, project=self.source.name, entries={'task:' + token: entry}))
+            self.assertTrue(pins.review_locked(self.store, self.source, self.store.records())['errors'])
+            with self.assertRaises(ValueError):
+                self.store.pin(token, False)
+        self.assertTrue(self.store.records()[token]['pinned'])
+
     def test_unknown_pin_and_scan_failure_never_authorize_removal(self):
         item = self.start()
         records = self.store.records()

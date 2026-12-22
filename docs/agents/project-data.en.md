@@ -1,7 +1,7 @@
 # Project documentation and runtime data
 
 [中文](project-data.md)
-<!-- translation-source: docs/agents/project-data.md; sha256: 9065c8ce7384cfc5962c7880857f3ddbb5dd2591243ddd3933546c27d5dcf53a -->
+<!-- translation-source: docs/agents/project-data.md; sha256: 32e367977d523245f5882ccb81f6fc27d226859cdd5b5a1bd16d9719054b6fc3 -->
 
 ## Temporary copies
 
@@ -11,6 +11,7 @@ Run `python tools/runtime-storage.py <command> --ui-language en` for reproducibl
 - Keep deliveries, recovery data and original sources outside the task. Use `pin <id>` for long-term retention and `unpin <id>` to release it. After all readers exit, run `finish <id>` or `finish <id> --failed` for failed or interrupted tasks. Open tasks remain protected.
 - Prefer `pin <id> --reason "Keep UI baseline" --reference "External review"`. Repeat `--reference` for additional consumers. If omitted, the reason records manual pinning and purpose. Older pins without a reason show `legacy_unknown`. Access, heartbeat, completion, primary restore and export record timestamps. Observed paths and declared consumers stay separate. Repeated access to the same path can coalesce for five minutes.
 - `pin-review` reads task and archive pins, last use, file activity, references, blockers and errors for this project. It checks live routing, project configuration and entry scripts at the workspace, project and runtime roots and one level below runtime. Check external consumers and dynamically assembled paths separately. The first eligible task maintenance pass each week caches results in `.runtime/.storage/pin-reviews`. Review is due after 30 days without activity or a new pin. Times are Unix seconds. Keep unresolved scans, unknown reasons, references and pending probes. Review alone never unpins or deletes anything.
+- Keep optional `<project>.history.json` beside the archive pin registry during migration. Review matches `history` by kind and key to distinguish a task from its historical archive with the same ID. Historical evidence leaves usage timestamps unchanged. Review and unpin recheck recorded workspace and project references. Keep entries with missing sources pending investigation.
 - `archive-pin <key> --reason "Rollback baseline"` protects one primary snapshot. Migrate the sibling `<workspace>-data/archive-pins/` registry with the workspace. After confirming all readers have stopped and resolving declared references, use `unpin <id>` or `archive-unpin <key>` to release a local pin. Embedded snapshot pins remain immutable. Subsequent task access or primary restore renews released protection. Existing retention and backup checks still apply.
 - `list` shows managed records. `usage --inventory` reports historical paths and sources using logical sizes. Links are skipped and incomplete scans are reported in `incomplete`. Historical classifications are for manual review only. Preview with `cleanup --dry-run`. Use `cleanup --apply` to recheck and remove eligible managed directories.
 - Cleanup returns the recorded size of all retained entries, including skipped ones, in `projected_bytes`. For current logical sizes, see `measured_bytes` and `measured_over_limit` under `managed.projects` in `usage`. If `measurement_incomplete` is true and known bytes do not exceed the limit, the status is `null`. Measurements inform quota decisions while protected tasks remain ineligible.
