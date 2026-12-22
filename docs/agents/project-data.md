@@ -13,10 +13,11 @@
 - 开始和结束任务时按项目自动回收，每种用途保留最近 3 次成功结果，超过 32 GiB 时优先清理旧结果，各用途至少留最近一次。失败保留 7 天，成功的集成测试夹具立即释放。被固定、仍在使用、发生变化、含恢复文件或无法确认归属的目录受保护。超限查看 `projects` 和 `skipped`。
 - 任务开始、结束及清理时按项目检查占用。查看 `cleanup.projects`（清理命令直接看 `projects`）的 `quota_bytes`、`pressure` 和 `excess_bytes`。达到 80% 提醒，超过配额优先回收可清理结果。若 `quota_incomplete` 为真，先用 `usage --inventory` 排查。保护项可能使占用持续超限。
 - `list` 和 `usage` 的 `idle_review` 列出至少连续 7 天没有心跳或目录内容变化的未固定活动任务，仅供复核。长时间只读使用时执行 `heartbeat <id>` 续期。核查进程、脚本引用和恢复需要，无法确认时保留或固定。
-- 用 `archive <id>` 预览，加 `--apply` 归档。新归档在工作区同级的 `<工作区名>-data/archives/<项目名>/idle/<id>/` 保存独立校验记录。同一项目内文件名、内容和目录结构完全相同的任务共用 `objects/` 下的 ZIP。任务身份在恢复时从记录重建。保留旧版本和历史归档。
+- `archive <id>` 预览，加 `--apply` 归档。新归档位于工作区同级的 `<工作区名>-data/archives/<项目名>/`。每个快照都有完整清单。按文件 SHA-256 复用 `blobs/` 下已验证的压缩内容，只有新内容需要写入。改名、移动或上一版删除的文件不影响其他快照。保留 `idle/` 的校验记录和 `objects/` 的清单。单独复制清单 ZIP 无法恢复文件，请用 `archive-export`。
+- `archive-compact <新库目录>` 将已有归档转为独立的文件级去重库，需预留重建空间。完成校验后才发布新目录，不覆盖或切换原库。用 `archives --library <新库目录> --verify` 检查，`restore <key> <新目录> --library <新库目录>` 恢复。新旧库并存会增加磁盘占用。比较 `before_bytes` 和 `after_bytes` 时按逻辑文件大小计算。
 - `archives` 列出当前项目的归档键 `key`、占用和未识别 ZIP。`archives --verify` 校验压缩包及内容，旧 Zstandard 归档需支持该格式的 Python 3.14 以上版本。归档独立配额为每项目 16 GiB，达到 80% 预警。含清单和未识别文件，按文件大小统计，共享文件只计一次。任务维护和 `usage` 返回 `archive_usage`。新增归档超限时停止写入并保留任务。
 - `restore <key> <新目录>` 校验后恢复到项目、运行区和归档库以外的新目录，不覆盖已有文件，不注册或运行。新格式恢复文件内容及空目录，时间戳不作为去重依据。用 `archive-export <key> <新备份目录>` 导出完整备份，建议选择其他磁盘。可用 `restore <key> <新目录> --backup <备份目录>` 独立恢复。
-- `archive-cleanup <key> --dry-run` 预览单份归档回收。确认已停用、无外部引用、备份可恢复后使用 `archive-cleanup <key> --backup <备份目录> --confirm-unused --apply`。保留登记中、固定、原件仍在、校验不全或归属不明的内容。共享 ZIP 仅在最后一条引用移出时释放。
+- `archive-cleanup <key> --dry-run` 预览单份归档回收。确认已停用、无外部引用、备份可恢复后使用 `archive-cleanup <key> --backup <备份目录> --confirm-unused --apply`。保留登记中、固定、原件仍在、校验不全或归属不明的内容。共享清单和文件对象仅在最后一条引用移出时释放。
 - `retire <id>` 重新核验归档。仅确认所有使用者退出且无外部引用后执行 `retire <id> --apply --confirm-inactive`。活动恢复、固定、占用、探针未结束或核验失败均阻止回收。自动清理保留未确认停用的任务和所有归档。
 - 使用 `sc2.py` 传入登记任务路径、打开任务内项目或经 MCP 访问项目时自动续期。5 分钟内合并重复心跳，重新使用已确认停用的任务立即撤销确认。列出项目不续期。编辑器和外部程序长期只读时请固定任务或手动续期。
 - 任务开始、结束和 `cleanup --apply` 会在常规回收后检查长期停用任务，每项目每次最多处理一个。占用仍达 80% 时优先归档长期无活动的副本，未确认停用的保留原件。用 `cleanup --dry-run` 查看 `automatic` 计划，执行后核对 `archives`、`removed` 和 `skipped`。

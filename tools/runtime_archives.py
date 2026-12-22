@@ -1,5 +1,6 @@
 """Project archive accounting, verified extraction and explicit cold storage cleanup."""
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -64,12 +65,20 @@ def read_entry(root, receipt):
         kind = 'shared' if 'payload' in data else 'idle'
     require(re.fullmatch('[a-f0-9]{32}', token) and re.fullmatch('[a-f0-9]{64}', checksum), 'bad_id')
     require(archive.is_relative_to(root) and archive.is_file(), 'missing_archive')
-    return dict(key=key, id=token, kind=kind, archive=str(archive), receipt=str(receipt),
+    extra = {}
+    if 'format' in data:
+        require(data['format'] == 'files-v1', 'unknown_format')
+        extra.update(format=data['format'], object_root=str(root))
+    return dict(key=key, id=token, kind=kind, archive=str(archive), **extra, receipt=str(receipt),
                 sha256=checksum, bytes=archive.stat().st_size)
 
 
-def inventory(store, project, *, verify=False):
-    root = project_folder(store, project)
+def inventory(store, project, *, verify=False, library=None):
+    from runtime_file_store import references, blob
+    root = project_folder(store, project) if library is None else guard(library)
+    if library is not None:
+        require(root.is_dir(), 'missing_library')
+    objects = Counter()
     rows, errors, files = [], [], {}
     stack = [root] if root.exists() else []
     seen = set()
@@ -96,18 +105,25 @@ def inventory(store, project, *, verify=False):
                     if verify:
                         check_bundle(row)
                         row['verified'] = True
+                    objects.update(references(row))
                     rows.append(row)
             except (OSError, KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile,
                     RuntimeError, EOFError) as exc:
                 errors.append(f'{path}: {exc}')
     refs = Counter(Path(r['archive']) for r in rows)
     unknown = [str(p) for p in files if p.suffix.lower() == '.zip' and p not in refs]
+    expected = {blob(root, key): count for key, count in objects.items()}
+    unknown.extend(str(p) for p in files if p.suffix.lower() == '.blob' and p not in expected)
+    errors.extend(f'missing_object: {p}' for p in expected if p not in files)
     size = sum(files.values())
     status = ('over' if size > LIMIT else 'warning' if size * 5 >= LIMIT * 4
               else 'unknown' if errors or unknown else 'ok')
     return dict(root=str(root), bytes=size, limit_bytes=LIMIT, pressure=status,
                 remaining_bytes=max(0, LIMIT - size), count=len(rows), payloads=len(refs),
                 zip_bytes=sum(n for p, n in files.items() if p.suffix.lower() == '.zip'),
+                unique_files=len(objects), file_instances=sum(objects.values()),
+                object_bytes=sum(files.get(p, 0) for p in expected),
+                file_savings=sum((n-1) * files.get(p, 0) for p, n in expected.items()),
                 shared_savings=sum(r['bytes'] for r in rows) - sum(files.get(p, 0) for p in refs),
                 untracked=unknown, errors=errors, rows=sorted(rows, key=lambda r: r['key']))
 
@@ -133,6 +149,12 @@ def payload_key(path):
 
 
 def save(store, item, snapshot, path, folder, previous):
+    # The caller holds the storage lock until the receipt is published.
+    with ExitStack() as rollback:
+        return _save(store, item, snapshot, path, folder, previous, rollback)
+
+
+def _save(store, item, snapshot, path, folder, previous, rollback):
     from runtime_idle import members, verify, idle_snapshot
     require((path / rs.OWNER).read_bytes() == json.dumps(item['id']).encode(), 'invalid_marker')
     report = inventory(store, item['project'])
@@ -141,38 +163,53 @@ def save(store, item, snapshot, path, folder, previous):
     data = dict(item=item, snapshot=snapshot, version=uuid.uuid4().hex, payload=key)
     archive = archive_path(folder, data)
     receipt = folder / 'verified.json'
-    extra = len(json.dumps(data, ensure_ascii=False, indent=2).encode()) + 128
+    extra = len(json.dumps(data, ensure_ascii=False, indent=2).encode()) + 160
     require(report['remaining_bytes'] >= extra, 'archive_quota_exceeded')
     archive.parent.mkdir(parents=True, exist_ok=True)
+    from runtime_file_store import FORMAT, encode, publish, track_new
     if archive.exists():
-        checksum = verify(path, archive, shared=True)
-        require(any(r['archive'] == str(archive) and r['sha256'] == checksum for r in report['rows']),
-                'unverified_existing_payload')
+        row = next((r for r in report['rows'] if r['archive'] == str(archive)), None)
+        require(row, 'unverified_existing_payload')
+        check_bundle(row)
+        checksum = row['sha256']
+        if row.get('format') == FORMAT:
+            from runtime_file_store import entries_for
+            data['format'] = FORMAT
+            previous_entries = entries_for(row)
+            data['times'] = {name.rstrip('/'): member.stat().st_mtime_ns
+                             for member, name in members(path) if name != rs.OWNER and
+                             previous_entries[name.rstrip('/')].get('mtime') != member.stat().st_mtime_ns}
+            require(len(json.dumps(data, ensure_ascii=False, indent=2).encode()) + 96
+                    <= report['remaining_bytes'], 'archive_quota_exceeded')
+        else:
+            require(verify(path, archive, shared=True) == checksum, 'archive_checksum_changed')
     else:
-        if shutil.disk_usage(folder).free < snapshot['bytes'] + RESERVE:
+        data['format'] = FORMAT
+        if shutil.disk_usage(folder).free < RESERVE:
             raise OSError('insufficient_archive_space')
         with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
-            candidate = Path(tmp) / 'candidate.zip'
-            with zipfile.ZipFile(candidate, 'x', zipfile.ZIP_DEFLATED, compresslevel=1,
-                                 strict_timestamps=False) as bundle:
-                for child, name in members(path):
-                    if name != rs.OWNER:
-                        bundle.write(child, name)
-            require(candidate.stat().st_size + extra <= report['remaining_bytes'], 'archive_quota_exceeded')
-            with candidate.open('r+b') as stream:
-                os.fsync(stream.fileno())
-            checksum = verify(path, candidate, shared=True)
+            candidate = Path(tmp) / 'payload.zip'
+            pending = encode(path, folder.parent.parent, candidate, report['remaining_bytes'] - extra)
+            checksum = sha(candidate)
             require(idle_snapshot(store, item, time.time()) == snapshot, 'source_changed')
             require(payload_key(path) == key, 'source_changed')
-            require(not archive.exists(), 'payload_conflict')
-            candidate.rename(archive)
+            publish(candidate, archive, pending, rollback)
     require(idle_snapshot(store, item, time.time()) == snapshot, 'source_changed')
     data['sha256'] = checksum
-    if previous:
-        history = folder / (uuid.UUID(previous['version']).hex + '.verified.json')
-        require(not history.exists() or rs.read(history) == previous, 'receipt_conflict')
-        rs.write(history, previous)
-    rs.write(receipt, data)
+    with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as tmp:
+        staged = Path(tmp) / 'receipt.json'
+        rs.write(staged, data)
+        if previous:
+            history = folder / (uuid.UUID(previous['version']).hex + '.verified.json')
+            if history.exists():
+                require(rs.read(history) == previous, 'receipt_conflict')
+            else:
+                old = Path(tmp) / 'history.json'
+                rs.write(old, previous)
+                old.rename(history)
+                track_new(rollback, history)
+        os.replace(staged, guard(receipt))
+        rollback.pop_all()
     return archive, checksum
 
 
@@ -189,6 +226,9 @@ def safe_name(info):
 
 
 def check_bundle(row, target=None):
+    if row.get('format') == 'files-v1':
+        from runtime_file_store import check
+        return check(row, target)
     receipt = rs.read(Path(row['receipt']))
     legacy = row['kind'] == 'historical'
     shared = row['kind'] == 'shared'
@@ -262,6 +302,8 @@ def check_bundle(row, target=None):
 
 def select(report, key):
     rows = [r for r in report['rows'] if r['key'] == key]
+    if not rows and report.get('errors'):
+        raise ValueError('incomplete_archive_inventory: ' + report['errors'][0])
     require(len(rows) == 1, 'missing_or_ambiguous_archive')
     return rows[0]
 
@@ -276,6 +318,22 @@ def destination_guard(store, project, destination):
     return target
 
 
+def publish_directory(staged, target):
+    # Windows scanners can hold a just-written member without delete sharing.
+    deadline = time.monotonic() + 5
+    delay = 0.05
+    while True:
+        require(not guard(target).exists(), 'destination_appeared')
+        try:
+            guard(staged).rename(target)
+            return
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(0.5, delay * 2)
+
+
 def export(store, project, key, destination):
     target = destination_guard(store, project, destination)
     with store.lock():
@@ -288,14 +346,19 @@ def export(store, project, key, destination):
                 for field in ('receipt', 'archive'):
                     source = guard(row[field])
                     shutil.copyfile(source, temp / source.name)
+                if row.get('format'):
+                    from runtime_file_store import references, blob
+                    for key_hash in references(row):
+                        output = blob(temp, key_hash)
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(guard(blob(Path(row['object_root']), key_hash)), output)
                 rs.write(temp / 'index.json', dict(key=key, id=row['id'], kind=row['kind'],
                          receipt=Path(row['receipt']).name, archive=Path(row['archive']).name))
                 copy = backup_row(temp, key)
                 check_bundle(copy)
                 require(copy['sha256'] == row['sha256'] and sha(copy['receipt']) == sha(row['receipt']),
                         'backup_mismatch')
-                require(not target.exists(), 'destination_appeared')
-                temp.rename(target)
+                publish_directory(temp, target)
     return dict(key=key, backup=str(target), verified=True)
 
 
@@ -309,6 +372,9 @@ def backup_row(folder, key):
         require(name and not any(c in name for c in '/\\:') and name not in ('.', '..'), 'unsafe_backup')
         index[field] = str(guard(folder / name))
     saved = rs.read(Path(index['receipt']))
+    if saved.get('format'):
+        require(saved['format'] == 'files-v1', 'unknown_format')
+        index.update(format=saved['format'], object_root=str(folder))
     if index['kind'] == 'historical':
         require(saved['id'] == key == index['id'], 'backup_id_mismatch')
         index['sha256'] = saved['archive_sha256']
@@ -319,17 +385,21 @@ def backup_row(folder, key):
     return index
 
 
-def restore(store, project, key, destination, backup=None):
+def restore(store, project, key, destination, backup=None, library=None):
     target = destination_guard(store, project, destination)
     with store.lock():
-        row = backup_row(backup, key) if backup else select(inventory(store, project), key)
+        require(not (library and backup), 'ambiguous_source')
+        if library:
+            require(not target.is_relative_to(guard(library)), 'protected_destination')
+        if backup:
+            require(not target.is_relative_to(guard(backup) / 'blobs'), 'protected_destination')
+        row = backup_row(backup, key) if backup else select(inventory(store, project, library=library), key)
         with store.lease(row['id']):
             with tempfile.TemporaryDirectory(dir=target.parent) as stage:
                 temp = Path(stage) / 'restored'
                 temp.mkdir()
                 check_bundle(row, temp)
-                require(not target.exists(), 'destination_appeared')
-                temp.rename(target)
+                publish_directory(temp, target)
     return dict(key=key, restored=str(target), verified=True)
 
 
@@ -357,8 +427,15 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
                     and not original['pinned'] and not guard(original['path']).exists(),
                     'retirement_unconfirmed')
             shared = sum(r['archive'] == str(path) for r in report['rows']) > 1
-            result = dict(key=key, shared=shared, removed=False,
-                          reclaimable_bytes=receipt.stat().st_size + (0 if shared else row['bytes']))
+            from runtime_file_store import references, blob
+            live = set()
+            for other in report['rows']:
+                if other['key'] != key:
+                    live.update(references(other))
+            unique = [guard(blob(Path(report['root']), k)) for k in references(row) if k not in live]
+            result = dict(key=key, shared=shared, removed=False, unique_objects=len(unique),
+                          reclaimable_bytes=receipt.stat().st_size + (0 if shared else row['bytes'])
+                          + sum(f.stat().st_size for f in unique))
             if not apply:
                 return result
             require(confirmed and backup, 'confirmed_backup_required')
@@ -373,9 +450,13 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
                 copy = guard(backup / src.name)
                 require(copy.is_file() and not copy.samefile(src) and src.stat().st_nlink == 1
                         and sha(copy) == sha(src), 'backup_mismatch')
+            check_bundle(exported)
+            require(all(f.stat().st_nlink == 1 for f in unique), 'linked_object')
             require(sha(path) == row['sha256'] and rs.read(receipt) == info, 'archive_changed')
             if not shared:
                 guard(path).unlink()
             guard(receipt).unlink()
+            for obj in unique:
+                guard(obj).unlink()
             result['removed'] = True
             return result

@@ -39,12 +39,15 @@ def main():
             action.add_argument('--confirm-inactive', action='store_true')
     archives = sub.add_parser('archives')
     archives.add_argument('--verify', action='store_true')
+    archives.add_argument('--library', type=Path)
+    sub.add_parser('archive-compact').add_argument('destination', type=Path)
     for action in ('restore', 'archive-export'):
         transfer = sub.add_parser(action)
         transfer.add_argument('key')
         transfer.add_argument('destination', type=Path)
         if action == 'restore':
             transfer.add_argument('--backup', type=Path)
+            transfer.add_argument('--library', type=Path)
     purge = sub.add_parser('archive-cleanup')
     purge.add_argument('key')
     purge.add_argument('--backup', type=Path)
@@ -60,16 +63,19 @@ def main():
     args = parser.parse_args()
     try:
         store = Store()
-        if args.command in ('archives', 'restore', 'archive-export', 'archive-cleanup'):
+        if args.command in ('archives', 'restore', 'archive-export', 'archive-cleanup', 'archive-compact'):
             import runtime_archives as catalog
             from sc2_paths import project_identity_path, load_project_config
             project = project_identity_path(WORKSPACE, load_project_config(WORKSPACE))
             if not project:
                 raise ValueError('Select a project')
             if args.command == 'archives':
-                result = catalog.inventory(store, project, verify=args.verify)
+                result = catalog.inventory(store, project, verify=args.verify, library=args.library)
+            elif args.command == 'archive-compact':
+                from runtime_file_store import compact
+                result = compact(store, project, args.destination)
             elif args.command == 'restore':
-                result = catalog.restore(store, project, args.key, args.destination, args.backup)
+                result = catalog.restore(store, project, args.key, args.destination, args.backup, args.library)
             elif args.command == 'archive-export':
                 result = catalog.export(store, project, args.key, args.destination)
             else:

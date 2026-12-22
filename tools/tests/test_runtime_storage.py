@@ -124,8 +124,10 @@ class StorageTests(unittest.TestCase):
             report = self.store.finish(next_task['id'])['cleanup']
         self.assertEqual(report['removed'], [token])
         self.assertFalse(path.exists())
-        with zipfile.ZipFile(report['archives'][0]['archive']) as archive:
-            self.assertEqual(archive.read('payload'), b'content')
+        key = archives.inventory(self.store, self.source)['rows'][0]['key']
+        target = self.workspace / 'released'
+        archives.restore(self.store, self.source, key, target)
+        self.assertEqual((target / 'payload').read_bytes(), b'content')
         remaining = report['projects'][str(self.source)]
         self.assertEqual(remaining['quota_bytes'], self.store.records()[next_task['id']]['bytes'])
 
@@ -268,6 +270,108 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertFalse((self.workspace / 'escape').exists())
 
+    def test_failed_receipt_publication_keeps_previous_snapshot_and_allows_retry(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        before = archives.inventory(self.store, self.source, verify=True)
+        target = Path(before['rows'][0]['receipt'])
+        (path / 'added').write_bytes(b'new data')
+        replace = os.replace
+
+        def fail_receipt(src, dst):
+            if Path(dst) == target:
+                raise OSError('receipt blocked')
+            return replace(src, dst)
+
+        with patch.object(os, 'replace', side_effect=fail_receipt), self.assertRaisesRegex(
+                OSError, 'receipt blocked'):
+            idle.archive_task(self.store, token, apply=True)
+        self.assertEqual(archives.inventory(self.store, self.source, verify=True), before)
+        restored = self.workspace / 'old'
+        archives.restore(self.store, self.source, before['rows'][0]['key'], restored)
+        self.assertFalse((restored / 'added').exists())
+        idle.archive_task(self.store, token, apply=True)
+        report = archives.inventory(self.store, self.source, verify=True)
+        self.assertEqual(report['count'], 2)
+        self.assertFalse(report['errors'] or report['untracked'])
+
+    def test_incremental_rename_edit_and_remove_preserves_other_restore(self):
+        import runtime_file_store as objects
+        first = self.start()
+        a = Path(first['path'])
+        (a / 'base').write_bytes(b'common')
+        (a / 'data').write_bytes(b'old')
+        token, b = self.idle_task()
+        (b / 'renamed').write_bytes(b'common')
+        (b / 'duplicate').write_bytes(b'common')
+        idle.archive_task(self.store, first['id'], apply=True)
+        idle.archive_task(self.store, first['id'], retire=True, apply=True)
+        with patch.object(objects, 'add_file', wraps=objects.add_file) as writes:
+            idle.archive_task(self.store, token, apply=True)
+            self.assertEqual(writes.call_count, 1)
+        idle.archive_task(self.store, token, retire=True, apply=True)
+        report = archives.inventory(self.store, self.source, verify=True)
+        self.assertFalse(report['errors'])
+        self.assertEqual((report['file_instances'], report['unique_files']), (5, 3))
+        old = next(r for r in report['rows'] if r['id'] != token)
+        other = next(r for r in report['rows'] if r['id'] == token)
+        backup = self.workspace / 'external'
+        archives.export(self.store, self.source, old['key'], backup)
+        result = archives.cleanup(self.store, self.source, old['key'], backup, True, True)
+        self.assertEqual(result['unique_objects'], 1)
+        target = self.workspace / 'restored'
+        archives.restore(self.store, self.source, other['key'], target)
+        self.assertEqual((target / 'renamed').read_bytes(), b'common')
+        self.assertFalse((target / 'base').exists())
+        self.assertEqual((target / 'data').read_bytes(), b'original')
+        self.assertTrue((target / 'empty').is_dir())
+        self.assertFalse(archives.inventory(self.store, self.source)['untracked'])
+
+    def test_corrupt_object_blocks_retirement_and_restore(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        report = archives.inventory(self.store, self.source)
+        obj = next(Path(report['root']).rglob('*.blob'))
+        obj.write_bytes(b'bad')
+        target = self.workspace / 'failed'
+        with self.assertRaises(zipfile.BadZipFile):
+            archives.restore(self.store, self.source, report['rows'][0]['key'], target)
+        self.assertFalse(target.exists())
+        with self.assertRaises(zipfile.BadZipFile):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        self.assertTrue(path.exists())
+        self.assertTrue(archives.inventory(self.store, self.source, verify=True)['errors'])
+
+    def test_publish_retries_windows_sharing_errors_and_rechecks_destination(self):
+        source = self.workspace / 'stage'
+        target = self.workspace / 'recovered'
+        source.mkdir(parents=True)
+        busy = PermissionError('busy')
+        busy.winerror = 5
+        with patch.object(Path, 'rename', side_effect=[busy, None]) as move:
+            archives.publish_directory(source, target)
+            self.assertEqual(move.call_count, 2)
+        with patch.object(Path, 'rename', side_effect=busy), patch.object(
+                archives.time, 'sleep', side_effect=lambda _: target.mkdir()):
+            with self.assertRaisesRegex(ValueError, 'destination_appeared'):
+                archives.publish_directory(source, target)
+        self.assertTrue(source.is_dir() and target.is_dir())
+
+    def test_compact_library_is_independent_and_never_overwrites(self):
+        from runtime_file_store import compact
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        source = archives.inventory(self.store, self.source)
+        library = self.workspace / 'library'
+        result = compact(self.store, self.source, library)
+        self.assertEqual(result['count'], 1)
+        with self.assertRaises(ValueError):
+            compact(self.store, self.source, library)
+        target = self.workspace / 'restored'
+        next(Path(source['root']).rglob('*.blob')).write_bytes(b'corrupt')
+        archives.restore(self.store, self.source, source['rows'][0]['key'], target, library=library)
+        self.assertEqual((target / 'data').read_bytes(), b'original')
+
     def test_archive_keeps_old_snapshot_when_task_changes(self):
         token, path = self.idle_task()
         first = idle.archive_task(self.store, token, apply=True)
@@ -319,11 +423,11 @@ class StorageTests(unittest.TestCase):
             idle.archive_task(self.store, token, retire=True, apply=True)
         saved = idle.archive_task(self.store, token, apply=True)
         self.assertEqual(idle.archive_task(self.store, token, apply=True), saved)
-        with zipfile.ZipFile(saved['archive']) as bundle:
-            target = self.workspace / 'restored'
-            bundle.extractall(target)
-            self.assertEqual((target / 'data').read_bytes(), b'original')
-            self.assertTrue((target / 'empty').is_dir())
+        target = self.workspace / 'restored'
+        key = archives.inventory(self.store, self.source)['rows'][0]['key']
+        archives.restore(self.store, self.source, key, target)
+        self.assertEqual((target / 'data').read_bytes(), b'original')
+        self.assertTrue((target / 'empty').is_dir())
         self.assertFalse(idle.archive_task(self.store, token, retire=True)['removed'])
         self.assertTrue(path.exists())
         self.assertTrue(idle.archive_task(self.store, token, retire=True, apply=True)['removed'])

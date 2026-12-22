@@ -234,7 +234,12 @@ def _archive_locked(store, records, token, *, retire, apply, expected=None):
     if matches:
         from runtime_archives import archive_path
         archive = archive_path(folder, saved)
-        if verify(path, archive, shared='payload' in saved) != saved['sha256']:
+        if saved.get('format'):
+            from runtime_archives import check_bundle, payload_key, read_entry
+            check_bundle(read_entry(folder.parent.parent, receipt))
+            if payload_key(path) != saved['payload']:
+                raise ValueError('archive_mismatch')
+        elif verify(path, archive, shared='payload' in saved) != saved['sha256']:
             raise ValueError('archive_checksum_changed')
         result.update(archive=str(archive), sha256=saved['sha256'])
         if retire and apply:
