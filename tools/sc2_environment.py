@@ -256,13 +256,16 @@ def native(path, expected, repair):
 
 
 def official(args):
-    """Restore an absent project snapshot only from the matching local install."""
+    """Restore missing project coverage only from the matching local install."""
     from sc2_paths import load_project_config, resolve_configured_path
     from sc2_diagnostics import location
     from sc2_official import MANIFEST, OfficialCache, default_cache
     if args.target:
         target = resolve_configured_path(ROOT, args.target)
         mods = resolve_configured_path(ROOT, args.mods_dir) if args.mods_dir else target.parent
+        if not args.mods_dir:
+            mods = next((p.parent / 'Mods' for p in target.parents
+                         if p.name.casefold() in ('maps', 'mods') and (p.parent / '.build.info').is_file()), mods)
     else:
         info = location(ROOT)
         if not info["ready"]:
@@ -276,15 +279,24 @@ def official(args):
         if args.target:
             raise ValueError("Provide --mods-dir for the local SC2 installation")
         return "no local installation"
+    from sc2_cache_sync import missing_coverage
     cache = default_cache(install)
-    if not (cache / MANIFEST).is_file():
-        if cache.exists() or not args.repair:
+    present = (cache / MANIFEST).is_file()
+    missing = missing_coverage(target, mods, cache) if present else []
+    if not present or missing:
+        if missing and not args.repair:
+            raise ValueError('Missing official components: ' + ', '.join(missing))
+        if (not present and cache.exists()) or not args.repair:
             raise ValueError("Official cache missing or incomplete: " + str(cache))
         run([sys.executable, str(ROOT / "tools/sc2-official-cache.py"), "sync", "--apply",
              "--sc2-install-dir", str(install), "--mods-dir", str(mods), "--target", str(target),
              "--ui-language", args.ui_language], timeout=600)
     if not (cache / MANIFEST).is_file():
         raise ValueError("Official cache was not published")
+    if not present or missing:
+        remaining = missing_coverage(target, mods, cache)
+        if remaining:
+            raise ValueError('Official sync did not restore: ' + ', '.join(remaining))
     if not getattr(args, "startup", False):
         OfficialCache(cache, install)
     return {"build": cache.name, "validation": "presence" if getattr(args, "startup", False) else "verified"}

@@ -74,12 +74,17 @@ def safe_path(root: Path, relative: str) -> Path:
     return _confined_path(root, relative, root.resolve())
 
 
-def _confined_path(root: Path, relative: str, anchor: Path) -> Path:
+def _virtual_path(relative: str) -> PurePosixPath:
+    """Validate a CASC name before any filesystem mapping or payload read."""
     relative = relative.replace('\\', '/')
     parts = PurePosixPath(relative)
     if parts.is_absolute() or not parts.parts or any(p in {'.', '..'} or ':' in p for p in parts.parts):
         raise ValueError('Unsafe cache path: ' + relative)
-    result = root.joinpath(*parts.parts).resolve()
+    return parts
+
+
+def _confined_path(root: Path, relative: str, anchor: Path) -> Path:
+    result = root.joinpath(*_virtual_path(relative).parts).resolve()
     if not result.is_relative_to(anchor):
         raise ValueError('Cache path escapes its root: ' + relative)
     return result
@@ -149,7 +154,7 @@ def catalog_closure(names: set[str], xml_for, *, standard_paths=()) -> list[str]
                 if PurePosixPath(relative).is_absolute():
                     raise ValueError('Unsafe cache path: ' + relative)
                 relative = posixpath.normpath(posixpath.join(posixpath.dirname(name), relative))
-                safe_path(Path('/snapshot').resolve(), relative)
+                _virtual_path(relative)
                 children.append((relative, False))
             pending.extend(reversed(children))
         else:
@@ -253,7 +258,7 @@ def verify_closure(files: dict[str, bytes], logical: str, parsed: dict | None = 
         for entry in xml_for(component_list).findall('DataComponent'):
             if entry.get('Type') in {'info', 'trig'}:
                 relative = (entry.text or '').strip().replace('\\', '/').lower()
-                safe_path(Path('/snapshot').resolve(), relative)
+                _virtual_path(relative)
                 if relative not in names:
                     raise ValueError('Missing registered component: ' + logical + '/' + relative)
     listing = 'base.sc2data/triggerlibs/librarylist.xml'
@@ -263,7 +268,7 @@ def verify_closure(files: dict[str, bytes], logical: str, parsed: dict | None = 
             if not external:
                 raise ValueError('Unsupported inline library registration: ' + listing)
             stem = 'base.sc2data/' + external.replace('\\', '/').lower()
-            safe_path(Path('/snapshot').resolve(), stem)
+            _virtual_path(stem)
             if sum(stem + ext in names for ext in ('.triggerlib', '.sc2lib')) != 1:
                 raise ValueError('Missing/ambiguous registered library: ' + stem)
 
@@ -275,7 +280,7 @@ def assess_component(files: dict[str, bytes], logical: str, parsed: dict, metada
     def xml_for(name):
         key = prefix + name
         if key not in parsed:
-            parsed[key] = validation_tree(files[key], key)
+            parsed[key] = _verified_tree(files[key], key, hashlib.sha256(files[key]).hexdigest())
         return parsed[key]
     available = sorted(n for n in names if n.startswith('base.sc2data/') and n.endswith('.xml')
                        and '/triggerlibs/' not in n and xml_for(n).tag == 'Catalog')
@@ -363,7 +368,7 @@ def _verified_files(root, files):
 
 
 class OfficialCache:
-    def __init__(self, root: Path, install: Path, *, allow_partial=False):
+    def __init__(self, root: Path, install: Path, *, allow_partial=False, retain_payload=False):
         self.root = root.resolve()
         self.manifest_path = self.root / MANIFEST
         self.data = json.loads(self.manifest_path.read_text(encoding='utf-8'))
@@ -497,6 +502,9 @@ class OfficialCache:
         if self.partial and not allow_partial:
             raise ValueError('Official loading incomplete: ' + '; '.join(self.hard_problems + self.unconfirmed))
 
+        if retain_payload:
+            self.payload = raw_files
+
     def _verify_engine(self, install):
         engine = self.data.get('engine')
         bootstrap = None
@@ -624,7 +632,7 @@ def probe(install: Path, dll: Path, timeout=60) -> dict:
     return result
 
 
-def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[dict, dict[str, bytes]]:
+def snapshot(reader, target: Path, mods: Path, *, allow_partial=False, additional_targets=(), retained=()) -> tuple[dict, dict[str, bytes]]:
     """Resolve original dependency metadata before reading the component payload."""
     from sc2_dependencies import build_dependency_graph, extract_dependency_refs
     pending, problems, scanned = [], [], set()
@@ -644,14 +652,15 @@ def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[
                 pending.append(edge['file_path'].replace('\\', '/').lower())
             elif edge.get('kind') == 'external' and not edge.get('file_path'):
                 problems.append('Unmapped network dependency: ' + edge['raw'])
-    scan_local(target)
+    for project in (target, *additional_targets):
+        scan_local(project)
     names, grouped = {}, {}
     for name in reader.names():
         key = name.replace('\\', '/').lower()
         if key in names and names[key] != name:
             raise ValueError('Ambiguous CASC filename casing: ' + key)
         if wanted(key):
-            safe_path(Path('/snapshot').resolve(), key)
+            _virtual_path(key)
             names[key] = name
             parts = key.split('/')
             end = next(i for i, p in enumerate(parts) if p.endswith(('.sc2mod', '.sc2campaign')))
@@ -677,7 +686,7 @@ def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[
         return raw
     def xml_for(key):
         if key not in parsed:
-            parsed[key] = validation_tree(files[key], key)
+            parsed[key] = _verified_tree(files[key], key, hashlib.sha256(files[key]).hexdigest())
         return parsed[key]
     def result(phase):
         return {'components': components, 'problems': sorted(set(problems)),
@@ -688,7 +697,17 @@ def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[
                                 for logical in components for k in grouped.get(logical, [])},
                 'loading_status': 'unconfirmed' if problems else 'confirmed',
                 'extraction_phase': phase, 'status': 'partial' if problems else 'complete'}, files
-    while pending or used_engine and not bootstrap_checked:
+    # Process retained roots after the requested closure. Implicit Core must
+    # first be proven by the engine bootstrap, not treated as a declared root.
+    remaining = set(retained)
+    while pending or (used_engine and not bootstrap_checked) or remaining:
+        if not pending and not (used_engine and not bootstrap_checked):
+            remaining.difference_update(visited)
+            if not remaining:
+                break
+            logical = min(remaining, key=lambda name: (name == 'mods/core.sc2mod', name))
+            remaining.remove(logical)
+            pending.append(logical)
         if not pending:
             bootstrap_checked = True
             from sc2_engine_dependencies import bootstrap_registry
@@ -707,7 +726,7 @@ def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[
                         'library_registration': 'mods/core.sc2mod/base.sc2data/triggerlibs/librarylist.xml'}
             continue
         logical = pending.pop(0)
-        safe_path(Path('/snapshot').resolve(), logical)
+        _virtual_path(logical)
         if logical in visited:
             continue
         visited.add(logical)
@@ -727,7 +746,7 @@ def snapshot(reader, target: Path, mods: Path, *, allow_partial=False) -> tuple[
                 if not info:
                     raise ValueError('Component list has no info registration: ' + logical)
                 evidence = logical + '/' + info.replace('\\', '/').strip().lower()
-                safe_path(Path('/snapshot').resolve(), evidence)
+                _virtual_path(evidence)
             if evidence in names:
                 raw = read_file(evidence)
                 if raw is None:
@@ -832,8 +851,9 @@ def publish_snapshot(destination: Path, info: dict, dll: Path, contents: dict, f
                     'loading_rules': {'assessment_version': ASSESSMENT_VERSION, 'standard_catalog_rule': None,
                                       'catalog_registration': registration},
                     **contents, 'files': {}, 'locales': {}}
+        anchor = stage.resolve(strict=True)
         for relative, data in sorted(files.items()):
-            path = safe_path(stage, relative)
+            path = _confined_path(stage, relative, anchor)
             if not wanted(relative):
                 raise ValueError('Disallowed cache content: ' + relative)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -845,4 +865,6 @@ def publish_snapshot(destination: Path, info: dict, dll: Path, contents: dict, f
                                                      for k in files) for lang in ('zhCN', 'enUS')}
         (stage / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
         OfficialCache(stage, install, allow_partial=allow_partial)
+        if identity(install) != info:
+            raise ValueError('Installation changed before snapshot publication')
         publish_directory(stage, destination, 'official-casc')

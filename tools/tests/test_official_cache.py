@@ -211,6 +211,133 @@ class CacheTests(unittest.TestCase):
         official.publish_snapshot(self.cache, official.identity(self.install), self.dll, contents, files)
         return contents
 
+    def _sync_targets(self, *targets, apply=True):
+        result = {'status': 'read_verified', 'encoding': 'ansi', 'identity': official.identity(self.install)}
+        options = ['sync', '--sc2-install-dir', str(self.install), '--casc-dll', str(self.dll),
+                   '--mods-dir', str(self.mods)]
+        for target in targets:
+            options.extend(['--target', str(target)])
+        if apply:
+            options.append('--apply')
+        output = io.StringIO()
+        with patch.object(CLI, 'probe', return_value=result), \
+                patch.object(CLI, 'CascProcess', return_value=Reader(self.files)), redirect_stdout(output):
+            code = CLI.main(options)
+        return code, json.loads(output.getvalue())
+
+    def _map_target(self):
+        target = self.install / 'Maps' / 'Other.SC2Map'
+        for name, raw in component_files('map', ['file:Campaigns/Shared.SC2Mod']).items():
+            write(target / name.split('/', 1)[1], raw)
+        self.files.update(component_files('campaigns/shared.sc2mod', ['file:Mods/Core.SC2Mod']))
+        return target
+
+    def test_incremental_union_and_noop(self):
+        other = self._map_target()
+        cache = official.default_cache(self.install)
+        code, initial = self._sync_targets(self.target)
+        self.assertEqual(code, 0, initial)
+        manifest = cache / official.MANIFEST
+        before = manifest.read_bytes()
+        code, preview = self._sync_targets(other, apply=False)
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertFalse(preview['applied'])
+        code, extended = self._sync_targets(other)
+        self.assertEqual(code, 0, extended)
+        self.assertEqual(extended['sync']['reused_files'], initial['files'])
+        self.assertEqual(extended['sync']['casc_reads'], 3)
+        self.assertEqual(set(extended['components']), set(initial['components']) | {'campaigns/shared.sc2mod'})
+        previous = cache.with_name('.' + cache.name + '.sc2-previous') / official.MANIFEST
+        published = manifest.read_bytes()
+        for targets in ((self.target,), (other,), (other, self.target)):
+            code, repeat = self._sync_targets(*targets)
+            self.assertEqual(code, 0, repeat)
+            self.assertTrue(repeat['sync']['unchanged'])
+            self.assertFalse(repeat['applied'])
+            self.assertEqual(repeat['sync']['casc_reads'], 0)
+            self.assertEqual(manifest.read_bytes(), published)
+            self.assertEqual(previous.read_bytes(), before)
+        graph = build_dependency_graph(self.target, self.mods)
+        self.assertFalse(any('shared.sc2mod' in key for key in graph['nodes']))
+
+    def test_environment_repairs_gap_and_new_build_without_copying_old_bytes(self):
+        import sc2_environment as env
+        other = self._map_target()
+        self.assertEqual(self._sync_targets(self.target)[0], 0)
+        before = official.default_cache(self.install)
+        args = env.options().parse_args(['--target', str(other), '--mods-dir', str(self.mods)])
+        with self.assertRaisesRegex(ValueError, 'shared.sc2mod'):
+            env.official(args)
+        args.repair = True
+
+        def repair(command, **kwargs):
+            target = Path(command[command.index('--target') + 1])
+            code, result = self._sync_targets(target)
+            self.assertEqual(code, 0, result)
+            return result
+
+        with patch.object(env, 'run', side_effect=repair) as sync:
+            env.official(args)
+            env.official(args)
+            self.assertEqual(sync.call_count, 1)
+            old = (before / official.MANIFEST).read_bytes()
+            info = self.install / '.build.info'
+            write(info, info.read_text().replace('a'*32, 'b'*32))
+            leaf = 'campaigns/shared.sc2mod/triggers'
+            self.files[leaf] = b'<TriggerData><!-- updated --></TriggerData>'
+            args.target = str(self.target)
+            result = env.official(args)
+            self.assertEqual(sync.call_count, 2)
+            self.assertEqual(result['build'], 'b'*32)
+            current = official.default_cache(self.install)
+            self.assertEqual((current / leaf).read_bytes(), self.files[leaf])
+            self.assertEqual((before / official.MANIFEST).read_bytes(), old)
+            self.assertNotEqual((before / leaf).read_bytes(), self.files[leaf])
+
+    def test_invalid_or_missing_payload_never_replaces_complete_cache(self):
+        other = self._map_target()
+        code, merged = self._sync_targets(other, self.target)
+        self.assertEqual(code, 0, merged)
+        cache = official.default_cache(self.install)
+        before = (cache / official.MANIFEST).read_bytes()
+        leaf = 'campaigns/shared.sc2mod/triggers'
+        self.files.pop(leaf)
+        self.assertEqual(self._sync_targets(self.target)[0], 1)
+        self.assertEqual((cache / official.MANIFEST).read_bytes(), before)
+        write(cache / leaf, b'corrupt')
+        code, error = self._sync_targets(self.target)
+        self.assertEqual(code, 1)
+        self.assertIn('damaged', error['error'])
+        self.assertEqual((cache / official.MANIFEST).read_bytes(), before)
+
+    def test_missing_retained_component_blocks_update_and_preserves_history(self):
+        other = self._map_target()
+        code, data = self._sync_targets(other, self.target)
+        self.assertEqual(code, 0, data)
+        previous = official.default_cache(self.install) / official.MANIFEST
+        before = previous.read_bytes()
+        info = self.install / '.build.info'
+        write(info, info.read_text().replace('a'*32, 'c'*32))
+        self.files = {key: data for key, data in self.files.items() if 'shared.sc2mod' not in key}
+        code, blocked = self._sync_targets(self.target)
+        self.assertEqual(code, 1)
+        self.assertIn('shared.sc2mod', str(blocked['problems']))
+        self.assertFalse(blocked['applied'])
+        self.assertFalse(official.default_cache(self.install).exists())
+        self.assertEqual(previous.read_bytes(), before)
+
+    def test_new_locale_is_read_without_reextracting_verified_files(self):
+        code, first = self._sync_targets(self.target)
+        self.assertEqual(code, 0, first)
+        leaf = 'campaigns/void.sc2campaign/zhcn.sc2data/localizeddata/gamestrings.txt'
+        self.files[leaf] = b'Unit/Name/Example=Example'
+        code, result = self._sync_targets(self.target)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['sync']['casc_reads'], 1)
+        self.assertEqual(result['sync']['reused_files'], first['files'])
+        self.assertEqual((official.default_cache(self.install) / leaf).read_bytes(), self.files[leaf])
+
     def graph(self):
         return build_dependency_graph(self.target, self.mods, official_cache=self.cache)
 

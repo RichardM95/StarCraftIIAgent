@@ -22,6 +22,7 @@ python tools/sc2-official-cache.py extract --asset mods/liberty.sc2mod/base.sc2a
 python tools/sc2-official-cache.py --ui-language zh-CN probe
 python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<Components>"
 python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<Components>" --apply
+python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<主模组>" --target "<战役地图>" --mods-dir "<Mods目录>" --apply
 ```
 
 `probe` 输出安装布局、唯一活动构建、DLL 位数/指纹、接口、字符集尝试及 XML 样本的诊断 JSON。`read_verified` 要求存储打开、元数据和定义文件完整读取并可解析，不表示依赖完整。原生调用在独立子进程中执行，单次请求默认超时 60 秒，可用 `--timeout` 调整；异常、超时和崩溃成为诊断，句柄由子进程关闭/回收。
@@ -33,6 +34,14 @@ python tools/sc2-official-cache.py --ui-language zh-CN sync --target "<Component
 默认目录为套件旁 `StarCraftIIAgent-data/reference/casc/<安装标识>/<构建键>/`，`--official-cache` 可指定根目录。保留 Mods/Campaigns 逻辑结构，路径统一小写，文件保留原始字节，清单记录实际 CASC 名称、安装/构建、DLL 指纹、文件哈希、语言可用性和登记证据。内容限于组件/依赖元数据、GUI 登记及库、Galaxy 定义、GameData XML 与 zhCN/enUS 本地化；地图、模型、贴图、声音和过场不在范围内。
 
 发布前核对路径边界、构建身份、文件哈希、XML、库登记和 GameData 引用闭包，复用暂存/目录切换机制。失败保留当前缓存；已有目录必须是同安装/构建的缓存。禁止把缓存设在套件、游戏或两者的祖先目录。不跨安装或构建混用缓存。
+
+### 多项目与游戏更新
+
+同一安装的模组和地图可重复传入 `--target`，也可分次同步。同一目标缓存保留已验证的官方组件。每个项目仍按自身声明解析依赖，缓存中的其他组件不会自动激活。自定义 `--official-cache` 仅在该目录内合并，跨构建自动恢复只适用于默认目录。
+
+同一构建会重新枚举 CASC，验证快照及文件哈希后复用匹配的内容，再读取新增文件和上次不可用的语言文件。`sync.reused_files` 统计复用数，`sync.casc_reads` 统计提取阶段的读取尝试，含不可用项，不含探测。`sync.unchanged=true` 时不轮换目录。内容有变化时先验证整个候选，再切换完整目录。缺少已验证文件、存在损坏或构建中途改变时，不以残缺结果覆盖完整缓存。
+
+默认目录按安装和构建分开。日常启动和 `python tools/sc2.py env --repair --ui-language zh-CN` 会修复覆盖缺口。更新后仅从同一安装其他完整构建清单继承组件名，重新读取当前构建的依赖和文件。旧构建目录、部分研究缓存与回滚副本不会被用作新构建的文件来源。若新版本已移除所需组件，检查报告并复核需求，保留旧快照。首次迁移若无历史清单，需一起指定所需项目。
 
 ## 初始化中的官方依赖未解析
 

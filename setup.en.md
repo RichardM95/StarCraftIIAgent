@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: e59d72a7097daa2514f8557e3d79b9c2758860b6246c552debcbac60258a5988 -->
+<!-- translation-source: setup.md; sha256: 6d8822d4988a196893dd194ec6ea24da2edcb5ab01f657069388fe6a7170eb3c -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -15,9 +15,9 @@ Inspect with `python tools/sc2.py env --json --ui-language en` and restore with 
 
 Normal `python tools/sc2.py start --ui-language en` and `graph prepare` check dependencies, install pinned packages and restore the compiler from local Git as needed. Lightweight routing, `--route-only` and ordinary queries do not install packages. Set `SC2_AGENT_AUTO_REPAIR=0` to opt out. For offline recovery use `--offline --wheelhouse <directory>` or set `SC2_AGENT_OFFLINE=1` and `SC2_AGENT_WHEELHOUSE`. Prepare all locked Windows x64 Python 3.12 wheels. Supply interpreters and package managers locally.
 
-Configured projects use the matching local game build. Without a selection pass `--target "<primary mod>" --mods-dir "<Mods directory>"`. Inspection verifies the existing snapshot. Repair builds missing snapshots from local CASC under the sibling `<workspace>-data/reference/casc/` directory. Damaged existing snapshots are preserved and reported.
+Configured projects use the matching local game build. Without a selection pass `--target "<primary mod>" --mods-dir "<Mods directory>"`. Inspection verifies the snapshot and target coverage. Repair fills missing snapshots or components from local CASC. After a game update the default cache inherits component requirements from complete snapshots of the same installation and reads fresh data from the active build. Results are stored under the sibling `<workspace>-data/reference/casc/` directory. Damaged existing snapshots are preserved and reported.
 
-SC2Graph resolves managed snapshots again when reading project registrations, source selections and default indexes. After moving a workspace or updating the game, run the environment check above and add `--repair` if the active build has no snapshot. Queries never download or delete snapshots. Custom locations outside the managed layout and explicit command arguments still require the original validation.
+SC2Graph resolves managed snapshots again when reading project registrations, source selections and default indexes. After moving a workspace or updating the game, run the environment check above and add `--repair` if the active snapshot or required components are missing. Queries never download or delete snapshots. Custom locations outside the managed layout and explicit command arguments still require the original validation.
 
 Move source and lockfiles. Rebuild generated environments on the destination machine. Previous generated directories stay under `.runtime/recovery/` and failed replacement rolls back. Missing native DLLs can be restored from the local Git HEAD after digest verification. Inspect mismatched binaries manually. Obtain a complete archive if a ZIP lacks files.
 

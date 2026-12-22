@@ -1,7 +1,7 @@
 # Official CASC dependency cache
 
 [中文](official-casc-cache.md)
-<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: ad02b1661a9fab479d91fa95988f43bd08ebc359b436cbee7a12334c05b1bf7e -->
+<!-- translation-source: wiki/reference/official-casc-cache.md; sha256: 70d7fa1efce18603d90fe4ce50359359fac0e4982fa6edfa7df083635612d375 -->
 
 [sc2-official-cache.py](../../tools/sc2-official-cache.py) opens CASC only for explicit probe, extract or sync. Dependencies, GUI, Catalog and preflight consume published caches without loading CascLib, extracting or networking. Local MPQ components use StormLib; see [archives](../../tools/README.en.md#packed-components-and-conversion). No command implicitly rewrites project configuration, game or mod.
 
@@ -23,6 +23,7 @@ Use the configured installation and bundled native x64 `tools/vendor/casclib/Cas
 python tools/sc2-official-cache.py --ui-language en probe
 python tools/sc2-official-cache.py --ui-language en sync --target "<Components>"
 python tools/sc2-official-cache.py --ui-language en sync --target "<Components>" --apply
+python tools/sc2-official-cache.py --ui-language en sync --target "<mod>" --target "<campaign map>" --mods-dir "<Mods directory>" --apply
 ```
 
 probe returns diagnostic JSON for layout, unique active build, DLL architecture/hash/exports/charset and parsed XML samples. read_verified requires storage opening and complete metadata/definition reads/parsing, not complete dependencies. Native calls run in isolated children (60-second default, --timeout override); crash/timeout become diagnostics and child handles are released/reclaimed. Error code 2 alone does not prove game corruption.
@@ -34,6 +35,14 @@ sync previews in memory without creating caches. It resolves metadata/publicatio
 Default cache: sibling StarCraftIIAgent-data/reference/casc/<installation-id>/<build-key>/. --official-cache overrides. Preserve lower-case Mods/Campaigns logical paths and original bytes. Manifests record actual CASC paths, installation/build, DLL fingerprints, hashes, language availability and registration evidence. Extract only component/dependency metadata, GUI registration/libraries, Galaxy definitions, GameData XML and available zhCN/enUS text. Exclude whole maps, models, textures, audio and cinematics.
 
 Verify paths/build/hashes/XML/registration/GameData closure before staged publication. Failure preserves the previous cache. Existing destinations must match installation/build and completeness class; never place caches inside suite/game or their ancestors, or mix builds/installations.
+
+### Multiple projects and game updates
+
+Repeat `--target` for mods and maps from one installation, or sync separately. A destination retains verified official components. Each project still activates only its own dependencies. A custom `--official-cache` merges within that directory. Cross-build recovery applies to the default location.
+
+Sync enumerates live CASC and verifies the snapshot and file hashes before reusing matching data from the same build. It reads new files and retries unavailable locales. `sync.reused_files` counts hits. `sync.casc_reads` counts extraction requests including misses, excluding probe reads. `sync.unchanged=true` skips rotation. A changed snapshot is fully staged and validated before switching directories. Missing verified files, corruption or a build change during extraction block replacement of a complete cache.
+
+Normal startup and `python tools/sc2.py env --repair --ui-language en` fill coverage gaps. After an update, only component names carry over from other complete builds of the same installation. Dependencies and files come from the active build. Old builds, partial research caches and rollback copies never supply new-build bytes. If a required component disappears, keep the old snapshot and review the reported requirements. On a fresh migration without history, specify all required projects together.
 
 ## Unresolved official dependencies during initialization
 
