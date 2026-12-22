@@ -27,6 +27,39 @@ from sc2_catalog_inputs import index_inputs, inventory, save_manifest, changed_i
 from sc2_triggers import Target, check
 
 
+class ProjectCacheBindingTests(unittest.TestCase):
+    def test_follow_current_workspace_and_active_build(self):
+        import sc2_project_cache as binding
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            workspace = root / 'agent'
+            workspace.mkdir()
+            game = root / 'Game'
+            game.mkdir()
+            (workspace / 'agent-config.json').write_text(
+                json.dumps({'paths': {'sc2_install_dir': '../Game'}}), encoding='utf8')
+            with patch.object(binding, '__file__', str(workspace / 'tools/sc2_project_cache.py')), \
+                    patch.object(official, 'ROOT', workspace), patch.object(binding, 'OfficialCache') as verify:
+                for key in ('a' * 32, 'b' * 32):
+                    (game / '.build.info').write_text(
+                        f'Active!DEC:1|Build Key!HEX:16\n1|{key}\n', encoding='utf8')
+                    expected = official.default_cache(game)
+                    verify.return_value.root = expected
+                    self.assertEqual(binding.project_cache(), (game, expected))
+                    verify.assert_called_with(expected, game)
+                    self.assertEqual(expected.name, key)
+                    self.assertTrue(expected.is_relative_to(root / 'agent-data'))
+                verify.side_effect = ValueError('invalid snapshot')
+                with self.assertRaisesRegex(ValueError, 'invalid snapshot'):
+                    binding.project_cache()
+
+    def test_missing_installation_never_falls_back_to_another_game(self):
+        import sc2_project_cache as binding
+        with patch.object(binding, 'load_project_config', return_value={}):
+            with self.assertRaisesRegex(ValueError, 'sc2_install_dir'):
+                binding.project_cache()
+
+
 class OfficialInventoryTests(unittest.TestCase):
     def test_inventory_rechecks_root_and_confines_each_leaf(self):
         with tempfile.TemporaryDirectory() as temp:
