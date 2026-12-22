@@ -369,6 +369,8 @@ def export(store, project, key, destination):
                 check_bundle(copy)
                 require(copy['sha256'] == row['sha256'] and sha(copy['receipt']) == sha(row['receipt']),
                         'backup_mismatch')
+                from runtime_pins import archive_use
+                archive_use(store, project, key, 'export', target)
                 publish_directory(temp, target)
     return dict(key=key, backup=str(target), verified=True)
 
@@ -410,6 +412,10 @@ def restore(store, project, key, destination, backup=None, library=None):
                 temp = Path(stage) / 'restored'
                 temp.mkdir()
                 check_bundle(row, temp)
+                if not library and not backup:
+                    # Register verified access before exposing a new reader.
+                    from runtime_pins import archive_use
+                    archive_use(store, project, key, 'restore', target)
                 publish_directory(temp, target)
     return dict(key=key, restored=str(target), verified=True)
 
@@ -425,6 +431,9 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
             path, receipt = Path(row['archive']), Path(row['receipt'])
             info = rs.read(receipt)
             require(token not in store.records(), 'registered_task')
+            from runtime_pins import state, ensure_unused
+            pin = state(store, project).get(key, {})
+            require(pin.get('pinned', False) is False, 'archive_pinned')
             if row['kind'] == 'historical':
                 require(sha(path) == row['sha256'], 'archive_checksum_changed')
                 with zipfile.ZipFile(path) as bundle:
@@ -437,6 +446,8 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
             require(original['id'] == token and Path(original['project']) == Path(project)
                     and not original['pinned'] and not guard(original['path']).exists(),
                     'retirement_unconfirmed')
+            if pin.get('unpinned_at'):
+                ensure_unused(store, project, original, row)
             shared = sum(r['archive'] == str(path) for r in report['rows']) > 1
             from runtime_file_store import references, blob
             live = set()
@@ -464,6 +475,8 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
             check_bundle(exported)
             require(all(f.stat().st_nlink == 1 for f in unique), 'linked_object')
             require(sha(path) == row['sha256'] and rs.read(receipt) == info, 'archive_changed')
+            if pin.get('unpinned_at'):
+                ensure_unused(store, project, original, row)
             if not shared:
                 guard(path).unlink()
             guard(receipt).unlink()

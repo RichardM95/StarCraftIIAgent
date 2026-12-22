@@ -283,11 +283,18 @@ class Store:
         size, signature = fingerprint(path, tests=item['purpose'] == 'integration-tests')
         return dict(bytes=size, signature=signature)
 
-    def pin(self, token, value):
+    def pin(self, token, value, reason=None, refs=()):
         with self.lock():
             records = self.records()
             item = records[token]
             self._verify(item)
+            from runtime_pins import details, ensure_unused
+            if value:
+                item['pin_info'] = details(item.get('pin_info', {}), item['purpose'], reason, refs)
+            elif item['pinned']:
+                with self.lease(token):
+                    ensure_unused(self, item['project'], item)
+                item.setdefault('pin_info', {}).update(unpinned_at=time.time(), declared=[])
             item['pinned'] = value
             if item['status'] == 'active':
                 item.pop('release', None)
@@ -301,6 +308,8 @@ class Store:
             item = records[token]
             if item['status'] != 'active':
                 raise ValueError('Task already finished')
+            from runtime_pins import touch
+            touch(item, 'finish')
             item.update(status='failed' if failed else 'success', finished=time.time())
             try:
                 item.update(self._snapshot(item))
@@ -327,9 +336,12 @@ class Store:
                 row['reason'] = 'pinned'
             elif 'protected' in item:
                 row['reason'] = item['protected']
-            elif inspect:
+            elif inspect or item.get('pin_info', {}).get('unpinned_at'):
                 try:
-                    if self._snapshot(item)['signature'] != item.get('signature'):
+                    if item.get('pin_info', {}).get('unpinned_at'):
+                        from runtime_pins import ensure_unused
+                        ensure_unused(self, item['project'], item)
+                    if inspect and self._snapshot(item)['signature'] != item.get('signature'):
                         row['reason'] = 'changed'
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     row['reason'] = str(exc)
@@ -389,7 +401,12 @@ class Store:
                     if self._snapshot(row)['signature'] != row.get('signature'):
                         raise ValueError('changed')
                     path = self._verify(row)
-                    self._retire(path, tests=row['purpose'] == 'integration-tests')
+                    if row.get('pin_info', {}).get('unpinned_at'):
+                        from runtime_pins import ensure_unused
+                        self._retire(path, tests=row['purpose'] == 'integration-tests',
+                                     recheck=lambda item=row: ensure_unused(self, item['project'], item))
+                    else:
+                        self._retire(path, tests=row['purpose'] == 'integration-tests')
                 del records[row['id']]
                 removed.append(row['id'])
             except (OSError, ValueError, TypeError, KeyError) as exc:
@@ -423,6 +440,11 @@ class Store:
             for name, totals in projects.items():
                 if name != '_suite':
                     totals['archive_usage'] = summary(self, name)
+                    from runtime_pins import review_locked
+                    try:
+                        totals['pin_review'] = review_locked(self, name, records, periodic=True)
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                        totals['pin_review'] = dict(errors=[str(exc)])
         return dict(removed=removed, skipped=skipped, projects=projects,
                     archives=archives if monitor else [])
 

@@ -62,15 +62,21 @@ def pressure(rows, projects, limit, removed):
                       idle_review=[r['id'] for r in group if r.get('idle_review')])
 
 
-def heartbeat(store, token):
+def heartbeat(store, token, reference=None):
     with store.lock():
         records = store.records()
         item = records[token]
-        if item['kind'] != 'task' or item['status'] != 'active':
+        from runtime_pins import renew_pin, touch
+        tracked = item['pinned'] or item.get('pin_info', {}).get('unpinned_at')
+        if item['kind'] != 'task' or (item['status'] != 'active' and not (reference and tracked)):
             raise ValueError('not_active_task')
         store._verify(item)
         item.pop('release', None)
-        item['heartbeat'] = time.time()
+        if renew_pin(item.get('pin_info', {})):
+            item['pinned'] = True
+        touch(item, 'access' if reference else 'heartbeat', reference)
+        if item['status'] == 'active':
+            item['heartbeat'] = time.time()
         rs.write(store.index, records)
         return item
 
@@ -219,6 +225,9 @@ def _archive_locked(store, records, token, *, retire, apply, expected=None):
     item = records[token]
     if item['id'] != token:
         raise ValueError('owner_mismatch')
+    if retire and item.get('pin_info', {}).get('unpinned_at'):
+        from runtime_pins import ensure_unused
+        ensure_unused(store, item['project'], item)
     snapshot = idle_snapshot(store, item, time.time())
     path = store._verify(item)
     folder = archive_folder(store, item)
@@ -243,6 +252,8 @@ def _archive_locked(store, records, token, *, retire, apply, expected=None):
         result.update(archive=str(archive), sha256=saved['sha256'])
         if retire and apply:
             def recheck():
+                if item.get('pin_info', {}).get('unpinned_at'):
+                    ensure_unused(store, item['project'], item)
                 if expected is not None and (
                         store._snapshot(item) != item['release']['snapshot'] or content_digest(path) != expected):
                     raise ValueError('release_changed')

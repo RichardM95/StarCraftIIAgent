@@ -65,13 +65,21 @@ def renew_task(target):
     store = Store(base)
     token = read(area / OWNER)
     item = store.records().get(token)
-    if not item or item['purpose'] not in PURPOSES or item['status'] != 'active':
+    if not item or item['purpose'] not in PURPOSES:
         return
-    # A release must be cancelled even inside the write coalescing interval.
-    if 'release' not in item and 0 <= time.time() - item.get('heartbeat', 0) < 300:
+    tracked = item['pinned'] or item.get('pin_info', {}).get('unpinned_at')
+    if item['status'] != 'active' and not tracked:
         return
+    # Explicit release or a new reader after unpin always bypasses coalescing.
+    if 'release' not in item and not item.get('pin_info', {}).get('unpinned_at'):
+        if tracked:
+            last = item.get('last_reference', {})
+            if last.get('reference') == str(path) and 0 <= time.time() - last['at'] < 300:
+                return
+        elif 0 <= time.time() - item.get('heartbeat', 0) < 300:
+            return
     from runtime_idle import heartbeat
-    heartbeat(store, token)
+    heartbeat(store, token, path)
 
 
 def renew_arguments(arguments):

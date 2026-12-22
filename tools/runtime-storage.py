@@ -27,6 +27,14 @@ def main():
         action.add_argument('id')
         if name == 'finish':
             action.add_argument('--failed', action='store_true')
+    sub.add_parser('pin-review')
+    for name in ('archive-pin', 'archive-unpin'):
+        action = sub.add_parser(name)
+        action.add_argument('key')
+    for name in ('pin', 'archive-pin'):
+        action = sub.choices[name]
+        action.add_argument('--reason')
+        action.add_argument('--reference', action='append', default=[])
     sub.add_parser('heartbeat').add_argument('id')
     release = sub.add_parser('release', help='Allow verified retirement after inactivity')
     release.add_argument('id')
@@ -63,13 +71,21 @@ def main():
     args = parser.parse_args()
     try:
         store = Store()
-        if args.command in ('archives', 'restore', 'archive-export', 'archive-cleanup', 'archive-compact'):
+        if args.command in ('pin-review', 'archive-pin', 'archive-unpin', 'archives', 'restore', 'archive-export', 'archive-cleanup', 'archive-compact'):
             import runtime_archives as catalog
             from sc2_paths import project_identity_path, load_project_config
             project = project_identity_path(WORKSPACE, load_project_config(WORKSPACE))
             if not project:
                 raise ValueError('Select a project')
-            if args.command == 'archives':
+            if args.command == 'pin-review':
+                from runtime_pins import review_locked
+                with store.lock():
+                    result = review_locked(store, project, store.records())
+            elif args.command in ('archive-pin', 'archive-unpin'):
+                from runtime_pins import archive_pin
+                result = archive_pin(store, project, args.key, args.command == 'archive-pin',
+                                     getattr(args, 'reason', None), getattr(args, 'reference', []))
+            elif args.command == 'archives':
                 result = catalog.inventory(store, project, verify=args.verify, library=args.library)
             elif args.command == 'archive-compact':
                 from runtime_file_store import compact
@@ -104,7 +120,8 @@ def main():
         elif args.command == 'finish':
             result = store.finish(args.id, args.failed)
         elif args.command in ('pin', 'unpin'):
-            result = store.pin(args.id, args.command == 'pin')
+            result = store.pin(args.id, args.command == 'pin', getattr(args, 'reason', None),
+                               getattr(args, 'reference', []))
         elif args.command == 'audit':
             from runtime_audit import audit
             result = audit(WORKSPACE, store, args.compare)
@@ -116,7 +133,7 @@ def main():
         else:
             result = store.review()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return int(args.command == 'archives' and bool(result['errors']))
+        return int(args.command in ('archives', 'pin-review') and bool(result['errors']))
     except (KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False))
         return 1

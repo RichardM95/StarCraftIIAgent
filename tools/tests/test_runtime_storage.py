@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_storage as rs
 import runtime_idle as idle
+import runtime_pins as pins
 import runtime_archives as archives
 import sc2_integration_runtime as runtime
 from runtime_inventory import inventory
@@ -44,6 +45,122 @@ class StorageTests(unittest.TestCase):
         (Path(item['path']) / 'copy').write_bytes(b'a' * size)
         self.store.finish(item['id'])
         return Path(item['path'])
+
+    def test_pin_reason_and_consumer_do_not_disappear_on_finish(self):
+        item = self.start()
+        key, path = item['id'], Path(item['path'])
+        self.store.pin(key, True, 'UI baseline', ['external'])
+        runtime.renew_task(path)
+        self.store.finish(key)
+        result = pins.review_locked(self.store, self.source, self.store.records())
+        row, = result['rows']
+        self.assertEqual(row['reason'], 'UI baseline')
+        self.assertEqual(row['declared'], ['external'])
+        self.assertEqual(row['last_use']['action'], 'finish')
+        self.assertEqual(row['last_reference']['reference'], str(path))
+        self.assertIn('referenced', row['blockers'])
+        with patch.object(rs.time, 'time', return_value=item['created'] + 600):
+            runtime.renew_task(path)
+        self.assertEqual(self.store.records()[key]['last_use']['action'], 'access')
+
+    def test_reader_after_unpin_renews_protection(self):
+        item = self.start()
+        token = item['id']
+        self.store.pin(token, True)
+        self.store.finish(token)
+        self.store.pin(token, False)
+        runtime.renew_task(item['path'])
+        current = self.store.records()[token]
+        self.assertTrue(current['pinned'])
+        self.assertEqual(current['pin_info']['reason'], 'reuse_after_unpin')
+
+    def test_periodic_pin_review_is_advisory_and_cached(self):
+        item = self.start()
+        self.store.pin(item['id'], True, 'evidence')
+        with patch.object(rs.time, 'time', return_value=item['created'] + pins.STALE + 60):
+            result = self.store.cleanup()
+            self.assertIn(item['id'], result['projects'][str(self.source)]['pin_review']['due'])
+            with patch.object(pins, 'scan', side_effect=AssertionError('early rescan')):
+                self.assertFalse(self.store.cleanup()['removed'])
+            self.assertTrue(self.store.records()[item['id']]['pinned'])
+
+    def test_unpin_blocks_script_and_rechecks_before_reclamation(self):
+        item = self.start()
+        key, path = item['id'], Path(item['path'])
+        self.store.pin(key, True)
+        self.store.finish(key, failed=True)
+        script = self.base / 'driver.py'
+        script.write_text(path.name, encoding='utf8')
+        with self.assertRaisesRegex(ValueError, 'pin_referenced'):
+            self.store.pin(key, False)
+        script.unlink()
+        self.store.pin(key, False)
+        with patch.object(rs.time, 'time', return_value=item['created'] + pins.STALE + 60):
+            script.write_text(key, encoding='utf8')
+            self.assertFalse(self.store.cleanup()['removed'])
+            self.assertTrue(path.exists())
+            script.unlink()
+            self.assertEqual(self.store.cleanup()['removed'], [key])
+
+    def test_snapshot_pin_and_use_survive_read_only_review(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        row, = archives.inventory(self.store, self.source)['rows']
+        key = row['key']
+        pins.archive_pin(self.store, self.source, key, True, 'rollback')
+        idle.archive_task(self.store, token, retire=True, apply=True)
+        backup = self.workspace / 'separate'
+        archives.export(self.store, self.source, key, backup)
+        with self.assertRaisesRegex(ValueError, 'archive_pinned'):
+            archives.cleanup(self.store, self.source, key, backup, True, True)
+        target = self.workspace / 'copy'
+        archives.restore(self.store, self.source, key, target)
+        data = pins.state(self.store, self.source)
+        report = pins.review_locked(self.store, self.source, {})
+        self.assertEqual(report['rows'][0]['last_use']['reference'], str(target))
+        self.assertEqual(data, pins.state(self.store, self.source))
+        pins.archive_pin(self.store, self.source, key, False)
+        archives.restore(self.store, self.source, key, self.workspace / 'reuse')
+        self.assertTrue(pins.state(self.store, self.source)[key]['pinned'])
+        pins.archive_pin(self.store, self.source, key, False)
+        script = self.base / 'restore.py'
+        script.write_text(key, encoding='utf8')
+        with self.assertRaisesRegex(ValueError, 'pin_referenced'):
+            archives.cleanup(self.store, self.source, key, backup, True, True)
+        script.unlink()
+        self.assertTrue(archives.cleanup(self.store, self.source, key, backup, True, True)['removed'])
+
+    def test_legacy_archive_pin_cannot_be_erased_by_local_override(self):
+        item = self.start()
+        token = item['id']
+        root = archives.archive_home(self.store, self.source) / '20261222-0817'
+        root.mkdir(parents=True)
+        path = root / 'snapshot.zip'
+        with zipfile.ZipFile(path, 'w') as bundle:
+            import json
+            bundle.writestr('task.json', json.dumps(dict(record=dict(item, pinned=True))))
+        rs.write(root / 'snapshot.verified.json', dict(name='snapshot', id=token,
+                                                     archive_sha256=archives.sha(path)))
+        pins.archive_pin(self.store, self.source, token, True, 'legacy evidence')
+        with self.assertRaisesRegex(ValueError, 'immutable_snapshot_pin'):
+            pins.archive_pin(self.store, self.source, token, False)
+        row, = pins.review_locked(self.store, self.source, self.store.records())['rows']
+        self.assertEqual(row['reason'], 'legacy evidence')
+        self.assertIn('original_present', row['blockers'])
+
+    def test_unknown_pin_and_scan_failure_never_authorize_removal(self):
+        item = self.start()
+        records = self.store.records()
+        records[item['id']]['pinned'] = True
+        rs.write(self.store.index, records)
+        with patch.object(pins, 'sources', side_effect=PermissionError('denied')):
+            result = pins.review_locked(self.store, self.source, records)
+            self.assertTrue(result['errors'])
+            self.assertEqual(result['rows'][0]['decision'], 'keep')
+            self.assertIn('unknown_reason', result['rows'][0]['blockers'])
+            with self.assertRaises(PermissionError):
+                self.store.pin(item['id'], False)
+        self.assertTrue(self.store.records()[item['id']]['pinned'])
 
     def test_ten_runs_three_survive_per_purpose(self):
         other = self.finish('validation')
