@@ -67,6 +67,17 @@ class StorageTests(unittest.TestCase):
         (folder / 'new').write_text('changed')
         self.assertNotEqual(rs.fingerprint(root), before)
 
+    def test_default_project_quota_boundary(self):
+        limit = 32 * 1024**3
+        self.assertEqual(self.store.limit, limit)
+        for excess in (0, 1):
+            rows = [dict(project='test', purpose='validation', status='success',
+                         finished=i, bytes=size, remove=False)
+                    for i, size in enumerate((1, limit - 1 + excess))]
+            totals = rs.decide(rows)['test']
+            self.assertEqual([row['remove'] for row in rows], [bool(excess), False])
+            self.assertEqual(totals['projected_bytes'], limit)
+
     def test_combined_quota_keeps_one_and_reports_overflow(self):
         first = self.finish('validation')
         second = self.finish()
@@ -79,6 +90,37 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(first.exists())
         self.assertTrue(second.exists() and third.exists())
         self.assertTrue(result['projects'][str(self.source)]['over_limit'])
+
+    def test_skipped_quota_candidate_is_still_counted(self):
+        first = self.finish(size=512)
+        second = self.finish(size=512)
+        (first / 'copy').write_bytes(b'changed' * 200)
+        self.store.limit = 700
+        result = self.store.cleanup()
+        self.assertFalse(result['removed'])
+        self.assertEqual(result['skipped'][0]['reason'], 'changed')
+        self.assertTrue(first.exists() and second.exists())
+        totals = result['projects'][str(self.source)]
+        self.assertTrue(totals['over_limit'])
+        self.assertEqual(totals['projected_bytes'], sum(r['bytes'] for r in self.store.records().values()))
+
+    def test_usage_counts_active_and_changed_files_without_adopting_them(self):
+        first = self.finish(size=2)
+        (first / 'copy').write_bytes(b'x' * 1000)
+        active = self.start()
+        (Path(active['path']) / 'work').write_bytes(b'y' * 900)
+        self.store.limit = 1500
+        records = self.store.records()
+        result = self.store.usage(records, inventory(self.workspace, {first, Path(active['path'])})['rows'])
+        totals = result['projects'][str(self.source)]
+        self.assertTrue(totals['measured_over_limit'])
+        self.assertGreaterEqual(totals['measured_bytes'], 1900)
+        self.assertFalse(totals['measurement_incomplete'])
+        self.assertEqual(result['eligible_bytes'], 0)
+        missing = self.store.usage(records, [])['projects'][str(self.source)]
+        self.assertTrue(missing['measurement_incomplete'])
+        self.assertIsNone(missing['measured_over_limit'])
+        self.assertEqual(records, self.store.records())
 
     def test_failure_expires_after_one_week_pin_and_active_survive(self):
         item = self.start()

@@ -1,7 +1,7 @@
 # Project documentation and runtime data
 
 [中文](project-data.md)
-<!-- translation-source: docs/agents/project-data.md; sha256: d2575c282a1546ae221723c98753e2b7efb59aa1ede3c4f20832174730c66fc6 -->
+<!-- translation-source: docs/agents/project-data.md; sha256: ae545c974d899eff313edb6605d47287fc74c9edbf25b35142d02e07c5e09929 -->
 
 ## Temporary copies
 
@@ -10,7 +10,8 @@ Run `python tools/runtime-storage.py <command> --ui-language en` for reproducibl
 - `start "talent review" --purpose development` uses the selected project or an explicit `--source <Components-directory>`. The returned `id` and `path` identify one task by project, purpose, date, sequence and name. Other purposes are `validation`, `offline-test` and `diagnostics`. Keep related copies together. Their integration state lives under the task's `_state` directory.
 - Keep deliveries, recovery data and original sources outside the task. Use `pin <id>` for long-term retention and `unpin <id>` to release it. After all readers exit, run `finish <id>` or `finish <id> --failed` for failed or interrupted tasks. Open tasks remain protected.
 - `list` shows managed records. `usage --inventory` reports historical paths and sources using logical sizes. Links are skipped and incomplete scans are reported in `incomplete`. Historical classifications are for manual review only. Preview with `cleanup --dry-run`. Use `cleanup --apply` to recheck and remove eligible managed directories.
-- At task start and completion, keep three successes per project and purpose. Above 20 GiB per project, retire older results first, keeping at least the latest success per purpose. Failures stay for seven days. Successful integration fixtures expire immediately. Pinned, busy, modified, recovery and unverified data are protected. Check `projects` and `skipped` for unresolved overages.
+- Cleanup returns the recorded size of all retained entries, including skipped ones, in `projected_bytes`. For current logical sizes, see `measured_bytes` and `measured_over_limit` under `managed.projects` in `usage`. If `measurement_incomplete` is true and known bytes do not exceed the limit, the status is `null`. Measurements do not affect deletion eligibility.
+- At task start and completion, keep three successes per project and purpose. Above 32 GiB per project, retire older results first, keeping at least the latest success per purpose. Failures stay for seven days. Successful integration fixtures expire immediately. Pinned, busy, modified, recovery and unverified data are protected. Check `projects` and `skipped` for unresolved overages.
 - Validated standalone packages release their assembly immediately. Runtime probes retain it until terminal state to support deferred launches. Builds with runtime markers are never reused. Existing project IDs and historical artifact paths remain valid.
 
 The suite owns reusable rules, tools, skills and references. Project facts follow the project data directory; generated files belong under runtime/.

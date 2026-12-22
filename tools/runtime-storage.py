@@ -37,9 +37,9 @@ def main():
         if args.command == 'usage':
             records = store.records()
             result = inventory(WORKSPACE, {Path(r['path']) for r in records.values()})
+            result['managed'] = store.usage(records, result['rows'])
             if not args.inventory:
                 del result['rows']
-            result['managed'] = store.review(records)
         elif args.command == 'start':
             if args.source and (not args.source.is_dir() or args.source.suffix.lower() not in ('.sc2mod', '.sc2map')):
                 raise ValueError('Expected a Components .SC2Mod or .SC2Map directory')

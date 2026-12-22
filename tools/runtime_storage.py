@@ -20,7 +20,7 @@ from sc2_paths import load_project_config, project_identity_path, resolve_config
 PURPOSES = ('development', 'validation', 'offline-test', 'diagnostics')
 OUTPUTS = {'galaxy-builds': 32, 'galaxy-runtime': 12, 'trigger-author': 32, 'test-runs': 32}
 SERVICE_OUTPUTS = {'trigger-author', 'test-runs'}
-LIMIT = 20 * 1024**3
+LIMIT = 32 * 1024**3
 WEEK = 7 * 86400
 OWNER = '.sc2-task-owner'
 PROTECTED = {'.git', 'publish', 'backup', 'backups', '_backup', '_backups',
@@ -326,6 +326,24 @@ class Store:
         return dict(rows=rows, projects=projects, limit_bytes=self.limit,
                     eligible_bytes=sum(r['bytes'] for r in rows if r['remove']))
 
+    def usage(self, records, inventory_rows):
+        """Report current logical bytes separately from the retention plan."""
+        report = self.review(records)
+        measured = {Path(r['path']): r for r in inventory_rows if r['category'] == 'managed'}
+        for totals in report['projects'].values():
+            totals.update(measured_bytes=0, measurement_incomplete=False)
+        for item in records.values():
+            totals = report['projects'][item['project']]
+            row = measured.get(Path(item['path']))
+            if row is not None:
+                totals['measured_bytes'] += row['bytes']
+            if row is None or row['skipped'] or row.get('skipped_links'):
+                totals['measurement_incomplete'] = True
+        for totals in report['projects'].values():
+            over = totals['measured_bytes'] > self.limit
+            totals['measured_over_limit'] = None if totals['measurement_incomplete'] and not over else over
+        return report
+
     def cleanup(self):
         with self.lock():
             return self._sweep(self.records(), None)
@@ -348,8 +366,17 @@ class Store:
                 skipped.append(dict(id=row['id'], reason=str(exc)))
         if removed:
             write(self.index, records)
-        result = self.review(records, project, inspect=False)
-        return dict(removed=removed, skipped=skipped, projects=result['projects'])
+        # A new dry run would assume skipped candidates were removed.
+        # Count all retained records, including those skipped under lease.
+        projects = {}
+        for item in records.values():
+            if project and item['project'] != project:
+                continue
+            totals = projects.setdefault(item['project'], dict(projected_bytes=0))
+            totals['projected_bytes'] += item['bytes']
+        for totals in projects.values():
+            totals['over_limit'] = totals['projected_bytes'] > self.limit
+        return dict(removed=removed, skipped=skipped, projects=projects)
 
     def lease(self, token, *, timeout=0):
         if not re.fullmatch('[0-9a-f]{32}', token):
