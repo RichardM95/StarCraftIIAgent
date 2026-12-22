@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import time
 import subprocess
 import sys
@@ -124,7 +125,7 @@ def run_module(package, module, arguments):
     return subprocess.call(runtime_command(package, module, arguments), env=env)
 
 
-def venv_base(environment):
+def venv_base(environment, *, strict_io=False):
     # Resolve the actual interpreter paired with this venv, even when a
     # different checkout was the last one registered with the desktop host.
     try:
@@ -132,10 +133,13 @@ def venv_base(environment):
             key, _, value = line.partition('=')
             if key.strip() == 'home':
                 python = Path(value.strip()) / 'python.exe'
-                if python.is_absolute() and python.is_file():
+                if python.is_absolute() and stat.S_ISREG(python.stat().st_mode):
                     return str(python)
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         pass
+    except OSError:
+        if strict_io:
+            raise
     return None
 
 

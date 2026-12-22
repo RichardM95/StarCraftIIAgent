@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 from sc2_integration_runtime import WORKSPACE as ROOT, process_lock, user_config, venv_base
@@ -43,16 +45,51 @@ def local(path):
     return path
 
 
-def atomic(path, raw):
+def file_op(operation, *args, **kwargs):
+    """Retry only individual Windows file operations, never a probe or installer."""
+    for attempt in range(8):
+        try:
+            return operation(*args, **kwargs)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33, 1224) or attempt == 7:
+                raise
+            time.sleep(0.01 * 2 ** attempt)
+
+
+def stage(path, raw, previous=None):
     local(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        tmp = Path(stream.name)
-        stream.write(raw)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".bak" if previous else ".tmp")
+    tmp = Path(stream.name)
     try:
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+        with stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if previous:
+            file_op(os.utime, tmp, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        return tmp
+    except BaseException as exc:
+        discard(tmp, exc)
+        raise
+
+
+def discard(tmp, error=None):
+    try:
+        file_op(tmp.unlink, missing_ok=True)
+    except OSError as exc:
+        if error is None:
+            raise
+        error.add_note(f"Temporary file retained at {tmp}: {exc}")
+
+
+def atomic(path, raw):
+    tmp = stage(path, raw)
+    try:
+        file_op(tmp.replace, local(path))
+    except BaseException as exc:
+        discard(tmp, exc)
+        raise
 
 
 def base_python(explicit=None):
@@ -108,18 +145,27 @@ print(sys.version.split()[0])
 
 
 def binding():
-    paths = list(SITE.glob("__editable__.sc2_editor_mcp-*.pth"))
+    # glob suppresses directory access errors, making a locked site look empty.
+    paths = [p for p in file_op(lambda: list(SITE.iterdir()))
+             if p.match("__editable__.sc2_editor_mcp-*.pth")]
     if len(paths) != 1:
         raise ValueError("Missing or ambiguous editable MCP binding")
     return local(paths[0])
 
 
-def check_python():
+def has_python():
     local(VENV)
-    if not PYTHON.is_file() or not venv_base(VENV):
+    try:
+        return stat.S_ISREG(file_op(PYTHON.stat).st_mode) and file_op(venv_base, VENV, strict_io=True)
+    except FileNotFoundError:
+        return False
+
+
+def check_python():
+    if not has_python():
         raise ValueError("Missing virtual environment or its base Python")
     path = binding()
-    raw = path.read_text("utf-8-sig").strip()
+    raw = file_op(path.read_text, "utf-8-sig").strip()
     if (SITE / raw).resolve() != MCP / "src":
         raise ValueError("Stale MCP editable binding")
     version = run([str(PYTHON), "-I", "-B", "-X", "utf8", "-c", PROBE, str(MCP)])
@@ -128,20 +174,29 @@ def check_python():
 
 def rebind():
     path = binding()
-    previous = path.stat()
-    raw = path.read_bytes()
+    previous = file_op(path.stat)
+    raw = file_op(path.read_bytes)
     line = raw.decode("utf-8-sig").strip()
     if not line or "\n" in line or line.startswith("import ") or Path(line).name != "src":
         raise ValueError("Unexpected editable binding format")
     if not Path(line).is_absolute() and (SITE / line).resolve() == MCP / "src":
         return check_python()
-    atomic(path, b"../../../src\n")
+    backup = stage(path, raw, previous)
     try:
-        return check_python()
-    except BaseException:
-        atomic(path, raw)
-        os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        atomic(path, b"../../../src\n")
+    except BaseException as exc:
+        discard(backup, exc)
         raise
+    try:
+        result = check_python()
+    except BaseException as probe:
+        try:
+            file_op(backup.replace, local(path))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Probe failed ({probe}). Cannot restore {path} from {backup}: {exc}") from exc
+        raise
+    discard(backup)
+    return result
 
 
 def replace_generated(paths, operation):
@@ -156,16 +211,22 @@ def replace_generated(paths, operation):
     try:
         for path in paths:
             if path.exists():
-                path.rename(backup / path.name)
+                file_op(path.rename, backup / path.name)
                 saved.append(path)
             prepared.append(path)
         return operation()
-    except BaseException:
+    except BaseException as failure:
+        errors = []
         for path in reversed(prepared):
-            if path.exists():
-                path.rename(backup / ("failed-" + path.name))
-            if path in saved:
-                (backup / path.name).rename(path)
+            try:
+                if local(path).exists():
+                    file_op(path.rename, backup / ("failed-" + path.name))
+                if path in saved:
+                    file_op((backup / path.name).rename, path)
+            except (OSError, ValueError) as exc:
+                errors.append(f"{path}: {exc}")
+        if errors:
+            raise RuntimeError(f"Repair failed ({failure}). Incomplete rollback in {backup}: {errors}") from failure
         raise
 
 
@@ -198,12 +259,12 @@ def ensure_python(args):
         result = check_python()
         if result["binding"] == "relative":
             return result
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (FileNotFoundError, ValueError, subprocess.SubprocessError):
         pass
-    if PYTHON.is_file() and venv_base(VENV):
+    if has_python():
         try:
             return rebind()
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (FileNotFoundError, ValueError, subprocess.SubprocessError):
             pass
     return install_python(args)
 
@@ -232,7 +293,7 @@ def sc2_compiler(args):
 
             def install():
                 core.parent.mkdir(parents=True, exist_ok=True)
-                candidate.rename(core)
+                file_op(candidate.rename, core)
                 compiler.verify(core)
 
             replace_generated([core], install)
@@ -250,7 +311,7 @@ def native(path, expected, repair):
         if hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError(f"Bundled digest mismatch: {name}")
         atomic(path, raw)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected or pe_bits(path) != 64:
+    if hashlib.sha256(file_op(path.read_bytes)).hexdigest() != expected or file_op(pe_bits, path) != 64:
         raise ValueError(f"Bundled digest or architecture mismatch: {name}")
     return name
 

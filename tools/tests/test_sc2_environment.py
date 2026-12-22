@@ -47,6 +47,98 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((self.site / path.read_text().strip()).resolve(), self.root / "mcp/src")
         self.assertNotIn(str(self.root), path.read_text())
 
+    @unittest.skipUnless(os.name == "nt", "Windows delete sharing")
+    def test_rollback_after_windows_handle_release(self):
+        path = self.site / "__editable__.sc2_editor_mcp-1.pth"
+        original = b"C:/previous/src\r\n"
+        path.write_bytes(original)
+        stamp = path.stat().st_mtime_ns
+        holders = []
+
+        def fail():
+            handle = path.open("rb")
+            self.addCleanup(handle.close)
+            holders.append(handle)
+            raise ValueError("probe failed")
+
+        def release(delay):
+            if holders:
+                holders[0].close()
+
+        with patch.object(env, "check_python", side_effect=fail), patch.object(env.time, "sleep", release):
+            with self.assertRaisesRegex(ValueError, "probe failed"):
+                env.rebind()
+        self.assertTrue(holders[0].closed)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(path.stat().st_mtime_ns, stamp)
+        self.assertEqual(list(self.site.iterdir()), [path])
+
+    def test_persistent_lock_keeps_original_without_reinstall(self):
+        path = self.site / "__editable__.sc2_editor_mcp-1.pth"
+        path.write_bytes(b"C:/old/src\n")
+        stamp = path.stat().st_mtime_ns
+        denied = PermissionError("locked")
+        denied.winerror = 32
+        replace = os.replace
+
+        def locked(src, dst):
+            if Path(src).suffix == ".bak":
+                raise denied
+            return replace(src, dst)
+
+        with patch.object(env, "has_python", return_value=True), patch.object(env, "install_python") as install, \
+             patch.object(env, "check_python", side_effect=ValueError("bad probe")), \
+             patch.object(os, "replace", locked), patch.object(env.time, "sleep") as delay:
+            with self.assertRaisesRegex(RuntimeError, "bad probe") as caught:
+                env.ensure_python(None)
+            install.assert_not_called()
+            self.assertEqual(delay.call_count, 7)
+        backup, = self.site.glob("*.bak")
+        self.assertIn(str(backup), str(caught.exception))
+        self.assertEqual(backup.read_bytes(), b"C:/old/src\n")
+        self.assertEqual(backup.stat().st_mtime_ns, stamp)
+
+    def test_write_failure_cleans_stage_without_retry(self):
+        path = self.site / "state"
+        path.write_bytes(b"old")
+        with patch.object(os, "fsync", side_effect=OSError("disk full")), patch.object(env.time, "sleep") as delay:
+            with self.assertRaisesRegex(OSError, "disk full"):
+                env.atomic(path, b"new")
+            delay.assert_not_called()
+        self.assertEqual(path.read_bytes(), b"old")
+        self.assertEqual(list(self.site.iterdir()), [path])
+
+    def test_locked_config_does_not_trigger_rebuild(self):
+        denied = PermissionError("locked")
+        denied.winerror = 33
+        with patch.object(env, "VENV", self.root), patch.object(env, "PYTHON", Path(sys.executable)), \
+             patch.object(Path, "read_text", side_effect=denied), patch.object(env.time, "sleep") as delay, \
+             patch.object(env, "install_python") as install:
+            with self.assertRaises(PermissionError):
+                env.ensure_python(None)
+            self.assertEqual(delay.call_count, 7)
+            install.assert_not_called()
+
+    def test_rollback_continues_past_locked_directory(self):
+        first, second = self.root / "first", self.root / "second"
+        first.mkdir()
+        second.mkdir()
+        rename = os.rename
+
+        def locked(src, dst):
+            if Path(dst) == second:
+                raise PermissionError("locked")
+            return rename(src, dst)
+
+        def fail():
+            raise ValueError("bad build")
+
+        with patch.object(os, "rename", locked):
+            with self.assertRaisesRegex(RuntimeError, "bad build"):
+                env.replace_generated([first, second], fail)
+        self.assertTrue(first.is_dir())
+        self.assertEqual(len(list(env.STATE.glob("recovery/*/second"))), 1)
+
     def test_base_interpreter_follows_venv(self):
         (self.root / "pyvenv.cfg").write_text("home = " + str(self.root), encoding="utf8")
         self.assertIsNone(venv_base(self.root))
