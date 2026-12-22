@@ -63,7 +63,7 @@ python tools/check-source-download.py --ui-language zh-CN
 python tools/check-source-download.py --ui-language zh-CN --release
 ```
 
-发布检查覆盖文档、样本预览和有效命令卡审计。
+发布检查覆盖文档、样例预览和有效命令卡审计。内置攻击波样例故意保留一个未包装的数量参数，用于验证预览能识别它且不会改写文件。此检查不读取当前项目的波次。
 
 
 ## 💬 与智能体对话示例

@@ -1,4 +1,10 @@
 {
+  "Bundled sample passed. The preview detected one unwrapped AIAttackWaveAddUnits4 quantity as expected and left the sample unchanged.": "内置样例检查通过。预览按预期识别出 1 个未包装的 AIAttackWaveAddUnits4 数量参数，样例文件未改动。",
+  "Unexpected attack-wave sample result for {path}": "攻击波样例 {path} 的预览结果与预期不符",
+  "Read-only library {name} has {add} AIAttackWaveAddUnits4 calls and {flex} flexible calls.": "只读触发器库 {name} 中有 {add} 次 AIAttackWaveAddUnits4 调用和 {flex} 次灵活波次调用。",
+  "Unsupported map wave layout. Check GUI references before wrapping.": "地图波次结构不受支持，请先核对 GUI 引用再包装。",
+  "The following counts and checks cover map-level calls only.": "以下统计与检查仅覆盖地图顶层调用。",
+  "Library wave calls require manual review. No changes were written.": "库内波次调用需单独复核，未写入任何修改。",
   "Git command failed: {p0}": "Git 命令失败：{p0}",
   "Not a git work tree: {p0}": "不是 Git 工作树：{p0}",
   "Refusing to ship machine-specific file: {p0}": "拒绝打包本机专属文件：{p0}",

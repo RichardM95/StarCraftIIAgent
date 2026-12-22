@@ -42,6 +42,24 @@ def invoke(*args, language="en"):
     return result.stdout
 
 
+def check_wave_sample(language):
+    sample = ROOT / WAVE_SAMPLE
+    before = sample.read_bytes()
+    preview = invoke(f"{WAVE_SCRIPTS}/wrap_attack_wave_counts.py", WAVE_SAMPLE, language=language)
+    if sample.read_bytes() != before:
+        raise ValueError(f"Preview modified {WAVE_SAMPLE}.")
+    expected = [
+        tr("AIAttackWaveAddUnits4 calls: {p0}", p0=1),
+        tr("Flexible attack-wave calls: {p0}", p0=0),
+        tr("Target quantity parameters: {p0}", p0=1),
+        tr("Already wrapped: {p0}", p0=0),
+        tr("Pending: {p0}", p0=1),
+    ]
+    if preview.splitlines() != expected:
+        raise ValueError(tr("Unexpected attack-wave sample result for {path}", path=WAVE_SAMPLE) + "\n" + preview)
+    print(tr("Bundled sample passed. The preview detected one unwrapped AIAttackWaveAddUnits4 quantity as expected and left the sample unchanged."))
+
+
 def check_release_commands(language):
     with TemporaryDirectory(prefix="sc2-release-") as scratch:
         directory = Path(scratch)
@@ -80,15 +98,7 @@ def main():
                 raise ValueError("\n".join(missing))
         language = current_language()
         print(invoke("tools/test-suite.py", "--scope", "docs", language=language), end="")
-        sample = ROOT / WAVE_SAMPLE
-        before = sample.read_bytes()
-        preview = invoke(f"{WAVE_SCRIPTS}/wrap_attack_wave_counts.py", WAVE_SAMPLE, language=language)
-        if any(tr(line, p0=1) not in preview
-               for line in ("Target quantity parameters: {p0}", "Pending: {p0}")):
-            raise ValueError(f"Unexpected attack-wave preview\n{preview}")
-        if sample.read_bytes() != before:
-            raise ValueError(f"Preview modified {WAVE_SAMPLE}.")
-        print(preview, end="")
+        check_wave_sample(language)
         if args.release:
             check_release_commands(language)
             print(tr("Effective command-card release checks passed."))

@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 3b36e1f9f37d6c078f27934dadaef2d6747bfbd07a0fd57afea5da30dc7f3cf9 -->
+<!-- translation-source: setup.md; sha256: 10cd8339ee92fa2f1bcde54257c877a3258968e6e800dc805659094e31b8e7c9 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -43,7 +43,7 @@ python tools/check-source-download.py --ui-language en
 python tools/check-source-download.py --ui-language en --release
 ```
 
-Release checks cover documentation, sample previews and effective command cards.
+Release checks cover documentation, sample previews and effective command cards. The bundled attack-wave sample deliberately leaves one quantity unwrapped to verify detection without modifying the file. This check does not inspect waves in the current project.
 
 ## Copyable conversations
 

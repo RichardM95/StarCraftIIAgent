@@ -42,6 +42,47 @@ class Profile:
     modifier_param: str
 
 
+def verify_scope(root: ET.Element, profile: Profile, targets: set[str], add: int, flexible: int) -> bool:
+    """Cross-check the text editor's scope against the actual GUI element owners."""
+    def wave_calls(scope):
+        for call in scope.findall("./Element[@Type='FunctionCall']"):
+            definition = call.find("FunctionDef")
+            if definition is not None:
+                key = definition.get("Library"), definition.get("Id")
+                if key in (profile.add_function, profile.flexible_function):
+                    yield call, key
+
+    libraries = False
+    for library in root.iter("Library"):
+        counts = Counter(key for _, key in wave_calls(library))
+        if counts:
+            libraries = True
+            print(tr("Read-only library {name} has {add} AIAttackWaveAddUnits4 calls and {flex} flexible calls.",
+                     name=library.get("Id", "?"), add=counts[profile.add_function],
+                     flex=counts[profile.flexible_function]))
+
+    calls = list(wave_calls(root))
+    counts = Counter(key for _, key in calls)
+    layout_error = tr("Unsupported map wave layout. Check GUI references before wrapping.")
+    if (add, flexible) != (counts[profile.add_function], counts[profile.flexible_function]):
+        raise RuntimeError(layout_error)
+    if calls:
+        params = {p.get("Id"): p for p in root.findall("./Element[@Type='Param']")}
+        expected = set()
+        for call, key in calls:
+            quantities = profile.add_count_params if key == profile.add_function else {profile.flexible_count_param}
+            for ref in call.findall("./Parameter[@Type='Param']"):
+                param = params.get(ref.get("Id"))
+                definition = param.find("ParameterDef") if param is not None else None
+                if ref.get("Library") or definition is None:
+                    raise RuntimeError(layout_error)
+                if definition.get("Id") in quantities:
+                    expected.add(ref.get("Id"))
+        if targets != expected:
+            raise RuntimeError(layout_error)
+    return libraries
+
+
 def build_element_index(text: str) -> dict[str, re.Match[str]]:
     matches = list(ELEMENT_RE.finditer(text))
     counts = Counter(match.group("id") for match in matches)
@@ -187,11 +228,18 @@ def main() -> int:
 
     with args.triggers.open("r", encoding="utf-8", newline="") as stream:
         text = stream.read()
-    ET.fromstring(text)
+    root = ET.fromstring(text)
     newline = "\r\n" if "\r\n" in text else "\n"
 
     elements = build_element_index(text)
     targets, add_calls, flexible_calls = collect_targets(elements, profile)
+    if verify_scope(root, profile, targets, add_calls, flexible_calls):
+        if args.apply and not targets:
+            raise RuntimeError(tr("Library wave calls require manual review. No changes were written."))
+        print(tr("The following counts and checks cover map-level calls only."))
+    # Mixed maps may still wrap map-level calls. Guard every embedded library.
+    protected = [ET.tostring(lib) for lib in root.findall("Library")] if args.apply else []
+    del root
     pending = [parameter_id for parameter_id in targets if not is_wrapped(elements[parameter_id].group(0), elements, profile)]
     wrapped = len(targets) - len(pending)
 
@@ -226,7 +274,9 @@ def main() -> int:
     for start, end, replacement in sorted(replacements, reverse=True):
         text = text[:start] + replacement + text[end:]
 
-    ET.fromstring(text)
+    updated = ET.fromstring(text)
+    if protected != [ET.tostring(lib) for lib in updated.findall("Library")]:
+        raise RuntimeError(tr("Library wave calls require manual review. No changes were written."))
     updated_elements = build_element_index(text)
     updated_targets, _, _ = collect_targets(updated_elements, profile)
     remaining = [
