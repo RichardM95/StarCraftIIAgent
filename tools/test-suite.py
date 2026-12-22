@@ -229,6 +229,10 @@ def main() -> int:
     parser.add_argument("--retry-symlink-elevated", action="store_true",
                         help="Retry only the WinError 1314 directory symlink skip with Windows UAC.")
     args = parser.parse_args()
+    # One-shot validation must not leave a service holding the checkout open.
+    # Dedicated lifecycle tests explicitly opt in with an isolated identity.
+    os.environ.setdefault("SC2_COMPILER_SERVICE", "0")
+    os.environ.setdefault("SC2_GRAPH_SERVICE", "0")
     if args.retry_symlink_elevated and args.scope != "integration":
         parser.error(tr("--retry-symlink-elevated requires --scope integration"))
 

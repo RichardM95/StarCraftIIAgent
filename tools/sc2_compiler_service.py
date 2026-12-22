@@ -15,6 +15,7 @@ import zlib
 
 from sc2_graph_auto import _credential, _running
 from sc2_integration_runtime import process_lock
+from sc2_services import paused, receive
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
@@ -27,6 +28,8 @@ def settings():
     if os.name != 'nt' or os.getenv('SC2_COMPILER_SERVICE') == '0' or os.getenv('SC2_AGENT_RUNTIME_ROOT'):
         return None
     import ctypes
+    if paused(ROOT):
+        return None
     idle = int(os.getenv('SC2_COMPILER_IDLE_SECONDS', '300'))
     if not 1 <= idle <= 3600:
         return None
@@ -55,6 +58,8 @@ def exchange(folder, message):
         if not _running(folder):
             if message['op'] not in ('coverage', 'compile'):
                 return {'running': False}
+            if paused(ROOT):
+                return None
             endpoint.unlink(missing_ok=True)
             subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), folder.name],
                              cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -303,9 +308,11 @@ def serve(folder, idle):
         temp.replace(endpoint)
         deadline = time.monotonic() + idle
         try:
+            if paused(ROOT):
+                return
             while time.monotonic() < deadline:
                 try:
-                    conn = incoming.get(timeout=max(0, deadline - time.monotonic()))
+                    conn = receive(incoming, deadline, lambda: settings() == (folder, idle))
                 except queue.Empty:
                     break
                 with conn:
@@ -343,7 +350,8 @@ def serve(folder, idle):
 
 
 if __name__ == '__main__':
-    folder, idle = settings()
-    if folder.name == sys.argv[1]:
+    scope = settings()
+    if scope and scope[0].name == sys.argv[1]:
+        folder, idle = scope
         with process_lock(folder / 'owner.lock'):
             serve(folder, idle)

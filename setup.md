@@ -33,6 +33,12 @@ SC2Graph 在读取项目登记、来源选择和默认索引时会重新定位�
 
 `ok` 表示必需工具可用。另看 `project`、`registration`、`managed_casc` 和 `host_xsd`。项目未选时按下方流程初始化。不自动改写项目、全局配置或安装游戏。需要切换注册工作区时先运行 `python tools/sc2-integration.py --ui-language zh-CN stage-registration` 审阅差异。
 
+### 常驻服务与工作区迁移
+
+用 `python tools/sc2.py services status --ui-language zh-CN` 查看当前工作区的 SC2Compiler、编译子进程和 SC2Graph。管理命令使用 psutil，可用工作区虚拟环境运行。常规服务命令只针对当前配置。统一入口按启动脚本绝对路径识别同一工作区的不同解释器和旧配置，通过 Windows 管道核对服务进程。空闲时约每 10 秒复核配置，发现源码或项目配置已变化就退出。
+
+迁移或清理前先结束该工作区的写入任务，运行 `python tools/sc2.py services pause --timeout 30 --ui-language zh-CN`。暂停会阻止新服务启动，普通查询与编译回退到本地执行。仅在退出码为零且 `remaining_pids` 为空时继续。繁忙或归属无法核实的服务不强杀，等待任务结束后重试。命令仅检查当前用户可见的服务，不检查编辑器或其他程序占用。迁移后在新目录运行 `python tools/sc2.py services resume --ui-language zh-CN`，再进行环境自检。如只需退出当前实例，可用 `services stop`，下次请求可重新启动。测试套件默认关闭自动常驻，专项测试按需启用。
+
 ## ⚡ 快速开始清单
 
 源码 ZIP 或 Git 克隆提供通用技能、工具和参考资料。安装 Python 3.12 后，从仓库根目录运行 `python tools/check-source-download.py --ui-language zh-CN`。基础自检使用随附的只读样本，随后可按需初始化你自己的项目。项目配置、虚拟环境、凭据和运行记录由各用户在本机建立。

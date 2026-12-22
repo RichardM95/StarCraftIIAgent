@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: 6d8822d4988a196893dd194ec6ea24da2edcb5ab01f657069388fe6a7170eb3c -->
+<!-- translation-source: setup.md; sha256: b9926e8e3385a80473f066d8f65b0441eec9ceaea496756eab28f4d081382848 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -22,6 +22,12 @@ SC2Graph resolves managed snapshots again when reading project registrations, so
 Move source and lockfiles. Rebuild generated environments on the destination machine. Previous generated directories stay under `.runtime/recovery/` and failed replacement rolls back. Missing native DLLs can be restored from the local Git HEAD after digest verification. Inspect mismatched binaries manually. Obtain a complete archive if a ZIP lacks files.
 
 `ok` covers required tools. Check `project`, `registration`, `managed_casc` and `host_xsd` separately. Select a project as described below. Recovery leaves projects and global configuration untouched and does not install the game. To switch registrations, review `python tools/sc2-integration.py --ui-language en stage-registration` first.
+
+### Resident services and workspace moves
+
+Run `python tools/sc2.py services status --ui-language en` to inspect SC2Compiler, its child and SC2Graph in this checkout. The manager needs psutil and can run under the workspace virtual environment. Individual service commands address the current configuration. The manager matches absolute launch scripts across interpreters and earlier configurations and verifies Windows pipe ownership. Idle workers recheck their configuration about every ten seconds and retire when source or project configuration changes.
+
+Finish writes in this checkout before moving or cleaning it. Run `python tools/sc2.py services pause --timeout 30 --ui-language en` to block new workers while keeping direct queries and compilation available. Proceed only with exit code zero and empty `remaining_pids`. Busy or unverified processes are never forcibly terminated. Retry after outstanding work completes. This checks services visible to the current user and does not check editor or unrelated file handles. After moving, run `python tools/sc2.py services resume --ui-language en` in the new directory and inspect the environment. Use `services stop` for a one-time shutdown that permits automatic restart. The test suite disables automatic residency by default except for explicit service tests.
 
 ## Quick-start checklist
 

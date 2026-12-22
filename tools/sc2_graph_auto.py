@@ -14,6 +14,7 @@ import threading
 import time
 
 from sc2_integration_runtime import process_lock
+from sc2_services import paused, receive
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
@@ -26,6 +27,8 @@ def settings(local=False):
     config = ROOT / "agent-config.json"
     if (os.name != "nt" or not config.is_file() or os.environ.get("SC2_AGENT_RUNTIME_ROOT")
             or os.environ.get("SC2_GRAPH_SERVICE") == "0"):
+        return None
+    if paused(ROOT):
         return None
     idle = int(os.environ.get("SC2_GRAPH_IDLE_SECONDS", "300"))
     if not 1 <= idle <= 3600:
@@ -85,6 +88,8 @@ def _endpoint(folder, start, local=False):
         if not _running(folder):
             if not start:
                 return None
+            if paused(ROOT):
+                return None
             endpoint.unlink(missing_ok=True)
             # The child holds owner.lock until all its handles are closed.
             subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), folder.name, str(int(local))],
@@ -130,7 +135,8 @@ def request(message):
             alternate = settings(local=True)
             if not alternate:
                 return None
-            endpoint = _endpoint(alternate[0], not control, local=True)
+            folder = alternate[0]
+            endpoint = _endpoint(folder, not control, local=True)
         if not endpoint:
             return None
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
@@ -139,7 +145,15 @@ def request(message):
 
     def exchange():
         try:
-            result.put(_exchange(endpoint, message))
+            reply = _exchange(endpoint, message)
+            if message["op"] == "stop" and reply and not reply.get("running"):
+                deadline = time.monotonic() + 4
+                while _running(folder):
+                    if time.monotonic() >= deadline:
+                        result.put(None)
+                        return
+                    time.sleep(.025)
+            result.put(reply)
         except (OSError, EOFError, KeyError, ValueError, TypeError, AuthenticationError):
             result.put(None)
 
@@ -279,9 +293,11 @@ def _run(folder, idle, local):
         temp.replace(endpoint)
         deadline = time.monotonic() + idle
         try:
+            if paused(ROOT):
+                return
             while time.monotonic() < deadline:
                 try:
-                    conn = incoming.get(timeout=max(0, deadline - time.monotonic()))
+                    conn = receive(incoming, deadline, lambda: settings(local) == (folder, idle))
                 except queue.Empty:
                     break
                 with conn:

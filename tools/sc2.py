@@ -49,6 +49,7 @@ COMMANDS = {
     "strings": "audit-gamestrings-anchors.py", "cards": "audit-actor-and-card-integrity.py",
     "tests": "test-suite.py", "init": "init-project.py", "deploy": "deploy-mod.py",
     "integration": "sc2-integration.py", "env": "sc2_environment.py",
+    "services": "sc2_services.py",
 }
 
 
