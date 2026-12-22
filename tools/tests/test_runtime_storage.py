@@ -7,10 +7,12 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_storage as rs
+import runtime_idle as idle
 import sc2_integration_runtime as runtime
 from runtime_inventory import inventory
 
@@ -66,6 +68,88 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(rs.fingerprint(root), before)
         (folder / 'new').write_text('changed')
         self.assertNotEqual(rs.fingerprint(root), before)
+
+    def test_quota_includes_open_work_and_warns_before_overage(self):
+        old, new = self.finish(size=400), self.finish(size=400)
+        active = self.start()
+        self.store.limit = 1100
+        report = self.store.review()['projects'][str(self.source)]
+        self.assertEqual(report['pressure'], 'warning')
+        (Path(active['path']) / 'data').write_bytes(b'a' * 1100)
+        next_task = self.start()
+        totals = next_task['cleanup']['projects'][str(self.source)]
+        self.assertEqual(totals['pressure'], 'over')
+        self.assertGreater(totals['excess_bytes'], 0)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists() and Path(active['path']).exists())
+        self.assertEqual(self.store.records()[active['id']]['bytes'], 0)
+
+    def idle_task(self):
+        item = self.start()
+        path = Path(item['path'])
+        (path / 'empty').mkdir()
+        (path / 'data').write_bytes(b'original')
+        clock = patch.object(rs.time, 'time', return_value=item['created'] + rs.WEEK + 60)
+        clock.start()
+        self.addCleanup(clock.stop)
+        return item['id'], path
+
+    def test_idle_is_advisory_and_heartbeat_resets_it(self):
+        token, path = self.idle_task()
+        self.store.limit = 1
+        report = self.store.cleanup()
+        self.assertEqual(report['projects'][str(self.source)]['idle_review'], [token])
+        self.assertTrue(path.exists())
+        idle.heartbeat(self.store, token)
+        self.assertFalse(self.store.review()['rows'][0].get('idle_review'))
+        with self.assertRaisesRegex(ValueError, 'recent_activity'):
+            idle.archive_task(self.store, token, apply=True)
+
+    def test_idle_archive_restore_and_explicit_retirement(self):
+        token, path = self.idle_task()
+        preview = idle.archive_task(self.store, token)
+        self.assertFalse(Path(preview['destination']).exists())
+        with self.assertRaisesRegex(ValueError, 'verified_archive_required'):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        saved = idle.archive_task(self.store, token, apply=True)
+        self.assertEqual(idle.archive_task(self.store, token, apply=True), saved)
+        with zipfile.ZipFile(saved['archive']) as bundle:
+            target = self.workspace / 'restored'
+            bundle.extractall(target)
+            self.assertEqual((target / 'data').read_bytes(), b'original')
+            self.assertTrue((target / 'empty').is_dir())
+        self.assertFalse(idle.archive_task(self.store, token, retire=True)['removed'])
+        self.assertTrue(path.exists())
+        self.assertTrue(idle.archive_task(self.store, token, retire=True, apply=True)['removed'])
+        self.assertFalse(path.exists())
+        self.assertNotIn(token, self.store.records())
+        self.assertTrue(Path(saved['archive']).exists())
+
+    def test_archive_damage_prevents_retirement(self):
+        token, path = self.idle_task()
+        archive = Path(idle.archive_task(self.store, token, apply=True)['archive'])
+        with archive.open('ab') as stream:
+            stream.write(b'changed')
+        with self.assertRaisesRegex(ValueError, 'archive_checksum_changed'):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        self.assertTrue(path.exists())
+        self.assertIn(token, self.store.records())
+
+    def test_idle_lease_pin_and_content_recheck(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        with self.store.lease(token), self.assertRaises(BlockingIOError):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        data = path / 'data'
+        before = data.stat()
+        data.write_bytes(b'modified')
+        os.utime(data, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with self.assertRaises(ValueError):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        self.store.pin(token, True)
+        with self.assertRaisesRegex(ValueError, 'protected_task'):
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        self.assertEqual(data.read_bytes(), b'modified')
 
     def test_default_project_quota_boundary(self):
         limit = 32 * 1024**3

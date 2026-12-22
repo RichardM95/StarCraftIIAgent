@@ -90,7 +90,7 @@ def _raise(error):
     raise error
 
 
-def fingerprint(path, *, tests=False):
+def fingerprint(path, *, tests=False, activity=None):
     """Compare identities, tree membership and file metadata before reclamation."""
     h = hashlib.sha256()
     stack = [guard(path)]
@@ -101,6 +101,8 @@ def fingerprint(path, *, tests=False):
             for entry in sorted(entries, key=lambda e: e.name):
                 # On Windows DirEntry.stat() omits file IDs and hard link counts.
                 info = os.stat(entry.path, follow_symlinks=False)
+                if activity is not None:
+                    activity['latest'] = max(activity['latest'], info.st_mtime, info.st_ctime)
                 # pytest creates test_namecurrent links and a junction fixture.
                 # Only disposable test runs may own these leaves. Never descend.
                 if tests and (stat.S_ISLNK(info.st_mode) or
@@ -142,7 +144,7 @@ def decide(rows, limit=LIMIT, now=None):
         grouped.setdefault(item['project'], []).append(item)
     totals = {}
     for project, group in grouped.items():
-        remaining = sum(r['bytes'] for r in group)
+        remaining = sum(r.get('quota_bytes', r['bytes']) for r in group)
         counts = {}
         candidates = []
         for row in sorted(group, key=lambda r: r['finished'], reverse=True):
@@ -165,13 +167,15 @@ def decide(rows, limit=LIMIT, now=None):
                     continue
                 row['reason'] = 'older_than_last_three'
             row['remove'] = True
-            remaining -= row['bytes']
+            remaining -= row.get('quota_bytes', row['bytes'])
         for row in reversed(candidates):
             if remaining <= limit:
                 break
             row.update(remove=True, reason='quota')
-            remaining -= row['bytes']
-        totals[project] = dict(projected_bytes=remaining, over_limit=remaining > limit)
+            remaining -= row.get('quota_bytes', row['bytes'])
+        recorded = sum(r['bytes'] for r in group if not r['remove'])
+        totals[project] = dict(projected_bytes=recorded, over_limit=recorded > limit,
+                               quota_after_bytes=remaining)
     return totals
 
 
@@ -218,13 +222,16 @@ class Store:
         name = slug(name)
         with self.lock():
             records = self.records()
-            self._sweep(records, project)
+            cleanup = self._sweep(records, project, monitor=purpose in PURPOSES)
             guard(parent).mkdir(parents=True, exist_ok=True)
             seq = max([int(m[1]) for p in parent.iterdir()
                        if (m := re.match(date + r'-(\d+)-', p.name))] or [0]) + 1
             area = parent / f'{date}-{seq:03d}-{name}'
             area.mkdir()
-            return self._register(records, area, project, purpose, 'task', project)
+            item = self._register(records, area, project, purpose, 'task', project)
+            if purpose in PURPOSES:
+                return dict(item, cleanup=cleanup)
+            return item
 
     def _register(self, records, area, project, purpose, kind, source):
         token = uuid.uuid4().hex
@@ -277,6 +284,8 @@ class Store:
             item = records[token]
             self._verify(item)
             item['pinned'] = value
+            if item['status'] == 'active':
+                item['heartbeat'] = time.time()
             write(self.index, records)
             return item
 
@@ -296,9 +305,10 @@ class Store:
                 except (OSError, ValueError, KeyError, TypeError):
                     pass  # Never walk an unverified directory to estimate its size.
             write(self.index, records)
-            return dict(task=item, cleanup=self._sweep(records, item['project']))
+            return dict(task=item, cleanup=self._sweep(
+                records, item['project'], monitor=item['purpose'] in PURPOSES))
 
-    def review(self, records=None, project=None, *, inspect=True):
+    def review(self, records=None, project=None, *, inspect=True, monitor=True, measured=None):
         rows = []
         for item in (self.records() if records is None else records).values():
             if project and item['project'] != project:
@@ -322,14 +332,20 @@ class Store:
         for row in rows:
             if row['purpose'] == 'galaxy-builds' and Path(row['path']).name in referenced:
                 row['reason'] = 'package_dependency'
+        if monitor:
+            from runtime_idle import monitor_rows
+            monitor_rows(self, rows, measured)
         projects = decide(rows, self.limit)
+        if monitor:
+            from runtime_idle import pressure
+            pressure(rows, projects, self.limit, set())
         return dict(rows=rows, projects=projects, limit_bytes=self.limit,
                     eligible_bytes=sum(r['bytes'] for r in rows if r['remove']))
 
     def usage(self, records, inventory_rows):
         """Report current logical bytes separately from the retention plan."""
-        report = self.review(records)
         measured = {Path(r['path']): r for r in inventory_rows if r['category'] == 'managed'}
+        report = self.review(records, measured=measured)
         for totals in report['projects'].values():
             totals.update(measured_bytes=0, measurement_incomplete=False)
         for item in records.values():
@@ -346,10 +362,10 @@ class Store:
 
     def cleanup(self):
         with self.lock():
-            return self._sweep(self.records(), None)
+            return self._sweep(self.records(), None, monitor=True)
 
-    def _sweep(self, records, project):
-        plan = self.review(records, project, inspect=False)
+    def _sweep(self, records, project, *, monitor=False):
+        plan = self.review(records, project, inspect=False, monitor=monitor)
         removed, skipped = [], []
         for row in plan['rows']:
             if not row['remove']:
@@ -376,6 +392,9 @@ class Store:
             totals['projected_bytes'] += item['bytes']
         for totals in projects.values():
             totals['over_limit'] = totals['projected_bytes'] > self.limit
+        if monitor:
+            from runtime_idle import pressure
+            pressure(plan['rows'], projects, self.limit, set(removed))
         return dict(removed=removed, skipped=skipped, projects=projects)
 
     def lease(self, token, *, timeout=0):
@@ -383,7 +402,7 @@ class Store:
             raise ValueError('Invalid owner ID')
         return process_lock(guard(self.meta / 'locks' / (token[:2] + '.lock')), timeout=timeout)
 
-    def _retire(self, path, *, tests=False):
+    def _retire(self, path, *, tests=False, recheck=None):
         # Keep a closed task out of future project routing. Never follow a linked tree.
         aliases, readonly = check_available(path, tests=tests)
         for member in readonly:
@@ -401,11 +420,15 @@ class Store:
                 raise ValueError('changed_fixture_link')
         routing = runtime_base() / 'sc2/routing.json'
         if not routing.exists() or not path.is_relative_to(self.base / 'projects'):
+            if recheck:
+                recheck()
             shutil.rmtree(guard(path))
             return
         with process_lock(guard(routing.with_name('routing.lock')), timeout=2):
             index = read(routing)
             keep = {key: value for key, value in index.items() if not Path(value).is_relative_to(path)}
+            if recheck:
+                recheck()
             shutil.rmtree(guard(path))
             if keep != index:
                 write(routing, keep)

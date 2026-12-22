@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manage disposable SC2 tasks. Historical directories are inventory-only."""
 import json
+import zipfile
 from pathlib import Path
 
 from sc2_i18n import UIArgumentParser, run_cli
@@ -26,6 +27,13 @@ def main():
         action.add_argument('id')
         if name == 'finish':
             action.add_argument('--failed', action='store_true')
+    sub.add_parser('heartbeat').add_argument('id')
+    for name in ('archive', 'retire'):
+        action = sub.add_parser(name)
+        action.add_argument('id')
+        action.add_argument('--apply', action='store_true')
+        if name == 'retire':
+            action.add_argument('--confirm-inactive', action='store_true')
     cleanup = sub.add_parser('cleanup')
     cleanup.add_argument('--manifest', type=Path)
     mode = cleanup.add_mutually_exclusive_group()
@@ -44,6 +52,14 @@ def main():
             if args.source and (not args.source.is_dir() or args.source.suffix.lower() not in ('.sc2mod', '.sc2map')):
                 raise ValueError('Expected a Components .SC2Mod or .SC2Map directory')
             result = store.start(args.name, args.purpose, args.source)
+        elif args.command == 'heartbeat':
+            from runtime_idle import heartbeat
+            result = heartbeat(store, args.id)
+        elif args.command in ('archive', 'retire'):
+            from runtime_idle import archive_task
+            if args.command == 'retire' and args.apply and not args.confirm_inactive:
+                parser.error('retire --apply requires --confirm-inactive')
+            result = archive_task(store, args.id, retire=args.command == 'retire', apply=args.apply)
         elif args.command == 'finish':
             result = store.finish(args.id, args.failed)
         elif args.command in ('pin', 'unpin'):
@@ -60,7 +76,7 @@ def main():
             result = store.review()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False))
         return 1
 

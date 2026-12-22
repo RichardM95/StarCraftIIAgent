@@ -9,8 +9,12 @@
 - `start "天赋调整" --purpose development` 默认选用当前项目，可传 `--source <Components目录>`。返回任务 `id` 和 `path`，按项目、用途、日期、序号、名称分组。用途还可选 `validation`、`offline-test`、`diagnostics`。同一任务内的副本共用父目录，工具状态放在该任务的 `_state` 下。
 - 交付、恢复资料和正式源码留在任务目录之外。需要长期保留时执行 `pin <id>`，取消用 `unpin <id>`。确认所有使用者退出后执行 `finish <id>`，失败或中断后用 `finish <id> --failed`。未结束的任务不会自动删除。
 - `list` 查看登记记录，`usage --inventory` 只读统计历史目录及来源。总量按文件逻辑大小计算，跳过链接，部分无法访问的目录列入 `incomplete`。历史分类仅供人工复查。使用 `cleanup --dry-run` 预览，`cleanup --apply` 重新核对并回收符合条件的登记目录。
-- 清理结果的 `projected_bytes` 统计所有保留记录的登记大小，含跳过项。用 `usage` 的 `managed.projects` 查看实测逻辑大小 `measured_bytes` 和超额状态 `measured_over_limit`。若 `measurement_incomplete` 为真且已知大小未超额，状态为 `null`。实测值不改变清理权限。
+- 清理结果的 `projected_bytes` 统计所有保留记录的登记大小，含跳过项。用 `usage` 的 `managed.projects` 查看实测逻辑大小 `measured_bytes` 和超额状态 `measured_over_limit`。若 `measurement_incomplete` 为真且已知大小未超额，状态为 `null`。实测值参与配额判断，受保护任务仍不可自动清理。
 - 开始和结束任务时按项目自动回收，每种用途保留最近 3 次成功结果，超过 32 GiB 时优先清理旧结果，各用途至少留最近一次。失败保留 7 天，成功的集成测试夹具立即释放。被固定、仍在使用、发生变化、含恢复文件或无法确认归属的目录受保护。超限查看 `projects` 和 `skipped`。
+- 任务开始、结束及清理时按项目检查占用。查看 `cleanup.projects`（清理命令直接看 `projects`）的 `quota_bytes`、`pressure` 和 `excess_bytes`。达到 80% 提醒，超过配额优先回收可清理结果。若 `quota_incomplete` 为真，先用 `usage --inventory` 排查。保护项可能使占用持续超限。
+- `list` 和 `usage` 的 `idle_review` 列出至少连续 7 天没有心跳或目录内容变化的未固定活动任务，仅供复核。长时间只读使用时执行 `heartbeat <id>` 续期。核查进程、脚本引用和恢复需要，无法确认时保留或固定。
+- 用 `archive <id>` 预览，加 `--apply` 在工作区同级的 `<工作区名>-data/archives/<项目名>/idle/<id>/` 创建 ZIP，逐文件解压比对并保存 `verified.json`。相同快照复用已验证归档。归档单独占用磁盘，不计入临时配额。恢复时核对 SHA-256，解压到新的空目录，勿覆盖源码或直接导回登记表。
+- `retire <id>` 重新核验归档。仅确认所有使用者退出且无外部引用后执行 `retire <id> --apply --confirm-inactive`。活动恢复、固定、占用、探针未结束或核验失败均阻止回收。常规清理不会删除活动任务或归档。
 - 普通离线打包校验后释放组装目录，运行探针保留到最终状态，以支持稍后启动。带运行标记的构建不复用。旧项目 ID 与历史产物路径保持有效。
 
 套件保存通用规则、工具、技能和参考；项目事实跟随项目资料目录，运行文件集中到 runtime/。
