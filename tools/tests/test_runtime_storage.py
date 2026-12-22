@@ -357,6 +357,26 @@ class StorageTests(unittest.TestCase):
                 archives.publish_directory(source, target)
         self.assertTrue(source.is_dir() and target.is_dir())
 
+    def test_library_switch_routes_reads_and_writes_and_preserves_legacy_files(self):
+        home = archives.archive_home(self.store, self.source)
+        active = home / 'active-files-v1'
+        active.mkdir(parents=True)
+        legacy = home / 'retained.zip'
+        legacy.write_bytes(b'preserve')
+        with self.assertRaisesRegex(ValueError, 'invalid_active_archive_library'):
+            archives.project_folder(self.store, self.source)
+        rs.write(active / 'library.json', dict(format='files-v1', project=home.name))
+        token, _ = self.idle_task()
+        saved = idle.archive_task(self.store, token, apply=True)
+        self.assertTrue(Path(saved['archive']).is_relative_to(active))
+        report = archives.inventory(self.store, self.source, verify=True)
+        self.assertEqual((report['count'], report['untracked'], report['errors']), (1, [], []))
+        with self.assertRaisesRegex(ValueError, 'protected_destination'):
+            archives.destination_guard(self.store, self.source, home / 'backup')
+        active.rename(self.workspace / 'retained-library')
+        self.assertEqual(archives.project_folder(self.store, self.source), home)
+        self.assertEqual(legacy.read_bytes(), b'preserve')
+
     def test_compact_library_is_independent_and_never_overwrites(self):
         from runtime_file_store import compact
         token, path = self.idle_task()

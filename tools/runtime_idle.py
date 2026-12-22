@@ -149,9 +149,8 @@ def content_digest(path):
 
 
 def archive_folder(store, item):
-    root = store.base.parent
-    return guard(root.with_name(root.name + '-data') / 'archives' /
-                 rs.slug(Path(item['project']).stem) / 'idle' / item['id'])
+    from runtime_archives import project_folder
+    return guard(project_folder(store, item['project']) / 'idle' / item['id'])
 
 
 def automatic_plan(store, rows, projects, removed):

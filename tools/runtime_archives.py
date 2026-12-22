@@ -25,9 +25,20 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def project_folder(store, project):
+def archive_home(store, project):
     root = store.base.parent
     return guard(root.with_name(root.name + '-data') / 'archives' / rs.slug(Path(project).stem))
+
+
+def project_folder(store, project):
+    """Select a verified library by directory rename, preserving legacy ZIP paths."""
+    home = archive_home(store, project)
+    active = guard(home / 'active-files-v1')
+    if not active.exists():
+        return home
+    require(active.is_dir() and rs.read(active / 'library.json') ==
+            dict(format='files-v1', project=home.name), 'invalid_active_archive_library')
+    return active
 
 
 def sha(path):
@@ -311,7 +322,7 @@ def select(report, key):
 def destination_guard(store, project, destination):
     target = guard(destination)
     require(target.parent.is_dir() and not target.exists(), 'new_destination_required')
-    root = project_folder(store, project).parent
+    root = archive_home(store, project).parent
     require('publish' not in {part.casefold() for part in target.parts}
             and not any(target.is_relative_to(p) for p in (root, store.base, Path(project))),
             'protected_destination')
@@ -440,7 +451,7 @@ def cleanup(store, project, key, backup=None, apply=False, confirmed=False):
                 return result
             require(confirmed and backup, 'confirmed_backup_required')
             backup = guard(backup)
-            require(not backup.is_relative_to(Path(report['root']).parent)
+            require(not backup.is_relative_to(archive_home(store, project).parent)
                     and not backup.is_relative_to(store.base), 'managed_backup')
             check_bundle(row)
             exported = backup_row(backup, key)
