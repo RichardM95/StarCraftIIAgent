@@ -37,6 +37,21 @@ def main():
         action.add_argument('--apply', action='store_true')
         if name == 'retire':
             action.add_argument('--confirm-inactive', action='store_true')
+    archives = sub.add_parser('archives')
+    archives.add_argument('--verify', action='store_true')
+    for action in ('restore', 'archive-export'):
+        transfer = sub.add_parser(action)
+        transfer.add_argument('key')
+        transfer.add_argument('destination', type=Path)
+        if action == 'restore':
+            transfer.add_argument('--backup', type=Path)
+    purge = sub.add_parser('archive-cleanup')
+    purge.add_argument('key')
+    purge.add_argument('--backup', type=Path)
+    purge.add_argument('--confirm-unused', action='store_true')
+    mode = purge.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true')
+    mode.add_argument('--dry-run', action='store_true')
     cleanup = sub.add_parser('cleanup')
     cleanup.add_argument('--manifest', type=Path)
     mode = cleanup.add_mutually_exclusive_group()
@@ -45,7 +60,21 @@ def main():
     args = parser.parse_args()
     try:
         store = Store()
-        if args.command == 'usage':
+        if args.command in ('archives', 'restore', 'archive-export', 'archive-cleanup'):
+            import runtime_archives as catalog
+            from sc2_paths import project_identity_path, load_project_config
+            project = project_identity_path(WORKSPACE, load_project_config(WORKSPACE))
+            if not project:
+                raise ValueError('Select a project')
+            if args.command == 'archives':
+                result = catalog.inventory(store, project, verify=args.verify)
+            elif args.command == 'restore':
+                result = catalog.restore(store, project, args.key, args.destination, args.backup)
+            elif args.command == 'archive-export':
+                result = catalog.export(store, project, args.key, args.destination)
+            else:
+                result = catalog.cleanup(store, project, args.key, args.backup, args.apply, args.confirm_unused)
+        elif args.command == 'usage':
             records = store.records()
             result = inventory(WORKSPACE, {Path(r['path']) for r in records.values()})
             result['managed'] = store.usage(records, result['rows'])
@@ -81,7 +110,7 @@ def main():
         else:
             result = store.review()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        return int(args.command == 'archives' and bool(result['errors']))
     except (KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=False))
         return 1

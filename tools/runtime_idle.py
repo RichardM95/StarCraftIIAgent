@@ -1,11 +1,8 @@
 """Idle detection, automatic archiving and verified retirement of released tasks."""
 import hashlib
-import os
 from pathlib import Path
-import shutil
 import stat
 import time
-import uuid
 import zipfile
 import zlib
 
@@ -100,14 +97,16 @@ def digest(stream):
     return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verify(path, archive):
-    # Read every decompressed byte against its original, including the owner marker.
+def verify(path, archive, *, shared=False):
+    # Shared ZIPs keep the owner in the per-task receipt.
     with guard(archive).open('rb') as data:
         checksum = digest(data)
         data.seek(0)
         with zipfile.ZipFile(data) as bundle:
             names = set()
             for child, name in members(path):
+                if shared and name == rs.OWNER:
+                    continue
                 names.add(name)
                 if name.endswith('/'):
                     if not bundle.getinfo(name).is_dir():
@@ -233,8 +232,9 @@ def _archive_locked(store, records, token, *, retire, apply, expected=None):
     if retire and not matches:
         raise ValueError('verified_archive_required')
     if matches:
-        archive = guard(folder / (uuid.UUID(saved['version']).hex + '.zip'))
-        if verify(path, archive) != saved['sha256']:
+        from runtime_archives import archive_path
+        archive = archive_path(folder, saved)
+        if verify(path, archive, shared='payload' in saved) != saved['sha256']:
             raise ValueError('archive_checksum_changed')
         result.update(archive=str(archive), sha256=saved['sha256'])
         if retire and apply:
@@ -250,20 +250,8 @@ def _archive_locked(store, records, token, *, retire, apply, expected=None):
             result['removed'] = True
     elif apply:
         folder.mkdir(parents=True, exist_ok=True)
-        if shutil.disk_usage(folder).free < snapshot['bytes'] + 64 * 1024**2:
-            raise OSError('insufficient_archive_space')
-        version = uuid.uuid4().hex
-        archive = guard(folder / (version + '.zip'))
-        with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=1,
-                             strict_timestamps=False) as bundle:
-            for child, name in members(path):
-                bundle.write(child, name)
-        with archive.open('r+b') as stream:
-            os.fsync(stream.fileno())
-        checksum = verify(path, archive)
-        if idle_snapshot(store, item, time.time()) != snapshot:
-            raise ValueError('source_changed')
-        rs.write(receipt, dict(item=item, snapshot=snapshot, version=version, sha256=checksum))
+        from runtime_archives import save
+        archive, checksum = save(store, item, snapshot, path, folder, saved)
         result.update(archive=str(archive), sha256=checksum)
     else:
         result['destination'] = str(folder)

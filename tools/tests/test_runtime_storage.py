@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_storage as rs
 import runtime_idle as idle
+import runtime_archives as archives
 import sc2_integration_runtime as runtime
 from runtime_inventory import inventory
 
@@ -176,11 +177,128 @@ class StorageTests(unittest.TestCase):
     def test_no_space_preserves_released_task_and_allows_start(self):
         token, path = self.idle_task()
         idle.release(self.store, token)
-        with patch.object(idle.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)):
+        with patch.object(archives.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)):
             report = self.start()['cleanup']
         self.assertIn('insufficient_archive_space', report['skipped'][0]['reason'])
         self.assertTrue(path.exists())
         self.assertIn(token, self.store.records())
+
+    def test_identical_archives_share_payload_and_restore_separate_owners(self):
+        first = self.start()
+        path = Path(first['path'])
+        (path / 'empty').mkdir()
+        (path / 'data').write_bytes(b'original')
+        second, other = self.idle_task()
+        for token in (first['id'], second):
+            idle.archive_task(self.store, token, apply=True)
+            idle.archive_task(self.store, token, retire=True, apply=True)
+        report = archives.inventory(self.store, self.source, verify=True)
+        self.assertEqual((report['count'], report['payloads']), (2, 1))
+        self.assertEqual(report['shared_savings'], report['zip_bytes'])
+        for row in report['rows']:
+            target = self.workspace / row['id']
+            archives.restore(self.store, self.source, row['key'], target)
+            self.assertEqual(rs.read(target / rs.OWNER), row['id'])
+            self.assertTrue((target / 'empty').is_dir())
+            self.assertEqual((target / 'data').read_bytes(), b'original')
+            with self.assertRaises(ValueError):
+                archives.restore(self.store, self.source, row['key'], target)
+            backup = self.workspace / ('backup-' + row['id'])
+            archives.export(self.store, self.source, row['key'], backup)
+            plan = archives.cleanup(self.store, self.source, row['key'])
+            self.assertFalse(plan['removed'])
+            result = archives.cleanup(self.store, self.source, row['key'], backup, True, True)
+            self.assertEqual(Path(row['archive']).exists(), result['shared'])
+            archives.restore(self.store, self.source, row['key'], backup / 'restore', backup)
+            self.assertEqual((backup / 'restore/data').read_bytes(), b'original')
+        self.assertFalse(archives.inventory(self.store, self.source)['rows'])
+
+    def test_archive_quota_preserves_source_and_reports_warning(self):
+        token, path = self.idle_task()
+        idle.release(self.store, token)
+        with patch.object(archives, 'LIMIT', 1):
+            result = self.store.cleanup()
+            self.assertIn('archive_quota_exceeded', result['skipped'][0]['reason'])
+            self.assertTrue(path.exists())
+        idle.archive_task(self.store, token, apply=True)
+        size = archives.inventory(self.store, self.source)['bytes']
+        for limit, expected in [(size - 1, 'over'), (size, 'warning'), (size * 2, 'ok')]:
+            with patch.object(archives, 'LIMIT', limit):
+                self.assertEqual(archives.inventory(self.store, self.source)['pressure'], expected)
+
+    def test_archive_cleanup_requires_intact_backup_and_retirement(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        row = archives.inventory(self.store, self.source)['rows'][0]
+        backup = self.workspace / 'external'
+        archives.export(self.store, self.source, row['key'], backup)
+        with self.assertRaisesRegex(ValueError, 'registered_task'):
+            archives.cleanup(self.store, self.source, row['key'], backup, True, True)
+        idle.archive_task(self.store, token, retire=True, apply=True)
+        with self.assertRaisesRegex(ValueError, 'confirmed_backup'):
+            archives.cleanup(self.store, self.source, row['key'], backup, True)
+        with self.store.lease(token), self.assertRaises(BlockingIOError):
+            archives.cleanup(self.store, self.source, row['key'], backup, True, True)
+        (backup / 'payload.zip').write_bytes(b'incomplete')
+        with self.assertRaisesRegex(ValueError, 'backup_mismatch'):
+            archives.cleanup(self.store, self.source, row['key'], backup, True, True)
+        self.assertTrue(Path(row['archive']).is_file())
+        unknown = Path(row['archive']).parent / 'other.zip'
+        unknown.write_bytes(b'unknown')
+        report = archives.inventory(self.store, self.source)
+        self.assertEqual(report['untracked'], [str(unknown)])
+        with self.assertRaisesRegex(ValueError, 'incomplete_archive_inventory'):
+            archives.cleanup(self.store, self.source, row['key'])
+        self.assertTrue(unknown.exists())
+
+    def test_archive_restore_blocks_traversal_and_corruption(self):
+        token, path = self.idle_task()
+        idle.archive_task(self.store, token, apply=True)
+        row = archives.inventory(self.store, self.source)['rows'][0]
+        archive = Path(row['archive'])
+        target = self.workspace / 'output'
+        with zipfile.ZipFile(archive, 'a') as bundle:
+            bundle.writestr('../escape', 'x')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            archives.restore(self.store, self.source, row['key'], target)
+        receipt = Path(row['receipt'])
+        rs.write(receipt, dict(rs.read(receipt), sha256=archives.sha(archive)))
+        with self.assertRaisesRegex(ValueError, 'unsafe_member'):
+            archives.restore(self.store, self.source, row['key'], target)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.workspace / 'escape').exists())
+
+    def test_archive_keeps_old_snapshot_when_task_changes(self):
+        token, path = self.idle_task()
+        first = idle.archive_task(self.store, token, apply=True)
+        (path / 'data').write_bytes(b'new')
+        second = idle.archive_task(self.store, token, apply=True)
+        self.assertNotEqual(first['archive'], second['archive'])
+        report = archives.inventory(self.store, self.source, verify=True)
+        self.assertEqual((report['count'], report['payloads']), (2, 2))
+        for row in report['rows']:
+            target = self.workspace / row['key']
+            archives.restore(self.store, self.source, row['key'], target)
+            expected = b'original' if row['archive'] == first['archive'] else b'new'
+            self.assertEqual((target / 'data').read_bytes(), expected)
+
+    def test_restore_pre_shared_zip_with_owner(self):
+        token, path = self.idle_task()
+        item = self.store.records()[token]
+        folder = idle.archive_folder(self.store, item)
+        folder.mkdir(parents=True)
+        version = 'a' * 32
+        archive = folder / (version + '.zip')
+        with zipfile.ZipFile(archive, 'x') as bundle:
+            for member, name in idle.members(path):
+                bundle.write(member, name)
+        rs.write(folder / 'verified.json', dict(item=item, version=version,
+                 snapshot=idle.idle_snapshot(self.store, item, rs.time.time()), sha256=archives.sha(archive)))
+        key = token + '-' + version
+        target = self.workspace / 'old-version'
+        archives.restore(self.store, self.source, key, target)
+        self.assertEqual((target / 'data').read_bytes(), b'original')
+        self.assertEqual(rs.read(target / rs.OWNER), token)
 
     def test_idle_is_advisory_and_heartbeat_resets_it(self):
         token, path = self.idle_task()

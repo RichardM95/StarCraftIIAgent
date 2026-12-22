@@ -230,6 +230,11 @@ class Store:
             area.mkdir()
             item = self._register(records, area, project, purpose, 'task', project)
             if purpose in PURPOSES:
+                if project not in cleanup['projects']:
+                    from runtime_archives import summary
+                    cleanup['projects'][project] = dict(projected_bytes=0, over_limit=False,
+                        quota_bytes=0, quota_incomplete=False, pressure='ok', excess_bytes=0,
+                        idle_review=[], archive_usage=summary(self, project))
                 return dict(item, cleanup=cleanup)
             return item
 
@@ -351,6 +356,10 @@ class Store:
         """Report current logical bytes separately from the retention plan."""
         measured = {Path(r['path']): r for r in inventory_rows if r['category'] == 'managed'}
         report = self.review(records, measured=measured)
+        from runtime_archives import summary
+        for project, totals in report['projects'].items():
+            if project != '_suite':
+                totals['archive_usage'] = summary(self, project)
         for totals in report['projects'].values():
             totals.update(measured_bytes=0, measurement_incomplete=False)
         for item in records.values():
@@ -410,6 +419,10 @@ class Store:
                     totals['projected_bytes'] -= row['bytes']
                     totals['over_limit'] = totals['projected_bytes'] > self.limit
             pressure(plan['rows'], projects, self.limit, set(removed))
+            from runtime_archives import summary
+            for name, totals in projects.items():
+                if name != '_suite':
+                    totals['archive_usage'] = summary(self, name)
         return dict(removed=removed, skipped=skipped, projects=projects,
                     archives=archives if monitor else [])
 
