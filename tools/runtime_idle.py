@@ -1,11 +1,13 @@
-"""Advisory idle detection and explicit, verified retirement of open tasks."""
+"""Idle detection, automatic archiving and verified retirement of released tasks."""
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import stat
 import time
 import uuid
 import zipfile
+import zlib
 
 import runtime_storage as rs
 from runtime_inventory import guard, linked, measure
@@ -43,7 +45,8 @@ def monitor_rows(store, rows, measured):
                     not row['pinned'] and now - row['created'] >= rs.WEEK):
                 with store.lease(row['id']):
                     snapshot = idle_snapshot(store, row, now)
-                    row.update(idle_review=True, last_activity=snapshot['last_activity'])
+                    row.update(idle_review=True, last_activity=snapshot['last_activity'],
+                               idle_snapshot=dict(bytes=snapshot['bytes'], signature=snapshot['signature']))
         except (ValueError, OSError, KeyError, TypeError) as exc:
             if 'quota_bytes' not in row:
                 row['quota_incomplete'] = True
@@ -69,6 +72,7 @@ def heartbeat(store, token):
         if item['kind'] != 'task' or item['status'] != 'active':
             raise ValueError('not_active_task')
         store._verify(item)
+        item.pop('release', None)
         item['heartbeat'] = time.time()
         rs.write(store.index, records)
         return item
@@ -117,52 +121,150 @@ def verify(path, archive):
     return checksum
 
 
+def release(store, token):
+    """Record explicit end of use for one unchanged task, without deleting it."""
+    with store.lock(), store.lease(token):
+        records = store.records()
+        item = records[token]
+        if (item['id'] != token or item['kind'] != 'task' or item['purpose'] not in rs.PURPOSES
+                or item['status'] != 'active' or item['pinned'] or 'protected' in item):
+            raise ValueError('protected_task')
+        path = store._verify(item)
+        rs.check_available(path)
+        snapshot = store._snapshot(item)
+        checksum = content_digest(path)
+        if store._snapshot(item) != snapshot:
+            raise ValueError('source_changed')
+        item['release'] = dict(snapshot=snapshot, sha256=checksum, confirmed=time.time())
+        rs.write(store.index, records)
+        return item
+
+
+def content_digest(path):
+    result = hashlib.sha256()
+    for member, name in members(path):
+        if not name.endswith('/'):
+            with member.open('rb') as stream:
+                result.update(name.encode('utf8') + b'\0' + digest(stream).encode('ascii'))
+    return result.hexdigest()
+
+
+def archive_folder(store, item):
+    root = store.base.parent
+    return guard(root.with_name(root.name + '-data') / 'archives' /
+                 rs.slug(Path(item['project']).stem) / 'idle' / item['id'])
+
+
+def automatic_plan(store, rows, projects, removed):
+    """Preview at most one new archive per project after ordinary retention."""
+    planned = []
+    selected = set()
+    for row in sorted(rows, key=lambda r: ('release' not in r, r.get('last_activity', 0))):
+        project = row['project']
+        if not row.get('idle_review') or row['id'] in removed or project in selected:
+            continue
+        totals = projects[project]
+        if totals['quota_incomplete']:
+            continue
+        if 'release' in row:
+            if row['release'].get('snapshot') != row['idle_snapshot']:
+                continue
+            action = 'archive_and_retire'
+        elif totals.get('quota_after_bytes', totals['quota_bytes']) * 5 >= store.limit * 4:
+            try:
+                receipt = rs.read(archive_folder(store, row) / 'verified.json')
+                if receipt and receipt['snapshot']['signature'] == row['idle_snapshot']['signature']:
+                    continue
+            except (ValueError, KeyError, TypeError, OSError):
+                continue
+            action = 'archive_only'
+        else:
+            continue
+        selected.add(project)
+        planned.append(dict(id=row['id'], action=action))
+    return planned
+
+
+def maintain_locked(store, records, actions, removed, skipped):
+    """The caller holds the storage lock. Never infer release from age or size."""
+    results = []
+    for action in actions:
+        token = action['id']
+        try:
+            with store.lease(token):
+                item = records[token]
+                path = store._verify(item)
+                rs.check_available(path)
+                if action['action'] == 'archive_and_retire':
+                    if content_digest(path) != item['release']['sha256']:
+                        raise ValueError('release_changed')
+                result = _archive_locked(store, records, token, retire=False, apply=True)
+                if action['action'] == 'archive_and_retire':
+                    result = _archive_locked(store, records, token, retire=True, apply=True,
+                                             expected=item['release']['sha256'])
+                    removed.append(token)
+                results.append(result)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile,
+                zipfile.LargeZipFile, EOFError, zlib.error) as exc:
+            skipped.append(dict(id=token, reason=str(exc)))
+    return results
+
+
 def archive_task(store, token, *, retire=False, apply=False):
     # The ZIP and receipt live outside the disposable runtime and Git checkout.
     with store.lock(), store.lease(token):
         records = store.records()
-        item = records[token]
-        if item['id'] != token:
-            raise ValueError('owner_mismatch')
-        snapshot = idle_snapshot(store, item, time.time())
-        path = store._verify(item)
-        root = store.base.parent
-        folder = guard(root.with_name(root.name + '-data') / 'archives' /
-                       rs.slug(Path(item['project']).stem) / 'idle' / token)
-        receipt = folder / 'verified.json'
-        result = dict(id=token, path=str(path), snapshot=snapshot, removed=False)
-        saved = rs.read(receipt)
-        matches = saved and saved['item'] == item and saved['snapshot'] == snapshot
-        if retire and not matches:
-            raise ValueError('verified_archive_required')
-        if matches:
-            archive = guard(folder / (uuid.UUID(saved['version']).hex + '.zip'))
-            if verify(path, archive) != saved['sha256']:
-                raise ValueError('archive_checksum_changed')
-            result.update(archive=str(archive), sha256=saved['sha256'])
-            if retire and apply:
-                def recheck():
-                    if idle_snapshot(store, item, time.time()) != snapshot:
-                        raise ValueError('source_changed')
-                store._retire(path, recheck=recheck)
-                del records[token]
-                rs.write(store.index, records)
-                result['removed'] = True
-        elif apply:
-            folder.mkdir(parents=True, exist_ok=True)
-            version = uuid.uuid4().hex
-            archive = guard(folder / (version + '.zip'))
-            with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=1,
-                                 strict_timestamps=False) as bundle:
-                for child, name in members(path):
-                    bundle.write(child, name)
-            with archive.open('r+b') as stream:
-                os.fsync(stream.fileno())
-            checksum = verify(path, archive)
-            if idle_snapshot(store, item, time.time()) != snapshot:
-                raise ValueError('source_changed')
-            rs.write(receipt, dict(item=item, snapshot=snapshot, version=version, sha256=checksum))
-            result.update(archive=str(archive), sha256=checksum)
-        else:
-            result['destination'] = str(folder)
-        return result
+        return _archive_locked(store, records, token, retire=retire, apply=apply)
+
+
+def _archive_locked(store, records, token, *, retire, apply, expected=None):
+    item = records[token]
+    if item['id'] != token:
+        raise ValueError('owner_mismatch')
+    snapshot = idle_snapshot(store, item, time.time())
+    path = store._verify(item)
+    folder = archive_folder(store, item)
+    receipt = folder / 'verified.json'
+    result = dict(id=token, path=str(path), snapshot=snapshot, removed=False)
+    saved = rs.read(receipt)
+    # A release changes permission only. Reuse and verify the original archive.
+    matches = (saved and dict(saved['item'], release=None) == dict(item, release=None)
+               and saved['snapshot'] == snapshot)
+    if retire and not matches:
+        raise ValueError('verified_archive_required')
+    if matches:
+        archive = guard(folder / (uuid.UUID(saved['version']).hex + '.zip'))
+        if verify(path, archive) != saved['sha256']:
+            raise ValueError('archive_checksum_changed')
+        result.update(archive=str(archive), sha256=saved['sha256'])
+        if retire and apply:
+            def recheck():
+                if expected is not None and (
+                        store._snapshot(item) != item['release']['snapshot'] or content_digest(path) != expected):
+                    raise ValueError('release_changed')
+                if idle_snapshot(store, item, time.time()) != snapshot:
+                    raise ValueError('source_changed')
+            store._retire(path, recheck=recheck)
+            del records[token]
+            rs.write(store.index, records)
+            result['removed'] = True
+    elif apply:
+        folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(folder).free < snapshot['bytes'] + 64 * 1024**2:
+            raise OSError('insufficient_archive_space')
+        version = uuid.uuid4().hex
+        archive = guard(folder / (version + '.zip'))
+        with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=1,
+                             strict_timestamps=False) as bundle:
+            for child, name in members(path):
+                bundle.write(child, name)
+        with archive.open('r+b') as stream:
+            os.fsync(stream.fileno())
+        checksum = verify(path, archive)
+        if idle_snapshot(store, item, time.time()) != snapshot:
+            raise ValueError('source_changed')
+        rs.write(receipt, dict(item=item, snapshot=snapshot, version=version, sha256=checksum))
+        result.update(archive=str(archive), sha256=checksum)
+    else:
+        result['destination'] = str(folder)
+    return result

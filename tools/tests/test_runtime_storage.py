@@ -94,6 +94,94 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(clock.stop)
         return item['id'], path
 
+    def test_pressure_archives_once_without_assuming_release(self):
+        token, path = self.idle_task()
+        self.assertEqual(self.store.review()['automatic'], [])
+        self.store.limit = 1
+        self.assertEqual(self.store.review()['automatic'], [dict(id=token, action='archive_only')])
+        self.assertFalse(idle.archive_folder(self.store, self.store.records()[token]).exists())
+        report = self.start()['cleanup']
+        archive = Path(report['archives'][0]['archive'])
+        self.assertTrue(path.exists() and archive.exists())
+        self.assertFalse(report['removed'])
+        self.assertFalse(self.store.cleanup()['archives'])
+        self.assertEqual(list(archive.parent.glob('*.zip')), [archive])
+        idle.release(self.store, token)
+        self.assertEqual(self.store.cleanup()['removed'], [token])
+        self.assertEqual(list(archive.parent.glob('*.zip')), [archive])
+
+    def test_release_then_auto_retire_after_grace(self):
+        task = self.start()
+        token = task['id']
+        path = Path(task['path'])
+        (path / 'payload').write_bytes(b'content')
+        idle.release(self.store, token)
+        self.assertFalse(self.store.cleanup()['removed'])
+        next_task = self.start()
+        with patch.object(rs.time, 'time', return_value=task['created'] + rs.WEEK + 120):
+            self.assertEqual(self.store.review()['automatic'][0]['action'], 'archive_and_retire')
+            report = self.store.finish(next_task['id'])['cleanup']
+        self.assertEqual(report['removed'], [token])
+        self.assertFalse(path.exists())
+        with zipfile.ZipFile(report['archives'][0]['archive']) as archive:
+            self.assertEqual(archive.read('payload'), b'content')
+        remaining = report['projects'][str(self.source)]
+        self.assertEqual(remaining['quota_bytes'], self.store.records()[next_task['id']]['bytes'])
+
+    def test_runtime_and_cli_renewals_cancel_release(self):
+        token, path = self.idle_task()
+        target = path / 'Example.SC2Map'
+        target.mkdir()
+        idle.release(self.store, token)
+        state = runtime.project_runtime(target)
+        renewed = self.store.records()[token]
+        self.assertNotIn('release', renewed)
+        self.assertEqual(renewed['heartbeat'], rs.time.time())
+        with patch.object(rs, 'write', side_effect=AssertionError('repeated write')):
+            runtime.renew_task(state)
+        idle.release(self.store, token)
+        runtime.renew_arguments(['--target=' + str(target)])
+        self.assertNotIn('release', self.store.records()[token])
+        idle.release(self.store, token)
+        runtime.renew_task(state / 'sc2')
+        self.assertNotIn('release', self.store.records()[token])
+        self.assertFalse(self.store.cleanup()['removed'])
+
+    def test_auto_retirement_refuses_lease_pin_and_changed_bytes(self):
+        token, path = self.idle_task()
+        idle.release(self.store, token)
+        with self.store.lease(token):
+            self.assertFalse(self.store.cleanup()['removed'])
+        data = path / 'data'
+        before = data.stat()
+        data.write_bytes(b'modified')
+        os.utime(data, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertFalse(self.store.cleanup()['removed'])
+        self.store.pin(token, True)
+        self.assertNotIn('release', self.store.records()[token])
+        self.assertFalse(self.store.cleanup()['removed'])
+        self.assertTrue(path.exists())
+
+    def test_damaged_archive_blocks_auto_retirement(self):
+        token, path = self.idle_task()
+        archive = Path(idle.archive_task(self.store, token, apply=True)['archive'])
+        idle.release(self.store, token)
+        with archive.open('ab') as stream:
+            stream.write(b'damage')
+        report = self.store.cleanup()
+        self.assertFalse(report['removed'])
+        self.assertEqual(report['skipped'][0]['reason'], 'archive_checksum_changed')
+        self.assertTrue(path.exists())
+
+    def test_no_space_preserves_released_task_and_allows_start(self):
+        token, path = self.idle_task()
+        idle.release(self.store, token)
+        with patch.object(idle.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)):
+            report = self.start()['cleanup']
+        self.assertIn('insufficient_archive_space', report['skipped'][0]['reason'])
+        self.assertTrue(path.exists())
+        self.assertIn(token, self.store.records())
+
     def test_idle_is_advisory_and_heartbeat_resets_it(self):
         token, path = self.idle_task()
         self.store.limit = 1

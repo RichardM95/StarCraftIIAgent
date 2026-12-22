@@ -52,7 +52,37 @@ def runtime_location(target):
     return data / 'runtime/integrations'
 
 
+def renew_task(target):
+    """Renew only a registered Components task, never adopt an arbitrary path."""
+    base = WORKSPACE / '.runtime'
+    path = Path(target).absolute()
+    if not path.is_relative_to(base / 'projects'):
+        return
+    from runtime_storage import OWNER, PURPOSES, Store, read, task_parent
+    area = task_parent(path.resolve() / OWNER, base)
+    if area is None:
+        return
+    store = Store(base)
+    token = read(area / OWNER)
+    item = store.records().get(token)
+    if not item or item['purpose'] not in PURPOSES or item['status'] != 'active':
+        return
+    # A release must be cancelled even inside the write coalescing interval.
+    if 'release' not in item and 0 <= time.time() - item.get('heartbeat', 0) < 300:
+        return
+    from runtime_idle import heartbeat
+    heartbeat(store, token)
+
+
+def renew_arguments(arguments):
+    for arg in arguments:
+        value = arg.split('=', 1)[-1] if arg.startswith('--') else arg
+        if '.runtime/projects/' in value.lower().replace('\\', '/'):
+            renew_task(value)
+
+
 def project_runtime(target):
+    renew_task(target)
     runtime = runtime_location(target)
     if not os.environ.get('SC2_AGENT_RUNTIME_ROOT') and not runtime.is_relative_to(WORKSPACE):
         from sc2_paths import ensure_project_data

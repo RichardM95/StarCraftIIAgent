@@ -11,6 +11,8 @@ Preserve [restricted test evidence](../../wiki/guides/offline-testing.md) across
 
 Use `python tools/sc2.py rules --json` to discover checkers and required inputs, and run `check --rule ID` with the indicated inputs. Review results require interpretation and manual rules require external evidence. Language selection follows [AGENTS.md](../../AGENTS.md).
 
+For disposable validation copies, follow [task storage](../../docs/agents/project-data.en.md#temporary-copies). Reuse the registered task, check automatic maintenance results on start and completion, and renew external readers. Keep unresolved probes and uncertain references. Only release a snapshot for deferred archival after verifying all use has ended.
+
 ## When to Use
 
 Choose the validation route based on the evidence needed:

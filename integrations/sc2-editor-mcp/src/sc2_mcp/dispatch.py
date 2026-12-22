@@ -9,7 +9,7 @@ from typing import get_type_hints
 import uuid
 
 from pydantic import ConfigDict, ValidationError, create_model
-from .agent_bridge import project_runtime, process_lock
+from .agent_bridge import project_runtime, process_lock, renew_task
 from .errors import SC2Error
 from .operations import create_operations
 from . import reports
@@ -98,6 +98,8 @@ class Dispatcher:
         try:
             arguments = self.schemas[name].model_validate(arguments or {}).model_dump()
             service = self._select(name, arguments)
+            if self.project_states and name != 'sc2_project_list':
+                renew_task(service.state)
             if name == 'sc2_project_clone' and self.project_states:
                 owner = service
                 service = self._service(project_runtime(arguments['destination']) / 'sc2')
@@ -111,6 +113,7 @@ class Dispatcher:
                     raise SC2Error('template_ambiguous' if matches else 'template_not_found','请选择已注册模板的来源项目',
                                    candidates=[{'project_id':r['project_id'],'path':r['root']} for _,r in matches])
                 owner,record = matches[0]
+                renew_task(owner.state)
                 service = self._service(project_runtime(arguments['destination']) / 'sc2')
                 result = owner.create_from_template(arguments['template'],arguments['destination'],record['project_id'],service.projects)
             elif name == 'sc2_project_list' and self.project_states:

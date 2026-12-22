@@ -5,6 +5,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .agent_bridge import renew_task
 from .errors import SC2Error
 from .storage import digest, file_lock, guard_absolute_path, map_files, safe_path, snapshot, write_json
 
@@ -113,6 +114,7 @@ class Projects:
             raise SC2Error("project_missing", "工作目录已移动或不存在")
         if write and not record["writable"]:
             raise SC2Error("readonly_project", "项目以只读方式打开；写入需明确 writable=true")
+        renew_task(record["root"])
         return record
 
     def list(self):

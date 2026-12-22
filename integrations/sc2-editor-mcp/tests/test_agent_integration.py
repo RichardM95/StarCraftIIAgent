@@ -106,6 +106,35 @@ def test_preexisting_generated_candidate_cannot_apply(tmp_path, monkeypatch):
         service.jobs.shutdown()
 
 
+def test_task_renewal_across_project_clients(tmp_path, monkeypatch):
+    import runtime_storage as storage
+    import sc2_integration_runtime as runtime
+
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    monkeypatch.setattr(runtime, 'WORKSPACE', workspace)
+    monkeypatch.setattr(storage, 'WORKSPACE', workspace)
+    monkeypatch.setenv('SC2_AGENT_RUNTIME_ROOT', str(tmp_path / 'external-runtime'))
+    store = storage.Store()
+    task = store.start('example', 'validation', component(tmp_path))
+    root = component(Path(task['path']))
+    first = Dispatcher(tmp_path / 'index', project_states=True)
+    second = Dispatcher(tmp_path / 'index', project_states=True)
+    try:
+        key = first.call('sc2_project_open', {'path': str(root)})['result']['project_id']
+        records = store.records()
+        assert records[task['id']]['heartbeat'] >= task['created']
+        records[task['id']]['heartbeat'] = 1
+        storage.write(store.index, records)
+        second.call('sc2_project_list')
+        assert store.records()[task['id']]['heartbeat'] == 1
+        second.call('sc2_project_inspect', {'project_id': key})
+        assert store.records()[task['id']]['heartbeat'] >= task['created']
+    finally:
+        first.close()
+        second.close()
+
+
 def test_project_runtime_routes_across_clients_and_refuses_stale_candidate(tmp_path, monkeypatch):
     monkeypatch.setenv('SC2_AGENT_RUNTIME_ROOT', str(tmp_path / 'runtime'))
     root = component(tmp_path)

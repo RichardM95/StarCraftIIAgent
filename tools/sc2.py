@@ -272,6 +272,9 @@ def inspect(args):
 
 
 def main(argv):
+    if argv and argv[0] != 'storage' and any('.runtime' in arg.lower() for arg in argv):
+        from sc2_integration_runtime import renew_arguments
+        renew_arguments(argv)
     if (argv[:2] == ["graph", "query"] and __name__ == "__main__"
             and not any(arg.split("=", 1)[0] == "--project-id" for arg in argv[2:])):
         # Reuse this CLI interpreter. The query entry point owns parsing and exit.

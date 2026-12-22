@@ -1,7 +1,7 @@
 # Project documentation and runtime data
 
 [中文](project-data.md)
-<!-- translation-source: docs/agents/project-data.md; sha256: 14f4a9922f36724e5485105e5bd661c060ae508d8b46e0cfc54e5b355000190f -->
+<!-- translation-source: docs/agents/project-data.md; sha256: 041ec80cc43bf7fe75647c1ad8d1c34547823a9900b3b35dc1db5d3e3aeacef7 -->
 
 ## Temporary copies
 
@@ -15,7 +15,10 @@ Run `python tools/runtime-storage.py <command> --ui-language en` for reproducibl
 - At task start, completion and cleanup, check `quota_bytes`, `pressure` and `excess_bytes` under `cleanup.projects` (directly under `projects` for cleanup). Warnings start at 80%. Above quota, eligible results are reclaimed first. Investigate `quota_incomplete` with `usage --inventory`. Protected work can keep usage above quota.
 - In `list` and `usage`, `idle_review` flags unpinned open tasks with no heartbeat or tree changes for at least seven days. Renew long read-only sessions with `heartbeat <id>`. Check processes, script references and recovery needs. Retain or pin uncertain tasks.
 - Preview with `archive <id>`. Add `--apply` to create a ZIP in the sibling `<workspace>-data/archives/<project>/idle/<id>/`, compare decompressed files and save `verified.json`. Identical snapshots reuse verified archives. Archives consume separate disk space outside the temporary quota. To restore, check SHA-256 and extract into a new empty directory. Never overwrite source or import records directly.
-- Recheck with `retire <id>`. Run `retire <id> --apply --confirm-inactive` only after all readers exit and external references are cleared. Renewed activity, pins, locks, pending probes and verification failures block retirement. Routine cleanup never deletes open tasks or archives.
+- Recheck with `retire <id>`. Run `retire <id> --apply --confirm-inactive` only after all readers exit and external references are cleared. Renewed activity, pins, locks, pending probes and verification failures block retirement. Automatic cleanup preserves unconfirmed tasks and all archives.
+- Passing a registered task path to `sc2.py`, opening a project inside a task or accessing it through MCP renews the task. Heartbeat writes coalesce for five minutes. Reuse cancels a release immediately. Listing projects does not renew tasks. Pin or manually renew long read-only sessions in external applications.
+- Task start, completion and `cleanup --apply` check idle tasks after normal retention, processing at most one per project per pass. At or above 80% usage, archive idle copies and keep unconfirmed originals. Preview `automatic` with `cleanup --dry-run` and inspect `archives`, `removed` and `skipped` after execution.
+- Use `finish` for ordinary delivery. For deferred archiving and reclamation, verify all readers, writers, external references and recovery needs are cleared, then use `release <id> --confirm-inactive` instead to record the current snapshot. After seven days since the last activity, maintenance prioritizes archiving, verifying and reclaiming released snapshots even below the warning threshold. Renewal, pinning and unpinning cancel release. Changed content, incomplete checks or insufficient space preserve the original.
 - Validated standalone packages release their assembly immediately. Runtime probes retain it until terminal state to support deferred launches. Builds with runtime markers are never reused. Existing project IDs and historical artifact paths remain valid.
 
 The suite owns reusable rules, tools, skills and references. Project facts follow the project data directory; generated files belong under runtime/.

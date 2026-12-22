@@ -28,6 +28,9 @@ def main():
         if name == 'finish':
             action.add_argument('--failed', action='store_true')
     sub.add_parser('heartbeat').add_argument('id')
+    release = sub.add_parser('release', help='Allow verified retirement after inactivity')
+    release.add_argument('id')
+    release.add_argument('--confirm-inactive', action='store_true', required=True)
     for name in ('archive', 'retire'):
         action = sub.add_parser(name)
         action.add_argument('id')
@@ -52,6 +55,9 @@ def main():
             if args.source and (not args.source.is_dir() or args.source.suffix.lower() not in ('.sc2mod', '.sc2map')):
                 raise ValueError('Expected a Components .SC2Mod or .SC2Map directory')
             result = store.start(args.name, args.purpose, args.source)
+        elif args.command == 'release':
+            from runtime_idle import release
+            result = release(store, args.id)
         elif args.command == 'heartbeat':
             from runtime_idle import heartbeat
             result = heartbeat(store, args.id)

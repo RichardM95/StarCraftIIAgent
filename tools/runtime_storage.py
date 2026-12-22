@@ -285,6 +285,7 @@ class Store:
             self._verify(item)
             item['pinned'] = value
             if item['status'] == 'active':
+                item.pop('release', None)
                 item['heartbeat'] = time.time()
             write(self.index, records)
             return item
@@ -339,7 +340,11 @@ class Store:
         if monitor:
             from runtime_idle import pressure
             pressure(rows, projects, self.limit, set())
-        return dict(rows=rows, projects=projects, limit_bytes=self.limit,
+        automatic = []
+        if monitor and inspect:
+            from runtime_idle import automatic_plan
+            automatic = automatic_plan(self, rows, projects, {r['id'] for r in rows if r['remove']})
+        return dict(rows=rows, projects=projects, limit_bytes=self.limit, automatic=automatic,
                     eligible_bytes=sum(r['bytes'] for r in rows if r['remove']))
 
     def usage(self, records, inventory_rows):
@@ -395,7 +400,18 @@ class Store:
         if monitor:
             from runtime_idle import pressure
             pressure(plan['rows'], projects, self.limit, set(removed))
-        return dict(removed=removed, skipped=skipped, projects=projects)
+            from runtime_idle import automatic_plan, maintain_locked
+            actions = automatic_plan(self, plan['rows'], projects, set(removed))
+            archives = maintain_locked(self, records, actions, removed, skipped)
+            for archive in archives:
+                if archive['removed']:
+                    row = next(r for r in plan['rows'] if r['id'] == archive['id'])
+                    totals = projects[row['project']]
+                    totals['projected_bytes'] -= row['bytes']
+                    totals['over_limit'] = totals['projected_bytes'] > self.limit
+            pressure(plan['rows'], projects, self.limit, set(removed))
+        return dict(removed=removed, skipped=skipped, projects=projects,
+                    archives=archives if monitor else [])
 
     def lease(self, token, *, timeout=0):
         if not re.fullmatch('[0-9a-f]{32}', token):
