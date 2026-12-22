@@ -27,6 +27,35 @@ def normalize_context(value):
     return result
 
 
+def refresh_saved_context(origin, saved, *, explicit=None, configured=None):
+    """Rebind managed snapshots only. Explicit paths still require exact validation."""
+    from . import agent_bridge  # expose the workspace tools
+    from sc2_official import default_cache, managed_cache_path
+
+    explicit = explicit or {}
+    result = {**saved, **explicit}
+    install = result.get('installation')
+    if not isinstance(install, str) or not Path(install).is_absolute():
+        return result
+    old = Path(install)
+    if 'installation' not in explicit and not old.exists():
+        local = next((p.parent for p in Path(origin).parents
+                      if p.name.casefold() in {'mods', 'maps', 'campaigns'}
+                      and (p.parent / '.build.info').is_file() and (p.parent / 'Mods').is_dir()), configured)
+        if local and (local / '.build.info').is_file():
+            for field in ('mods_dir', 'campaigns_dir'):
+                path = result.get(field)
+                if field not in explicit and path and Path(path).is_relative_to(old):
+                    result[field] = str(local / Path(path).relative_to(old))
+            result['installation'] = str(local)
+    if 'official_cache' not in explicit and managed_cache_path(result.get('official_cache')):
+        try:
+            result['official_cache'] = str(default_cache(Path(result['installation'])))
+        except (OSError, ValueError) as exc:
+            raise SC2Error('official_cache_invalid', str(exc), installation=result['installation']) from exc
+    return result
+
+
 def resolve_context(root, mods_dir=None, *, record=None, overrides=None, config=None):
     from .agent_bridge import root as workspace
     from sc2_paths import load_project_config, resolve_configured_path
@@ -66,6 +95,11 @@ def resolve_context(root, mods_dir=None, *, record=None, overrides=None, config=
             chosen.setdefault('mods_dir', str(legacy_mods))
         if paths.get('sc2_install_dir'):
             chosen.setdefault('installation', str(resolve_configured_path(workspace, paths['sc2_install_dir'])))
+    configured = (resolve_configured_path(workspace, paths['sc2_install_dir'])
+                  if matches and paths.get('sc2_install_dir') else None)
+    chosen = refresh_saved_context(origin, chosen, explicit=explicit, configured=configured)
+    if 'mods_dir' not in chosen and chosen.get('installation') and (Path(chosen['installation'])/'Mods').is_dir():
+        chosen['mods_dir'] = str(Path(chosen['installation'])/'Mods')
     if 'mods_dir' not in chosen:
         raise SC2Error('generation_context_missing', 'Cannot determine Mods directory for target; supply generation_context.mods_dir',
                        target=str(root), missing=['mods_dir'], search_roots=record.get('search_roots', []))

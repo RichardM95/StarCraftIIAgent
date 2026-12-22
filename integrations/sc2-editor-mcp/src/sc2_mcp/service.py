@@ -153,15 +153,15 @@ class Service:
         base = runtime_base() if os.environ.get('SC2_AGENT_RUNTIME_ROOT') else WORKSPACE.with_name(WORKSPACE.name + '-data') / 'runtime'
         return base / 'source-cache' / digest(str(Path(record['root']).resolve()).casefold().encode())
 
-    @timed('source_resolution')
-    def _prepare_context(self,record,dependency_values=None,options=None,*,defer_final_check=False):
-        from .source_context import prepare_source_context
+    def _source_options(self,record,options=None):
+        from .generation_context import refresh_saved_context
         path=self.state/'source-selections'/(record['project_id']+'.json')
         selected=json.loads(path.read_text('utf-8')) if path.is_file() else {}
         search=[Path(p) for p in record['search_roots']]
         if record.get('generation_context'):
             from .generation_context import resolve_context
-            bound=resolve_context(Path(record['root']),record=record)
+            paths={k:v for k,v in (options or {}).items() if k in ('installation','official_cache')}
+            bound=resolve_context(Path(record['root']),record=record,overrides=paths)
             for key in ('mods_dir','campaigns_dir'):
                 if key in bound:
                     parent=Path(bound[key]).parent
@@ -170,7 +170,12 @@ class Service:
             if ('installation' not in record['generation_context'] and 'installation' in bound
                     and not (Path(bound['installation'])/'.build.info').is_file()):
                 selected.pop('installation',None)
-        if options is not None:selected={**selected,**options}
+        return search,refresh_saved_context(record['root'],selected,explicit=options)
+
+    @timed('source_resolution')
+    def _prepare_context(self,record,dependency_values=None,options=None,*,defer_final_check=False):
+        from .source_context import prepare_source_context
+        search,selected=self._source_options(record,options)
         return prepare_source_context(Path(record['root']),search,
             self._source_cache(record),Path(selected['installation']) if selected.get('installation') else None,
             selected.get('locale','zhCN'),selected.get('product'),selected.get('branch'),dependency_values=dependency_values,
@@ -184,9 +189,15 @@ class Service:
         options=None
         overrides={key:value for key,value in {'installation':installation,'locale':locale,'product':product,'branch':branch,'official_cache':official_cache}.items() if value is not None}
         if overrides:
-            selected=self.state/'source-selections'/(project_id+'.json')
-            options=json.loads(selected.read_text('utf-8')) if selected.is_file() else {}
-            options.update(overrides)
+            from .generation_context import refresh_saved_context
+            target=self.state/'source-selections'/(project_id+'.json')
+            saved=json.loads(target.read_text('utf-8')) if target.is_file() else {}
+            # Bound paths are resolved together in _source_options. Never replay them
+            # as explicit arguments when only changing locale, product or branch.
+            inherited = {k:v for k,v in saved.items() if k not in ('installation','official_cache')}
+            if not record.get('generation_context'):
+                inherited = refresh_saved_context(root,saved,explicit=overrides)
+            options={**inherited,**overrides}
         if _graph_scan:
             from .graph_changes import verify
             from .graph_reuse import official_summaries
@@ -196,7 +207,8 @@ class Service:
         else:
             context=self._prepare_context(record,options=options)
         self.save_source_context(project_id,context)
-        if options is not None:write_json(self.state/'source-selections'/(project_id+'.json'),options)
+        if options is not None:
+            write_json(target,{**saved,**overrides})
         return context
 
     def dependency_impact(self,project_id,values,catalogs=None,limit=10000):

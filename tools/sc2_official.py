@@ -57,6 +57,19 @@ def default_cache(install: Path) -> Path:
     return ROOT.with_name(ROOT.name + '-data') / 'reference/casc' / info['install_id'] / info['build_key']
 
 
+def managed_cache_path(path: str | Path | None) -> bool:
+    """Recognize only complete managed CASC locations, including a previous workspace."""
+    if not path:
+        return False
+    p = Path(path)
+    base = p.parent.parent
+    return (p.is_absolute() and base.name.casefold() == 'casc'
+            and base.parent.name.casefold() == 'reference'
+            and base.parent.parent.name.casefold().endswith('-data')
+            and bool(re.fullmatch('[0-9a-fA-F]{16}', p.parent.name))
+            and bool(re.fullmatch('[0-9a-fA-F]{32}', p.name)))
+
+
 def safe_path(root: Path, relative: str) -> Path:
     return _confined_path(root, relative, root.resolve())
 

@@ -13,6 +13,22 @@ def selection(service,project_id,record):
     file=service.state/'source-selections'/(project_id+'.json')
     h=hashlib.sha256(file.read_bytes() if file.exists() else b'')
     h.update(json.dumps(record,sort_keys=True,default=str).encode())
+    # A copied pointer can have identical registration bytes but a different
+    # workspace, active build or newly published default snapshot.
+    from . import agent_bridge
+    from sc2_official import default_cache
+    _, options = service._source_options(record)
+    h.update(json.dumps(options, sort_keys=True, default=str).encode())
+    if options.get('installation'):
+        install = Path(options['installation'])
+        if (install / '.build.info').is_file():
+            try:
+                cache = Path(options['official_cache']) if options.get('official_cache') else default_cache(install)
+                h.update(str(cache).encode())
+                h.update((install / '.build.info').read_bytes())
+                h.update(bytes([(cache / 'official-cache.json').is_file()]))
+            except (ValueError, OSError) as exc:
+                raise SC2Error('official_cache_invalid', str(exc), installation=str(install)) from exc
     return h.hexdigest()
 
 

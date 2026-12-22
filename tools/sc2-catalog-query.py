@@ -103,10 +103,10 @@ def rebuild_command(args: argparse.Namespace, context: dict, manifest: dict | No
                "--out", str(context["out"]), "--sqlite-only", "--shared-base", '--official-research']
     cache = getattr(args, "official_cache", None)
     if cache is None and same_install and selection.get("official_cache"):
-        from sc2_official import identity
+        from sc2_official import identity, managed_cache_path
         recorded = ((manifest or {}).get("dependencies", {}).get("official_cache") or {}).get("identity")
         try:
-            if identity(context["mods_dir"].parent) == recorded:
+            if not managed_cache_path(selection["official_cache"]) and identity(context["mods_dir"].parent) == recorded:
                 cache = selection["official_cache"]
         except (OSError, ValueError):
             pass  # Only the current installation's default cache may be discovered.
@@ -667,6 +667,10 @@ def stale_default_index_input(store: CatalogStore, *, session=None, manifest: di
         else:
             recorded_cache = selection.get("official_cache")
             if official_cache and str(official_cache.resolve()) != recorded_cache:
+                return manifest_path(store.path)
+            from sc2_official import default_cache, managed_cache_path
+            if (not official_cache and managed_cache_path(recorded_cache)
+                    and Path(recorded_cache) != default_cache(Path(selection['mods_dir']).parent)):
                 return manifest_path(store.path)
             research = selection.get('official_research', False)
             if selection.get('allow_partial_official_cache') and not research and (not allow_partial_official_cache or not official_cache):
