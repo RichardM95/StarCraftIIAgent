@@ -1,7 +1,7 @@
 # Installation and setup — custom campaign agent starter
 
 [中文](setup.md)
-<!-- translation-source: setup.md; sha256: b9926e8e3385a80473f066d8f65b0441eec9ceaea496756eab28f4d081382848 -->
+<!-- translation-source: setup.md; sha256: 8214a93029ffc71f9e3759f8928016184903dca0efc01ae530eec5d26dfc6be7 -->
 
 **Author: 扯蛋虾米.** See [AUTHORS](AUTHORS.en.md). Local agent-config.json determines whether a project is selected. Open this independent StarCraftIIAgent workspace; verify current configuration/source rather than assume a historical campaign.
 
@@ -28,6 +28,8 @@ Move source and lockfiles. Rebuild generated environments on the destination mac
 Run `python tools/sc2.py services status --ui-language en` to inspect SC2Compiler, its child and SC2Graph in this checkout. The manager needs psutil and can run under the workspace virtual environment. Individual service commands address the current configuration. The manager matches absolute launch scripts across interpreters and earlier configurations and verifies Windows pipe ownership. Idle workers recheck their configuration about every ten seconds and retire when source or project configuration changes.
 
 Finish writes in this checkout before moving or cleaning it. Run `python tools/sc2.py services pause --timeout 30 --ui-language en` to block new workers while keeping direct queries and compilation available. Proceed only with exit code zero and empty `remaining_pids`. Busy or unverified processes are never forcibly terminated. Retry after outstanding work completes. This checks services visible to the current user and does not check editor or unrelated file handles. After moving, run `python tools/sc2.py services resume --ui-language en` in the new directory and inspect the environment. Use `services stop` for a one-time shutdown that permits automatic restart. The test suite disables automatic residency by default except for explicit service tests.
+
+After a move, the first `python tools/sc2.py graph query --ui-language en stats` checks the default index against its original configuration, project and build ID. A changed workspace path triggers a separate build under `<workspace-name>-data/relocated/` using current sources and dependencies. The old directory and its rollback copy stay intact. The previous game locale carries over unless overridden with `--locale`. Missing official graph databases or required revisions also trigger a rebuild. The first query may take longer. Explicit index paths and `--no-auto-rebuild` disable recovery. For damaged manifests, inconsistent identity or missing sources, check project configuration, dependencies and the environment report first.
 
 ## Quick-start checklist
 

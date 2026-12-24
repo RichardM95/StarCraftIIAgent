@@ -39,6 +39,8 @@ SC2Graph 在读取项目登记、来源选择和默认索引时会重新定位�
 
 迁移或清理前先结束该工作区的写入任务，运行 `python tools/sc2.py services pause --timeout 30 --ui-language zh-CN`。暂停会阻止新服务启动，普通查询与编译回退到本地执行。仅在退出码为零且 `remaining_pids` 为空时继续。繁忙或归属无法核实的服务不强杀，等待任务结束后重试。命令仅检查当前用户可见的服务，不检查编辑器或其他程序占用。迁移后在新目录运行 `python tools/sc2.py services resume --ui-language zh-CN`，再进行环境自检。如只需退出当前实例，可用 `services stop`，下次请求可重新启动。测试套件默认关闭自动常驻，专项测试按需启用。
 
+工作区移动后，首次执行 `python tools/sc2.py graph query --ui-language zh-CN stats` 会核对默认索引的原始配置、项目和构建编号。路径变化时，工具依据当前源码和依赖在 `<工作区名>-data/relocated/` 下单独建库，保留旧目录及其回滚副本。默认沿用原索引的游戏语言，显式 `--locale` 优先。官方图谱基础库或所需版本缺失时也会尝试重新构建。首次查询可能较慢。显式指定索引和 `--no-auto-rebuild` 不触发恢复。清单损坏、身份不符或来源不完整时，先检查项目配置、依赖及环境自检报告。
+
 ## ⚡ 快速开始清单
 
 源码 ZIP 或 Git 克隆提供通用技能、工具和参考资料。安装 Python 3.12 后，从仓库根目录运行 `python tools/check-source-download.py --ui-language zh-CN`。基础自检使用随附的只读样本，随后可按需初始化你自己的项目。项目配置、虚拟环境、凭据和运行记录由各用户在本机建立。

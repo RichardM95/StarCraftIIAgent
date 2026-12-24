@@ -11,7 +11,9 @@ from .errors import SC2Error
 def core(runtime, root):
     # Override runtimes are siblings keyed by project, not a shared parent.
     folder = runtime.parent if runtime.name == "integrations" else runtime
-    path = folder / "catalog" / "catalog.sqlite"
+    from .agent_bridge import WORKSPACE
+    from sc2_paths import catalog_for_runtime
+    path = catalog_for_runtime(WORKSPACE, folder, root) / "catalog.sqlite"
     if not path.is_file():
         return None
     from sc2_catalog_inputs import read_manifest
@@ -19,7 +21,8 @@ def core(runtime, root):
         guard_absolute_path(path)
         manifest = read_manifest(path)
         primary = (manifest.get("selection") or {}).get("primary")
-        if not primary or Path(primary).resolve() != root.resolve():
+        if (not primary or Path(primary).resolve() != root.resolve()
+                or Path(manifest["selection"].get("workspace_root") or "") != WORKSPACE):
             return None
         # SQLite must be able to replay a hot rollback journal after interruption.
         # Never create a new file or remove a journal manually.

@@ -242,14 +242,15 @@ def inspect(args):
             data = diag.location(ROOT)["data"]
             if data:
                 ledger = data / "docs/issues.md"
-                index = data / "runtime/catalog/catalog.sqlite"
+                from sc2_paths import catalog_output_dir
+                index = catalog_output_dir(ROOT) / "catalog.sqlite"
                 health = graph_health(index, ROOT)
                 rows.append(dict(graph=health, ledger=ledger, ledger_count=len(records(ledger)) if ledger.is_file() else 0,
                                  catalog_present=index.is_file(),
                                  official_base_present=base_path(ROOT).is_file(),
                                  assets_present="assets" in health.get("partitions", []) or (data / "runtime/integrations/sc2graph/project.sqlite").is_file(),
                                  catalog_inputs=index.with_suffix(".sqlite.inputs.json").is_file(),
-                                 staging_count=sum(1 for _ in (data / "runtime").glob(".catalog.stage-*")),
+                                 staging_count=sum(1 for _ in index.parent.parent.glob(".catalog.stage-*")),
                                  storage_command="python tools/sc2.py storage audit",
                                  evidence_command=f'python tools/sc2.py issues --ledger "{ledger}"'))
         return rows, problems

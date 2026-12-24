@@ -13,7 +13,7 @@ import sys
 import time
 from copy import copy
 from collections import Counter, defaultdict, deque
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterable
 
@@ -21,6 +21,8 @@ from sc2_dependencies import build_dependency_graph, resolve_dependency_root, de
 from sc2_catalog_inputs import preserve_edge_order, changed_input, index_inputs, manifest_path, read_manifest, MANIFEST_VERSION
 from sc2_paths import catalog_output_dir, find_project_mods, load_project_config, resolve_configured_path, ensure_project_data
 from sc2_components import component_exists, component_session
+from sc2_catalog_inputs import MissingOfficialBase
+from sc2_paths import project_data_dir
 
 from sc2_i18n import UIArgumentParser, tr, child_env, run_cli
 
@@ -52,12 +54,14 @@ def auto_context(args: argparse.Namespace) -> dict | None:
     if not sources:
         raise ValueError("Configured project source is missing; automatic refresh cannot select another copy")
     primary = sources[0].resolve()
+    out = catalog_output_dir(ROOT, config, primary)
+    standard = project_data_dir(ROOT, config, primary) / "runtime/catalog"
     return {"primary": primary, "mods_dir": resolve_dependency_root(ROOT, primary, config),
-            "out": catalog_output_dir(ROOT, config, primary), "config": config,
+            "out": out, "origin": standard if standard != out else None, "config": config,
             "recursive": config["project"].get("resolve_dependencies_recursive", True)}
 
 
-def check_refresh_scope(context: dict, manifest: dict) -> None:
+def check_refresh_scope(context: dict, manifest: dict, *, relocated=False) -> None:
     selection = manifest.get("selection")
     if (manifest["version"] not in {3, 4, 5, 6, 7, MANIFEST_VERSION} or not isinstance(selection, dict)
             or not isinstance(manifest.get("build_id"), str) or not manifest["build_id"]
@@ -71,9 +75,38 @@ def check_refresh_scope(context: dict, manifest: dict) -> None:
             or not isinstance(manifest["dependencies"].get("official_cache") or {}, dict)
             or (manifest["version"] in {6, 7, MANIFEST_VERSION} and not isinstance(selection.get("campaigns_dir"), str))):
         raise ValueError("Index selection is damaged or cannot be verified for automatic refresh")
+    if relocated:
+        workspace, primary = Path(selection["workspace_root"]), Path(selection["primary"])
+        if (not workspace.is_absolute() or not primary.is_absolute()
+                or primary.name.casefold() != context["primary"].name.casefold()
+                or str(primary).casefold() != str(manifest["dependencies"].get("primary")).casefold()
+                or (workspace / "agent-config.json").as_posix() not in manifest["files"]):
+            raise ValueError("Cannot verify original workspace and project identity")
+        return
     if (Path(selection["workspace_root"]).resolve() != ROOT.resolve()
             or Path(selection["primary"]).resolve() != context["primary"]):
         raise ValueError("Default index belongs to another workspace/project; automatic overwrite refused")
+
+
+def recovery_manifest(args, context, path, *, relocated=False):
+    """Verify ownership without attaching the former workspace's official database."""
+    manifest = read_manifest(path)
+    check_refresh_scope(context, manifest, relocated=relocated)
+    check_partial_permissions(args, manifest)
+    if path.is_file():
+        if path.suffix == ".sqlite":
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                row = db.execute("SELECT value FROM metadata WHERE key='build_id'").fetchone()
+                generation = row[0] if row else None
+        else:
+            generation = JsonCatalogStore(path).build_id
+        if generation != manifest["build_id"]:
+            raise ValueError("Index/manifest build_id mismatch; automatic refresh refused")
+    if relocated:
+        # Only the game locale is portable. Never pass former installation paths
+        # (including custom cache or campaign overrides) to the new builder.
+        return {"selection": {"locale": manifest["selection"]["locale"]}}
+    return manifest
 
 
 def check_partial_permissions(args: argparse.Namespace, manifest: dict) -> None:
@@ -712,11 +745,17 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
     if getattr(args, 'allow_partial_official_cache', False) and (not getattr(args, 'official_cache', None)
             or not getattr(args, 'allow_incomplete_dependencies', False)):
         raise SystemExit('--allow-partial-official-cache requires --official-cache and --allow-incomplete-dependencies')
-    default_out = catalog_output_dir(ROOT) if not args.db and not args.graph else None
+    default_out = (context["out"] if context else catalog_output_dir(ROOT)) if not args.db and not args.graph else None
     db_path = Path(args.db) if args.db else (default_out / "catalog.sqlite" if default_out else None)
     graph_path = Path(args.graph) if args.graph else (db_path.with_name("graph.json") if db_path else default_out / "graph.json")
     manifest = None
     if context is not None and not db_path.exists():
+        if context.get("origin") and not args.db and not args.graph and not context["out"].exists():
+            previous = context["origin"] / "catalog.sqlite"
+            if not manifest_path(previous).is_file():
+                previous = previous.with_name("graph.json")
+            manifest = recovery_manifest(args, context, previous, relocated=True)
+            raise RefreshRequired(tr("Workspace path changed; rebuilding a separate local index"), manifest)
         candidate = db_path if manifest_path(db_path).exists() else graph_path
         if candidate.exists() or manifest_path(candidate).exists():
             manifest = read_manifest(candidate)
@@ -727,7 +766,12 @@ def read_store(args: argparse.Namespace, context: dict | None = None) -> Catalog
                 raise ValueError("JSON index/manifest build_id mismatch; automatic refresh refused")
         raise RefreshRequired("Default SQLite index is missing", manifest)
     if db_path and db_path.exists():
-        store: CatalogStore = SqliteCatalogStore(db_path)
+        try:
+            store: CatalogStore = SqliteCatalogStore(db_path)
+        except MissingOfficialBase as exc:
+            if context is None or args.db or args.graph:
+                raise
+            raise RefreshRequired(str(exc), recovery_manifest(args, context, db_path)) from exc
     else:
         sibling_db = graph_path.with_name("catalog.sqlite")
         if sibling_db.exists():

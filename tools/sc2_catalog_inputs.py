@@ -356,17 +356,21 @@ def split_official(db, workspace, sources):
     db.execute("VACUUM")
 
 
+class MissingOfficialBase(ValueError):
+    """A verified project generation may be rebuilt when its shared rows are absent."""
+
+
 def attach_official(db, workspace, *, snapshot=True):
     """Expose only the immutable revisions selected by this project."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_sources'").fetchone():
         return
     path = base_path(workspace)
     if not path.is_file():
-        raise ValueError("Official graph base missing. Rebuild the project index.")
+        raise MissingOfficialBase("Official graph base missing. Rebuild the project index.")
     db.execute("ATTACH DATABASE ? AS officialbase", (path.resolve().as_uri() + "?mode=ro",))
     if db.execute("SELECT revision FROM main.base_sources EXCEPT "
                   "SELECT revision FROM officialbase.revisions LIMIT 1").fetchone():
-        raise ValueError("Official graph revision missing. Rebuild the project index.")
+        raise MissingOfficialBase("Official graph revision missing. Rebuild the project index.")
     db.executescript("""
     CREATE TEMP VIEW definitions AS
       SELECT * FROM main.definitions UNION ALL

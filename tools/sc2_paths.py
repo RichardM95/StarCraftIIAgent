@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import json
+import hashlib
+from functools import lru_cache
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -226,10 +228,57 @@ def project_data_dir(repo_root: Path, config: Mapping[str, Any] | None = None,
     return result
 
 
+@lru_cache(maxsize=32)
+def _catalog_owner(path, revision):
+    """Routing hint only. Readers still verify the live manifest and SQLite generation."""
+    from sc2_catalog_inputs import read_manifest
+    try:
+        selection = read_manifest(path).get("selection") or {}
+        return Path(selection["workspace_root"]), Path(selection["primary"])
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def catalog_for_runtime(repo_root: Path, runtime: Path, primary: Path) -> Path:
+    """Never take over a different checkout's project catalog, even if it is offline."""
+    from sc2_catalog_inputs import manifest_path
+    workspace = repo_root.resolve()
+    standard = runtime / "catalog"
+    scope = "\0".join(os.path.normcase(str(p)) for p in (workspace, runtime, primary))
+    key = hashlib.sha256(os.fsencode(scope)).hexdigest()[:24]
+    private = workspace.with_name(workspace.name + "-data") / "relocated" / key / "runtime/catalog"
+    if private.is_dir():
+        if private.resolve() != private:
+            raise ValueError("Redirected workspace catalog: " + str(private))
+        return private
+    for name in ("catalog.sqlite", "graph.json"):
+        artifact = standard / name
+        try:
+            stat = manifest_path(artifact).stat()
+        except FileNotFoundError:
+            if artifact.exists():
+                break  # Unverified artifact. Keep the normal integrity checks.
+            continue
+        owner = _catalog_owner(artifact, (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        if owner and (owner[0] != workspace or
+                      (owner[1] != primary and owner[1].name.casefold() == primary.name.casefold())):
+            if private.resolve() != private:
+                raise ValueError("Redirected workspace catalog: " + str(private))
+            return private
+        break
+    return standard
+
+
 def catalog_output_dir(repo_root: Path, config: Mapping[str, Any] | None = None,
                        primary: Path | None = None) -> Path:
+    config = load_project_config(repo_root) if config is None else config
     data = project_data_dir(repo_root, config, primary)
-    return data / "runtime/catalog" if data else repo_root.resolve().with_name(repo_root.name + "-data") / "reference"
+    if not data:
+        return repo_root.resolve().with_name(repo_root.name + "-data") / "reference"
+    if primary is None:
+        source = config["project"].get("source_mod") if config["project"].get("source_mode") == "workspace_copy" else None
+        primary = resolve_configured_path(repo_root, source) if source else project_identity_path(repo_root, config)
+    return catalog_for_runtime(repo_root, data / "runtime", primary)
 
 
 def ensure_project_data(data: Path) -> None:

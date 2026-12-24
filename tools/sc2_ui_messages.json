@@ -377,6 +377,7 @@
   "WARNING: PARTIAL current dependency investigation: {p0}": "警告：当前依赖仅部分可用，限于调查：{p0}",
   "WARNING: Historical legacy index only; no verified manifest: {p0}": "警告：仅为旧版历史索引；没有已校验清单：{p0}",
   "WARNING: Historical inspection only. {p0}": "警告：仅供历史调查。{p0}",
+  "Workspace path changed; rebuilding a separate local index": "工作区路径已变化，正在单独重建本工作区索引",
   "Catalog refresh required: {p0}": "Catalog 需要刷新：{p0}",
   "{p0} OK": "{p0} 通过",
   "{p0} warnings ({p1}):": "{p0} 警告（{p1}）：",

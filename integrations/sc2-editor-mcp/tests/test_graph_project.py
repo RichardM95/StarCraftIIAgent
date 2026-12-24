@@ -3,7 +3,7 @@ from contextlib import closing
 
 import pytest
 
-from sc2_mcp import graph_project, graph_store, reference_index, probes
+from sc2_mcp import agent_bridge, graph_project, graph_store, reference_index, probes
 from sc2_mcp.errors import SC2Error
 from sc2_catalog_inputs import save_manifest
 
@@ -18,6 +18,11 @@ def test_partition_isolation_and_recovery(tmp_path):
         db.execute("create table nodes(id)")
         db.execute("insert into nodes values('immutable')")
     save_manifest(path, {}, build_id="a", selection={"primary":str(root)})
+    assert graph_project.core(tmp_path, root) is None  # Missing owner cannot authorize writes.
+    save_manifest(path, {}, build_id="a", selection={"primary": str(root), "workspace_root": str(tmp_path)})
+    assert graph_project.core(tmp_path, root) is None
+    selection = {"primary": str(root), "workspace_root": str(agent_bridge.WORKSPACE)}
+    save_manifest(path, {}, build_id="a", selection=selection)
     assert graph_project.core(tmp_path, root) == path
     assert graph_project.core(tmp_path, tmp_path / "B.SC2Mod") is None
     assert not graph_store.meta(path)
@@ -38,7 +43,7 @@ def test_partition_isolation_and_recovery(tmp_path):
         assert db.execute("select name from symbols").fetchone() == ("Helper",)
         assert db.execute("select * from nodes").fetchone() == ("immutable",)
         assert db.execute("pragma quick_check").fetchone() == ("ok",)
-    save_manifest(path, {}, build_id="b", selection={"primary":str(root)})
+    save_manifest(path, {}, build_id="b", selection=selection)
     assert graph_project.core(tmp_path, root) is None
 
 

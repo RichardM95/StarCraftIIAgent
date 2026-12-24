@@ -318,6 +318,88 @@ class AutoRefreshTests(unittest.TestCase):
         with self.assertRaises(SystemExit): self.query()
         self.assertEqual(len(self.commands), 1)
 
+    def test_move_builds_private_index_and_preserves_old_locale_and_owner(self):
+        self.query('--locale', 'zhCN')
+        before = self.saved_index()
+        old = self.suite
+        moved = self.root / 'moved'
+        old.rename(moved)
+        with patch.object(Q, 'ROOT', moved):
+            private = Q.catalog_output_dir(moved)
+            self.assertNotEqual(private, self.out)
+            with self.assertRaises(SystemExit):
+                self.query('--no-auto-rebuild')
+            self.assertFalse(private.exists())
+            self.assertIsNotNone(self.query())
+            manifest = Q.read_manifest(private / 'catalog.sqlite')
+            self.assertEqual(manifest['selection']['locale'], 'zhCN')
+            self.assertEqual(Path(manifest['selection']['workspace_root']), moved)
+            self.assertIsNotNone(self.query('--verify-input-hashes'))
+            self.assertEqual(len(self.commands), 2)
+        self.assertEqual(self.saved_index(), before)
+
+    def test_other_checkout_uses_independent_generation_and_retries_failed_build(self):
+        self.query()
+        before = self.saved_index()
+        other = self.root / 'other'
+        other.mkdir()
+        (other / 'agent-config.json').write_text(json.dumps(self.config))
+        with patch.object(Q, 'ROOT', other):
+            with patch.object(Q.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'failed')):
+                with self.assertRaisesRegex(SystemExit, 'previous index preserved'):
+                    self.query()
+            self.assertFalse(Q.catalog_output_dir(other).exists())
+            self.assertIsNotNone(self.query())
+        self.assertEqual(before, self.saved_index())
+        self.assertIsNotNone(self.query('--no-auto-rebuild'))
+        self.assertEqual(len(self.commands), 2)
+
+    def test_relocation_refuses_unverified_generation(self):
+        self.query()
+        self.change_manifest(lambda m: m.update(build_id='wrong'))
+        before = self.saved_index()
+        other = self.root / 'other'
+        other.mkdir()
+        (other / 'agent-config.json').write_text(json.dumps(self.config))
+        with patch.object(Q, 'ROOT', other), self.assertRaisesRegex(SystemExit, 'build_id mismatch'):
+            self.query()
+        self.assertEqual(before, self.saved_index())
+        self.assertEqual(len(self.commands), 1)
+
+    def test_missing_shared_base_requires_verified_rebuild(self):
+        import sqlite3
+        from contextlib import closing
+        self.query('--locale', 'zhCN')
+        path = self.out / 'catalog.sqlite'
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('CREATE TABLE base_sources(file TEXT PRIMARY KEY, revision TEXT NOT NULL)')
+        before = self.saved_index()
+        for flags in [('--no-auto-rebuild',), ('--db', str(path))]:
+            with self.assertRaises(Q.MissingOfficialBase):
+                self.query(*flags)
+        self.assertEqual(before, self.saved_index())
+        self.assertIsNotNone(self.query())
+        self.assertEqual(len(self.commands), 2)
+        self.assertEqual(self.manifest()['selection']['locale'], 'zhCN')
+
+    def test_moved_project_and_workspace_rebuild_from_current_selection(self):
+        self.query()
+        before = self.saved_index()
+        other = self.root / 'another'
+        other.mkdir()
+        moved = self.root / 'new-game/Mods/Main.SC2Mod'
+        component(moved, name='Current')
+        self.config['paths']['mods_dir'] = str(moved.parent)
+        self.config['project']['data_dir'] = str(self.out.parent.parent)
+        (other / 'agent-config.json').write_text(json.dumps(self.config))
+        with patch.object(Q, 'ROOT', other):
+            self.assertIsNone(self.query('--locale', 'zhCN'))
+            manifest = Q.read_manifest(Q.catalog_output_dir(other) / 'catalog.sqlite')
+            self.assertEqual(Path(manifest['selection']['primary']), moved)
+            self.assertEqual(manifest['selection']['locale'], 'zhCN')
+            self.assertNotIn(str(self.mod), self.commands[-1])
+        self.assertEqual(before, self.saved_index())
+
     def test_partial_permissions_are_not_implicitly_enabled(self):
         self.query()
         self.change_manifest(lambda m: m.update(dependencies={**m['dependencies'], 'status': 'partial', 'problems': ['missing evidence']}))

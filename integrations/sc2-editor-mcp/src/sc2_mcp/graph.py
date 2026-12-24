@@ -14,7 +14,7 @@ from .errors import SC2Error
 from .graph_inspect import TERMS, gui_edges, image_preview, snapshot_paths
 from .graph_store import (VERSION, INSERT, TYPES, connect, identity, logical,
                           meta, official, official_path, provider, publish)
-from sc2_catalog_inputs import attach_official, changed_input, read_manifest
+from sc2_catalog_inputs import MissingOfficialBase, attach_official, changed_input, read_manifest
 
 
 def inventory(root, context, verify=False):
@@ -191,7 +191,9 @@ def _current_inputs(path, manifest):
 
 def catalog_file(root,allow_refresh=True):
     runtime = runtime_location(root)
-    path = (runtime.parent if runtime.name == 'integrations' else runtime)/'catalog'/'catalog.sqlite'
+    from sc2_paths import catalog_for_runtime
+    folder = runtime.parent if runtime.name == 'integrations' else runtime
+    path = catalog_for_runtime(WORKSPACE, folder, root) / 'catalog.sqlite'
     if allow_refresh:
         try:
             return catalog_file(root,False)
@@ -210,12 +212,17 @@ def catalog_file(root,allow_refresh=True):
         raise SC2Error('catalog_required','Build the target Catalog index first')
     manifest = read_manifest(path)
     if (manifest['dependencies']['status']!='complete' or
+            Path(manifest['selection'].get('workspace_root') or "") != WORKSPACE or
             Path(manifest['selection']['primary']).resolve()!=root or
             not _current_inputs(path, manifest)):
         raise SC2Error('catalog_stale','Refresh the target Catalog index')
     with closing(connect(path)) as db:
         if db.execute("select value from metadata where key='build_id'").fetchone()[0]!=manifest['build_id']:
             raise SC2Error('catalog_stale','Catalog manifest mismatch')
+        try:
+            attach_official(db, WORKSPACE)
+        except MissingOfficialBase as exc:
+            raise SC2Error('catalog_stale', str(exc)) from exc
     return path
 
 
