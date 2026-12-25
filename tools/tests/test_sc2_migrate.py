@@ -7,7 +7,6 @@ import copy
 import json
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +14,7 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from sc2_test_process import run as run_test_process
 from sc2_migrate import Context, analyze, model_asset_paths, closure, mapped_id, official_english_voice_reference
 from sc2_migrate import shared_ui_templates
 from sc2_migrate_catalog import Catalog, encode_node, flatten, digest
@@ -805,7 +805,7 @@ class MigrationTests(unittest.TestCase):
         result=apply_import(preview,apply=True)
         self.assertTrue(Path(result['backup']).is_dir())
         self.assertEqual(before,scan(Path(result['backup'])))
-        validation=subprocess.run([sys.executable,'-B',str(Path(__file__).resolve().parents[1]/'validate-mod.py'),
+        validation=run_test_process([sys.executable,'-B',str(Path(__file__).resolve().parents[1]/'validate-mod.py'),
                                    '--mod-dir',str(self.target),'--ui-language','zh-CN'],capture_output=True,encoding='utf-8')
         self.assertEqual(validation.returncode,0,validation.stdout+validation.stderr)
         self.assertFalse(apply_import(preview_import(pkg),apply=True)['applied'])

@@ -191,6 +191,52 @@ def _saved_item(jobs, key):
             "created_at": "2026-01-01T00:00:00+00:00", "owner": dict(jobs.owner)}
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows concurrent replace")
+@pytest.mark.parametrize("code", [None, 5, 32, 33])
+def test_job_reader_reopens_only_after_transient_denial(jobs, monkeypatch, code):
+    key = "a" * 32
+    path = jobs._path(key)
+    jobs._save(dict(_saved_item(jobs, key), state="completed"))
+    original = Path.read_text
+    calls = []
+
+    def read(target, *args, **kwargs):
+        if target == path:
+            calls.append(target)
+            if len(calls) < 3:
+                raise PermissionError(13, "locked", str(path), code)
+        return original(target, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert jobs.status(key)["state"] == "completed"
+    assert len(calls) == 3
+
+
+def test_job_reader_distinguishes_missing_denied_and_corrupt(jobs, monkeypatch):
+    key = "b" * 32
+    path = jobs._path(key)
+    with pytest.raises(SC2Error) as missing:
+        jobs.status(key)
+    assert missing.value.code == "job_not_found"
+    jobs._save(_saved_item(jobs, key))
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(SC2Error) as corrupt:
+        jobs.status(key)
+    assert corrupt.value.code == "invalid_job_record"
+    calls = []
+
+    def denied(*args, **kwargs):
+        calls.append(1)
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(SC2Error) as inaccessible:
+        jobs.status(key)
+    assert inaccessible.value.code == "job_read_failed"
+    assert len(calls) == (5 if sys.platform == "win32" else 1)
+    assert path.read_bytes() == b"{"
+
+
 def test_save_retries_transient_windows_read_lock(jobs, monkeypatch):
     key = "a" * 32
     locked = PermissionError(13, "locked", str(jobs._path(key)), 32)

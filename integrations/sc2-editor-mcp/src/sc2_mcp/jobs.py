@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import time
 import json
@@ -18,6 +19,20 @@ from .errors import SC2Error
 from .storage import guard_absolute_path, write_json, file_lock
 
 _ACTIVE = {"queued", "running", "cancelling"}
+
+
+def _read_job_record(path):
+    # A concurrent atomic replace can deny the open. Python's CRT open
+    # sometimes reports EACCES without preserving the Windows error code.
+    for attempt in range(5):
+        try:
+            return path.read_text("utf-8")
+        except PermissionError as exc:
+            code = getattr(exc, "winerror", None)
+            locked = code in (5, 32, 33) or (code is None and exc.errno == errno.EACCES)
+            if os.name != "nt" or not locked or attempt == 4:
+                raise
+            time.sleep(0.02 * 2 ** attempt)
 
 
 class _Cancellation(threading.Event):
@@ -183,13 +198,16 @@ class Jobs:
                     result.update(state="cancelling", cancel_requested=True)
                 return result
         path = self._path(key)
-        if not path.is_file():
-            raise SC2Error("job_not_found", "任务不存在")
         try:
-            result = json.loads(path.read_text("utf-8"))
+            result = json.loads(_read_job_record(path))
             if not isinstance(result, dict) or result.get("job_id") != key or not isinstance(result.get("state"), str):
                 raise ValueError("invalid job record")
-        except (OSError, ValueError) as exc:
+        except FileNotFoundError as exc:
+            raise SC2Error("job_not_found", "任务不存在") from exc
+        except OSError as exc:
+            raise SC2Error("job_read_failed", "无法读取任务记录", job_id=key,
+                           errno=exc.errno, winerror=getattr(exc, "winerror", None)) from exc
+        except ValueError as exc:
             raise SC2Error("invalid_job_record", "任务记录损坏", job_id=key) from exc
         if result["state"] in _ACTIVE:
             if not self._owner_alive(result):

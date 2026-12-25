@@ -4,12 +4,13 @@ import os
 os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sc2_test_process import run as run_test_process
 SCRIPT = Path(__file__).resolve().parents[1] / "sc2-reference-query.py"
 
 
@@ -31,7 +32,7 @@ class ReferenceQueryTests(unittest.TestCase):
         self.temp.cleanup()
 
     def run_query(self, *args: str):
-        return subprocess.run(
+        return run_test_process(
             [sys.executable, str(SCRIPT), "--root", str(self.root), *args],
             text=True,
             encoding="utf-8",

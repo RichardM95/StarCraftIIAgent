@@ -1,7 +1,6 @@
 """Read-only release fixture and real map/library scope regressions."""
 import importlib.util
 import io
-import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -11,6 +10,7 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+from sc2_test_process import run as run_test_process
 SPEC = importlib.util.spec_from_file_location("source_check", TOOLS / "check-source-download.py")
 check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check)
@@ -26,7 +26,7 @@ class WavePreviewTests(unittest.TestCase):
         self.target.write_bytes(SAMPLE.read_bytes())
 
     def run_wave(self, *options, language="en"):
-        return subprocess.run([sys.executable, str(WRAPPER), str(self.target), *options,
+        return run_test_process([sys.executable, str(WRAPPER), str(self.target), *options,
                                "--ui-language", language], capture_output=True, text=True, encoding="utf8")
 
     def test_sample_summary_is_not_a_project_diagnostic(self):

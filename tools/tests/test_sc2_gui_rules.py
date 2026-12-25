@@ -2,7 +2,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+from sc2_test_process import run as run_test_process
 import repair_duplicate_trigger_ids as ids
 import verify_attack_wave_modifier_scaling as wave
 import sc2
@@ -106,7 +106,7 @@ class GuiChecks(unittest.TestCase):
     def test_real_scaler_and_negative_controls(self):
         self.after.write_text(gui(), encoding="utf-8")
         script = TOOLS.parent / "skills/sc2-attack-wave-scaling/scripts/scale_attack_wave_modifier_inputs.py"
-        subprocess.run([sys.executable, str(script), str(self.after), "--apply", "--backup",
+        run_test_process([sys.executable, str(script), str(self.after), "--apply", "--backup",
                         str(self.before)], check=True, capture_output=True)
         old, new = wave.verify(self.before, self.after)
         self.assertEqual(len(old), 12)

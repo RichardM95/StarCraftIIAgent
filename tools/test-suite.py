@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
+import sc2_test_process
 import sys
 import tempfile
 import time
@@ -105,8 +105,9 @@ def run_step(name: str, cmd: list[str], verbose: bool, *, extra_env=None) -> boo
     name = render(name)
     print(tr('--> Running {p0}...', p0=name))
     start = time.monotonic()
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                         env={**child_env(language="en" if "unittest" in cmd else None), **(extra_env or {})})
+    res = sc2_test_process.run(
+        cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env={**child_env(language="en" if "unittest" in cmd else None), **(extra_env or {})})
     elapsed = time.monotonic() - start
     passed = res.returncode == 0
     print(f"    [{'PASS' if passed else 'FAIL'}] {name} ({elapsed:.2f}s)")
@@ -114,6 +115,10 @@ def run_step(name: str, cmd: list[str], verbose: bool, *, extra_env=None) -> boo
     summary = test_summary(cmd, output)
     if summary:
         print(f"      {summary}")
+    if passed and not verbose:
+        for line in res.stderr.splitlines():
+            if sc2_test_process.DIAGNOSTIC in line:
+                print(f"      {line}")
     if verbose or not passed:
         for stream in (res.stdout, res.stderr):
             for line in stream.strip().splitlines():

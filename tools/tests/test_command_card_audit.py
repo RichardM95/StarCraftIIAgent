@@ -1,7 +1,6 @@
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
+from sc2_test_process import run as run_test_process
 
 SPEC = importlib.util.spec_from_file_location('command_card_audit', TOOLS / 'audit-actor-and-card-integrity.py')
 AUDIT = importlib.util.module_from_spec(SPEC)
@@ -44,7 +44,7 @@ class CommandCardAuditTests(unittest.TestCase):
             policy.write_text('{"DemoBurrowed":{"ignore":["burrowedStop,Stop"],"require":["Custom,Execute"]}}')
 
             def run(*options):
-                result = subprocess.run([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
+                result = run_test_process([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
                                          "--mode", "effective", "--mod-dir", str(mod), "--mods-dir",
                                          folder, "--json", *options], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout[:350])
@@ -66,7 +66,7 @@ class CommandCardAuditTests(unittest.TestCase):
             self.assertEqual(states["Walker"]["move,AcquireMove"], "missing_main_button")
             self.assertEqual(states["Walker"]["stop,Stop"], "missing_ability")
             policy.write_text('{"DemoBurrowed":{"ignore":"stop,Stop"}}')
-            invalid = subprocess.run([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
+            invalid = run_test_process([sys.executable, str(TOOLS / "audit-actor-and-card-integrity.py"),
                                       "--basic-policy", str(policy), "--ui-language", "zh-CN"],
                                      capture_output=True)
             self.assertEqual(invalid.returncode, 2)
@@ -112,7 +112,7 @@ class CommandCardAuditTests(unittest.TestCase):
             template = '<Catalog><CUnit id="Scout"><CardLayouts index="1">{}</CardLayouts>{}</CUnit></Catalog>'
             path.write_text(template.format(valid, ''), encoding='utf-8')
             command = [sys.executable, str(SPEC.origin), '--mod-dir', str(mod), '--json', '--ui-language', 'en']
-            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            result = run_test_process(command, capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             suffixes = ['Requirements="" Row="0" Column="0"', 'AbilCmd="" Row="0"',
                         *(['AbilCmd="" Row="0" Column="0"'] * 3), 'AbilCmd="" Row="2" Column="2"']
@@ -121,7 +121,7 @@ class CommandCardAuditTests(unittest.TestCase):
             invalid = cleared + '<LayoutButtons Row="0" Column="0"/>'
             invalid += '<LayoutButtons index="14"><Face value=""/><Type value="Undefined"/></LayoutButtons>'
             path.write_text(template.format(invalid, '<CardLayouts/>'), encoding='utf-8')
-            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            result = run_test_process(command, capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 1, result.stderr)
             errors = json.loads(result.stdout)['errors']
             self.assertEqual(len(errors), 9, errors)
@@ -163,7 +163,7 @@ class CommandCardAuditTests(unittest.TestCase):
 
             def invoke(targets, *flags):
                 paths = [arg for target in targets for arg in ('--mod-dir', str(target))]
-                return subprocess.run([*command, *paths, *flags], capture_output=True, text=True, encoding='utf-8')
+                return run_test_process([*command, *paths, *flags], capture_output=True, text=True, encoding='utf-8')
 
             paths = [modified, absent, malformed, incomplete, inherited]
             machine = invoke(paths, '--json')
@@ -198,8 +198,8 @@ class CommandCardAuditTests(unittest.TestCase):
                 </CUnit>
             </Catalog>''', encoding='utf-8')
             command = [sys.executable, str(SPEC.origin), '--mod-dir', str(mod), '--strict', '--ui-language', 'en']
-            plain = subprocess.run([*command, '--mode', 'quick'], capture_output=True, text=True, encoding='utf-8')
-            machine = subprocess.run([*command, '--json'], capture_output=True, text=True, encoding='utf-8')
+            plain = run_test_process([*command, '--mode', 'quick'], capture_output=True, text=True, encoding='utf-8')
+            machine = run_test_process([*command, '--json'], capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(plain.returncode, 1, plain.stderr)
             self.assertEqual(machine.returncode, plain.returncode, machine.stderr)
             report = json.loads(machine.stdout)
@@ -273,8 +273,8 @@ class CommandCardAuditTests(unittest.TestCase):
                 <CUnit id="Child" parent="Parent"><CardLayouts index="0" removed="1"/></CUnit>''', declaration)
             command = [sys.executable, str(SPEC.origin), '--mod-dir', str(after), '--mods-dir', str(mods), '--baseline',
                        str(before), '--unit', 'Child', '--ui-language', 'en']
-            result = subprocess.run([*command, '--json'], capture_output=True, text=True, encoding='utf-8')
-            plain = subprocess.run([*command, '--mode', 'effective'], capture_output=True, text=True, encoding='utf-8')
+            result = run_test_process([*command, '--json'], capture_output=True, text=True, encoding='utf-8')
+            plain = run_test_process([*command, '--mode', 'effective'], capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(plain.returncode, result.returncode, plain.stderr)
             report = json.loads(result.stdout)

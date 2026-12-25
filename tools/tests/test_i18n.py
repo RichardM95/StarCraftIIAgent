@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import string
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +13,7 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+from sc2_test_process import run as run_test_process
 import sc2_i18n as ui
 
 spec = importlib.util.spec_from_file_location('language_preferences', TOOLS/'agent-language.py')
@@ -227,7 +227,7 @@ class LanguageTests(unittest.TestCase):
         command = [sys.executable, str(TOOLS / tool)]
         if language:
             command += ['--ui-language', language]
-        return subprocess.run([*command, *args], capture_output=True, text=True,
+        return run_test_process([*command, *args], capture_output=True, text=True,
                               encoding='utf-8', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'}, timeout=30)
 
     def test_precedence_and_explicit_auto(self):

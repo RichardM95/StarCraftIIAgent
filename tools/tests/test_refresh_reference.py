@@ -4,12 +4,13 @@ import os
 os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sc2_test_process import run as run_test_process
 SCRIPT = Path(__file__).resolve().parents[1] / "refresh-sc2-reference.py"
 
 
@@ -36,11 +37,11 @@ class RefreshReferenceTests(unittest.TestCase):
                 "--cm", str(sources["CM"]),
                 "--target", str(target),
             ]
-            self.assertEqual(1, subprocess.run(command, capture_output=True).returncode)
-            self.assertEqual(0, subprocess.run([*command, "--apply"], capture_output=True).returncode)
+            self.assertEqual(1, run_test_process(command, capture_output=True).returncode)
+            self.assertEqual(0, run_test_process([*command, "--apply"], capture_output=True).returncode)
             self.assertEqual(source_file.read_bytes(), (target / "mods" / "Example.SC2Mod" / "Base.SC2Data" / "GameData" / "UnitData.xml").read_bytes())
             self.assertFalse((target / "obsolete.txt").exists())
-            self.assertEqual(0, subprocess.run(command, capture_output=True).returncode)
+            self.assertEqual(0, run_test_process(command, capture_output=True).returncode)
             self.assertEqual(1, len(list(root.glob(".sc2-reference-backup-*"))))
 
 

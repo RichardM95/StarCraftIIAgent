@@ -6,7 +6,6 @@ os.environ["SC2AGENT_UI_LANGUAGE"] = "en"
 import importlib.util
 import io
 import sys
-import subprocess
 import unittest
 import tempfile
 from unittest.mock import patch
@@ -17,6 +16,7 @@ from types import SimpleNamespace
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
+from sc2_test_process import run as run_test_process
 
 SPEC = importlib.util.spec_from_file_location(
     "gamestrings_audit_tool",
@@ -54,7 +54,7 @@ class StringReferenceTests(unittest.TestCase):
                         base.mkdir()
                         (base / "GameData.xml").write_text('<Includes><Catalog path="Missing.xml"/></Includes>')
                     for tool in ("audit-gamestrings-anchors.py", "audit-actor-and-card-integrity.py"):
-                        run = subprocess.run([sys.executable, str(TOOLS_DIR / tool), "--ui-language", "en",
+                        run = run_test_process([sys.executable, str(TOOLS_DIR / tool), "--ui-language", "en",
                                               "--mod-dir", str(target)], capture_output=True, text=True)
                         self.assertEqual(run.returncode, 0 if skipped else 1, run.stdout + run.stderr)
                         self.assertEqual("not applicable" in run.stdout, skipped)

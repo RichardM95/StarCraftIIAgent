@@ -27,6 +27,7 @@ SPEC.loader.exec_module(SUITE)
 class TestSummaryTests(unittest.TestCase):
     def test_run_step_reports_framework_results_without_verbose(self):
         scenarios = (
+            (["tool"], 0, "", "[test-spawn] recovered\n", "[test-spawn] recovered"),
             (["unittest"], 0, "", "Ran 8 tests in 1.200s\n\nOK\n", "8 run, skipped=0 in 1.200s"),
             (["unittest"], 0, "", "Ran 8 tests in 1.200s\n\nOK (skipped=2)\n", "8 run, skipped=2"),
             (["pytest"], 0, "5 passed, 1 skipped in 0.41s\n", "", "5 passed, 1 skipped in 0.41s"),
@@ -35,14 +36,14 @@ class TestSummaryTests(unittest.TestCase):
         )
         for cmd, code, stdout, stderr, expected in scenarios:
             with self.subTest(expected=expected), patch.object(
-                SUITE.subprocess, "run", return_value=CompletedProcess(cmd, code, stdout, stderr)
+                SUITE.sc2_test_process, "run", return_value=CompletedProcess(cmd, code, stdout, stderr)
             ), redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(SUITE.run_step("test", cmd, False), code == 0)
                 self.assertIn(expected, output.getvalue())
 
     def test_verbose_keeps_stdout_and_stderr(self):
         cmd = ["tool"]
-        with patch.object(SUITE.subprocess, "run", return_value=CompletedProcess(
+        with patch.object(SUITE.sc2_test_process, "run", return_value=CompletedProcess(
             cmd, 0, "stdout line", "stderr line"
         )), redirect_stdout(io.StringIO()) as output:
             self.assertTrue(SUITE.run_step("test", cmd, True))
